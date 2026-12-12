@@ -142,6 +142,18 @@ func sliceItem(service, name string, ready ...bool) map[string]any {
 	}
 }
 
+// sliceWithoutCondition is a slice whose endpoint the controller has not marked ready or
+// not: an absent condition is not a ready endpoint.
+func sliceWithoutCondition(service, name string) map[string]any {
+	return map[string]any{
+		"metadata": map[string]any{
+			"name":   name,
+			"labels": map[string]any{"kubernetes.io/service-name": service},
+		},
+		"endpoints": []any{map[string]any{"addresses": []string{"10.244.0.8"}}},
+	}
+}
+
 // writeList answers with the whole truth, as a list does.
 func writeList(t *testing.T, w http.ResponseWriter, rv string, items ...map[string]any) {
 	t.Helper()
@@ -227,6 +239,37 @@ func TestTheWatchFollowsTheConfigsServices(t *testing.T) {
 			t.Fatalf("the watch's %s = %q, want %q", key, got, want)
 		}
 	}
+}
+
+// A Service can publish more than one slice: one ready endpoint in any of them is up, and
+// an endpoint with no readiness condition is not one of them.
+func TestAnyReadyEndpointOfAnySliceIsUp(t *testing.T) {
+	steps := make(chan [2]any, 8)
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("watch") != "1" {
+			writeList(t, w, "3",
+				sliceItem("sonarr", "sonarr-a", true),
+				sliceItem("sonarr", "sonarr-b", false))
+			return
+		}
+		for s := range steps {
+			writeEvent(t, w, s[0].(string), s[1])
+		}
+	})
+	defer close(steps)
+	hub, w := watcherFor(t, f, 20*time.Millisecond, serviceConfig(t, "sonarr"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go w.Run(ctx)
+
+	// sonarr-b is not ready, and sonarr-a is: the Service has one ready endpoint.
+	waitState(t, hub, "sonarr", StateUp)
+	steps <- [2]any{"MODIFIED", sliceItem("sonarr", "sonarr-a", false)}
+	waitState(t, hub, "sonarr", StateDown)
+	steps <- [2]any{"MODIFIED", sliceItem("sonarr", "sonarr-b", true)}
+	waitState(t, hub, "sonarr", StateUp)
+	steps <- [2]any{"MODIFIED", sliceWithoutCondition("sonarr", "sonarr-b")}
+	waitState(t, hub, "sonarr", StateDown)
 }
 
 // The grace is a spell, not a delay: an app that has been not ready for nine seconds of a
@@ -357,7 +400,12 @@ func TestADroppedStreamReconnectsWithBackoff(t *testing.T) {
 		}
 		<-r.Context().Done()
 	})
-	hub, w := watcherFor(t, f, time.Second, serviceConfig(t, "sonarr"))
+	log := &capture{}
+	hub := NewHub()
+	w, err := NewWatcher(storeFor(t, serviceConfig(t, "sonarr")), hub, f.config(), time.Second, log)
+	if err != nil {
+		t.Fatalf("watcher: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go w.Run(ctx)
@@ -384,6 +432,15 @@ func TestADroppedStreamReconnectsWithBackoff(t *testing.T) {
 	}
 	if lists, _ := f.counts(); lists < 2 {
 		t.Fatalf("the reconnect listed %d times, want the stream restarted from a fresh list", lists)
+	}
+	var lines int
+	for _, line := range log.all() {
+		if strings.HasPrefix(line, "watch: ") {
+			lines++
+		}
+	}
+	if lines != 1 {
+		t.Fatalf("a dropped stream logged %d error lines, want one: %v", lines, log.all())
 	}
 }
 

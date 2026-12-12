@@ -199,7 +199,7 @@ func (w *Watcher) Run(ctx context.Context) {
 			backoff = backoffMin
 			continue
 		}
-		w.printf("watching %d Services: %v", len(services), err)
+		w.printf("watch: %v", err)
 		if time.Since(started) >= goodEnough {
 			backoff = backoffMin
 		}
