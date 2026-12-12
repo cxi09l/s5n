@@ -255,6 +255,70 @@
         }
       }
     },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The page bento serves at / and the read-only API it reads. Off by default: bento's image is not published yet, and a release with this on serves the API alone until its tag names one.",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "interval": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]*(s|m|h))+$",
+          "description": "How often every app is checked, as a Go duration of a second or more, e.g. 10s or 1m. The checks are spread over the interval."
+        },
+        "api": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resources": {
+              "$ref": "#/definitions/resources"
+            }
+          }
+        },
+        "bento": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repository",
+                "tag"
+              ],
+              "description": "The page's own image, from the repository the project publishes it at. Its Deployment renders only when tag is set.",
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+$",
+                  "minLength": 1
+                },
+                "tag": {
+                  "type": "string",
+                  "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$",
+                  "not": {
+                    "enum": [
+                      "latest",
+                      "rolling",
+                      "main",
+                      "master"
+                    ]
+                  }
+                },
+                "digest": {
+                  "$ref": "#/definitions/digest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apps": {
       "type": "object",
       "additionalProperties": false,

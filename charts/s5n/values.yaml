@@ -121,6 +121,33 @@ secrets:
   # while unclaimed, so it does nothing on an upgrade.
   plexClaimToken: ""
 
+# The dashboard: the page bento (github.com/swizzin/bento) serves at /, and the read-only
+# API it reads (contract/box-api-v1.schema.json, served under /api/box/v1/). Off by
+# default: bento's image is not published yet, so a release with it on serves the API
+# alone until dashboard.bento.image.tag names one.
+dashboard:
+  enabled: false
+  # How often every app is checked, as a Go duration of a second or more. The checks are
+  # spread over the interval, so a box with more apps does not dial them all at once.
+  interval: 10s
+  api:
+    resources:
+      # A request answers from memory: the config as bytes, its gzip copy, and one status
+      # per app. Nothing here touches the disk or the network.
+      requests:
+        cpu: 10m
+        memory: 24Mi
+      limits:
+        memory: 64Mi
+  bento:
+    image:
+      # The page's own image, under the repository the project publishes it at. The tag is
+      # empty until one is published, and its Deployment renders only when it is set.
+      repository: ghcr.io/swizzin/bento
+      tag: ""
+      # Optional digest, pinned alongside the tag.
+      digest: ""
+
 apps:
   # `route` (every app, on unless false) takes the app's web route off the Gateway: its
   # pods, Service and login stay and apps inside the release still call it, but nothing on

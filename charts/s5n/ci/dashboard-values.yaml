@@ -1,0 +1,31 @@
+# The dashboard on: the API that answers an app's status, and the page bento serves once
+# its image has a tag. The tag here is a placeholder -- the real one arrives with the
+# published image -- because a render with the page's Deployment in it is what the chart's
+# validation has to see. The rest is the chart's defaults.
+auth:
+  edge: true
+
+storage:
+  data:
+    existingClaim: box-dashboard-data
+  config:
+    existingClaim: box-dashboard-config
+
+dashboard:
+  enabled: true
+  interval: 15s
+  bento:
+    image:
+      tag: 0.1.0
+
+apps:
+  qbittorrent:
+    torrent:
+      # No chart default: a helm install chooses its peer port, in the band Kubernetes does
+      # not assign by itself.
+      port: 30080
+
+# Plex and Seerr are served at plex.<domain> and seerr.<domain>, so a render needs
+# the domain.
+gateway:
+  host: box.example.com

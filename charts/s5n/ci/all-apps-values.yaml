@@ -11,6 +11,12 @@ auth:
 # user is named after it.
 login: example
 
+# The dashboard on, over every app at once: one apps.json naming every instance and the
+# address its Service answers at. The page itself has no published image, so it renders in
+# dashboard-values.yaml, which names a tag.
+dashboard:
+  enabled: true
+
 storage:
   data:
     existingClaim: box-all-data
