@@ -16,7 +16,7 @@ import (
 )
 
 // writeConfig writes one config file and returns its path.
-func writeConfig(t *testing.T, body string) string {
+func writeConfig(t testing.TB, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "apps.json")
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
