@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/swizzin/s5n/contract/box-api-v1.schema.json",
+  "title": "box API v1",
+  "description": "What the s5n API serves under /api/box/v1/ for the dashboard. Read-only. s5n owns this file; bento generates its types from it.",
+  "$defs": {
+    "Group": {
+      "description": "A catalog group, the section an app is listed under.",
+      "type": "string",
+      "enum": [
+        "torrent",
+        "usenet",
+        "indexers",
+        "library",
+        "media",
+        "tools"
+      ]
+    },
+    "App": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "app",
+        "title",
+        "group",
+        "href"
+      ],
+      "properties": {
+        "id": {
+          "description": "The instance: unique on the box, a DNS label. sonarr-4k.",
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        },
+        "app": {
+          "description": "The catalog entry the instance runs. Picks the icon. sonarr.",
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        },
+        "title": {
+          "description": "The name shown. Sonarr 4K.",
+          "type": "string",
+          "minLength": 1
+        },
+        "group": {
+          "$ref": "#/$defs/Group"
+        },
+        "href": {
+          "description": "Where it opens: a path on this host (/sonarr-4k) or an absolute https URL on its own host.",
+          "type": "string",
+          "pattern": "^(/|https://)"
+        },
+        "version": {
+          "description": "The image tag the chart deploys for it, as pinned: 5.1.2, release-5.0.3. Absent when pinned by digest alone.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "State": {
+      "description": "up: answering. down: not answering (two failed checks in a row). starting: reserved; v1 does not send it.",
+      "type": "string",
+      "enum": [
+        "up",
+        "starting",
+        "down"
+      ]
+    },
+    "AppStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "since"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        },
+        "since": {
+          "description": "When it entered this state, RFC 3339.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "Apps": {
+      "description": "GET /api/box/v1/apps",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "apps"
+      ],
+      "properties": {
+        "host": {
+          "description": "The box's public host name.",
+          "type": "string"
+        },
+        "apps": {
+          "description": "The enabled apps, in catalog order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/App"
+          }
+        },
+        "s5n": {
+          "description": "The s5n release (chart version) the box runs.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "StatusSnapshot": {
+      "description": "GET /api/box/v1/status, Server-Sent Events. First event `snapshot`: every app's status. Then one `change` event (an AppStatus) per transition. A reconnect gets a fresh snapshot.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apps"
+      ],
+      "properties": {
+        "apps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AppStatus"
+          }
+        }
+      }
+    },
+    "Me": {
+      "description": "GET /api/box/v1/me: who the edge signed in.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user",
+        "logout"
+      ],
+      "properties": {
+        "user": {
+          "description": "The edge's Remote-User.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Remote-Name, when the edge sends one.",
+          "type": "string"
+        },
+        "logout": {
+          "description": "Where sign out goes.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}
