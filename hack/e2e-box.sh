@@ -715,6 +715,11 @@ if [ "$SCENARIO" = fresh ]; then
 
 tls:
   issuer: letsencrypt
+
+dashboard:
+  # The API bento reads, proved below behind the login. The page itself has no
+  # published image, so only the API's Deployment renders.
+  enabled: true
 EOF
 fi
 
@@ -2112,6 +2117,142 @@ PYNAVREST
       *) echo "a non-exempt path with a forged header answered ${code} ${cw_sent}, not the portal"; fail=1 ;;
     esac
   fi
+}
+
+# ---- the dashboard: the API bento reads -------------------------------------
+# The page itself is bento's, and its image is not published yet; the API it reads is
+# this box's and answers from memory. Every enabled app is in the list, the address the
+# API dials each app at is not, and the whole thing is behind the box's login like every
+# app path: a viewer with no session gets the portal.
+#
+# assert_dashboard <address> <ca-file|->.
+assert_dashboard() {
+  local addr=$1 ca=$2
+  local ca_args=(--cacert "$ca")
+  [ "$ca" = - ] && ca_args=(-k)
+  local jar="$WORK/dashboard-jar.txt"
+  local hdrs="$WORK/dashboard-headers.txt"
+  local code location etag
+  rm -f "$jar"
+
+  : >"$hdrs"
+  code=$(curl -sS -o /dev/null -D "$hdrs" -w '%{http_code}' -H 'Accept: text/html' \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" "https://${DOMAIN}/api/box/v1/apps" \
+    2>"$WORK/dashboard.err" || true)
+  location=$(sed -n 's/^[Ll]ocation: *//p' "$hdrs" | tr -d '\r' | head -1)
+  echo "  dashboard: /api/box/v1/apps with no cookie: ${code} -> ${location%%\?*}"
+  [ "$code" = 302 ] ||
+    { echo "the dashboard's API answered ${code} with no session: it is not behind the login"; fail=1; }
+  case "$location" in
+    "https://${DOMAIN}/auth/"*) : ;;
+    *) echo "the dashboard's API sent the browser to ${location}, not the portal"; fail=1 ;;
+  esac
+
+  portal_login "$jar" "$LOGIN" "$AUTHELIA_PASSWORD" "https://${DOMAIN}/api/box/v1/apps" "$addr" "$ca"
+  echo "  dashboard: POST /auth/api/firstfactor: ${PORTAL_CODE}"
+  [ "$PORTAL_CODE" = 200 ] ||
+    { echo "the portal refused the box's own account (${PORTAL_CODE})"; fail=1; }
+
+  : >"$hdrs"
+  code=$(curl -sS -D "$hdrs" -o "$WORK/dashboard-apps.json" -w '%{http_code}' -b "$jar" \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
+    -H 'Accept: application/json' -H 'X-Requested-With: XMLHttpRequest' \
+    "https://${DOMAIN}/api/box/v1/apps" 2>"$WORK/dashboard.err" || true)
+  echo "  dashboard: GET /api/box/v1/apps with that session: ${code}"
+  [ "$code" = 200 ] ||
+    { echo "the dashboard's API answered ${code} to a signed-in request"; fail=1; return 0; }
+  etag=$(sed -n 's/^[Ee][Tt]ag: *//p' "$hdrs" | tr -d '\r' | head -1)
+  # The list is one file read and its bytes: a viewer that has the ETag gets nothing back.
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
+    -H "If-None-Match: ${etag}" -H 'X-Requested-With: XMLHttpRequest' \
+    "https://${DOMAIN}/api/box/v1/apps" 2>"$WORK/dashboard.err" || true)
+  echo "  dashboard: the same list with its ETag ${etag}: ${code}"
+  [ "$code" = 304 ] || { echo "a re-validated app list answered ${code}, want 304"; fail=1; }
+
+  APPS="$APPS" python3 - "$WORK/dashboard-apps.json" "$DOMAIN" <<'PY' || fail=1
+import json
+import os
+import sys
+
+path, host = sys.argv[1], sys.argv[2]
+try:
+    doc = json.load(open(path, encoding="utf-8"))
+except ValueError:
+    sys.exit("the app list is not JSON: %r" % open(path, encoding="utf-8").read()[:200])
+problems = []
+if doc.get("host") != host:
+    problems.append("host is %r, want the box's %r" % (doc.get("host"), host))
+if not doc.get("s5n"):
+    problems.append("the list names no s5n release")
+apps = doc.get("apps") or []
+want = {a for a in os.environ["APPS"].split(",") if a}
+have = {}
+for app in apps:
+    have.setdefault(app.get("app"), []).append(app)
+    for key in ("id", "app", "title", "group", "href"):
+        if not app.get(key):
+            problems.append("%r has no %s" % (app.get("id"), key))
+    if "probe" in app:
+        problems.append("%r carries the address the API dials it at" % app.get("id"))
+    href = app.get("href") or ""
+    if not (href.startswith("/") or href.startswith("https://")):
+        problems.append("%r opens at %r" % (app.get("id"), href))
+    if app.get("group") not in ("torrent", "usenet", "indexers", "library", "media", "tools"):
+        problems.append("%r is in group %r" % (app.get("id"), app.get("group")))
+missing = sorted(want - set(have))
+extra = sorted(set(have) - want)
+if missing:
+    problems.append("not in the list: " + ", ".join(missing))
+if extra:
+    problems.append("in the list and not enabled: " + ", ".join(extra))
+# A second instance is a row of its own, named for its suffix.
+if len(have.get("radarr") or []) != 2:
+    problems.append("radarr has %d rows, want both instances" % len(have.get("radarr") or []))
+if not any(a.get("title") == "Radarr 4K" for a in have.get("radarr") or []):
+    problems.append("the second Radarr instance is not titled Radarr 4K")
+if not any(a.get("version") for a in apps):
+    problems.append("no app carries a version: the chart's pins are missing")
+if problems:
+    print("the dashboard's app list: " + "; ".join(problems))
+    sys.exit(1)
+print("  dashboard: %d apps, one row per enabled app and its instances" % len(apps))
+PY
+
+  # me is what the login forwards: the name it admitted and where sign-out goes.
+  code=$(curl -sS -o "$WORK/dashboard-me.json" -w '%{http_code}' -b "$jar" \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
+    -H 'Accept: application/json' -H 'X-Requested-With: XMLHttpRequest' \
+    "https://${DOMAIN}/api/box/v1/me" 2>"$WORK/dashboard.err" || true)
+  echo "  dashboard: GET /api/box/v1/me with that session: ${code}"
+  [ "$code" = 200 ] || { echo "me answered ${code} to a signed-in request"; fail=1; }
+  LOGIN="$LOGIN" python3 - "$WORK/dashboard-me.json" <<'PY' || fail=1
+import json
+import os
+import sys
+
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+except ValueError:
+    sys.exit("me is not JSON: %r" % open(sys.argv[1], encoding="utf-8").read()[:200])
+if doc.get("user") != os.environ["LOGIN"]:
+    sys.exit("me names %r, want the account the portal admitted %r" % (doc.get("user"), os.environ["LOGIN"]))
+if not doc.get("logout"):
+    sys.exit("me carries no sign-out address")
+print("  dashboard: signed in as %s" % doc["user"])
+PY
+
+  # The status stream is one connection the route must not time out, and it opens with
+  # the snapshot rather than an empty page.
+  curl -sS -N --max-time 2 -b "$jar" \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
+    -H 'Accept: text/event-stream' -H 'X-Requested-With: XMLHttpRequest' \
+    "https://${DOMAIN}/api/box/v1/status" >"$WORK/dashboard-status.txt" 2>"$WORK/dashboard.err" || true
+  grep -q '^retry: 5000' "$WORK/dashboard-status.txt" ||
+    { echo "the status stream carries no retry hint: $(head -c 200 "$WORK/dashboard-status.txt")"; fail=1; }
+  grep -q '^event: snapshot' "$WORK/dashboard-status.txt" ||
+    { echo "the status stream opened with no snapshot: $(head -c 200 "$WORK/dashboard-status.txt")"; fail=1; }
+  echo "  dashboard: the status stream opened with a snapshot"
 }
 
 # ---- the one public page: an invite link ------------------------------------
@@ -3641,6 +3782,9 @@ PY
   # credential.
   log "the front door: signed in, an app under its prefix, and a header the edge ignores"
   assert_front_door "$gw_addr" "$WORK/pebble-root.pem"
+  # ---- the dashboard: the API the page reads --------------------------------
+  log "the dashboard: its app list and its status behind the login"
+  assert_dashboard "$gw_addr" "$WORK/pebble-root.pem"
   # ---- the one public page ---------------------------------------------------
   log "jfa-go: its admin page behind the login, its invite links public"
   assert_jfa_go "$gw_addr" "$WORK/pebble-root.pem"
