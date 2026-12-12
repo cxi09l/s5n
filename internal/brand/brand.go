@@ -3,10 +3,11 @@
 // of pieces rather than a word. The glyph tables below are the mark itself; a
 // table that drifts is a different mark.
 //
-// Two-tone is canonical: the 5 in the theme's accent, s and n in its fg. Every
-// drawing is one variant's palette, drawn for the page that variant paints, so no
-// drawing has to read on two backgrounds. Nothing here imports lipgloss, huh or
-// Bubble Tea: this is pixel work.
+// One ink is canonical: every lit piece of all three glyphs is the theme's fg and
+// the unlit pieces its dim, so the mark is the word in one colour rather than a
+// picture with a highlight. Every drawing is one variant's palette, drawn for the
+// page that variant paints, so no drawing has to read on two backgrounds. Nothing
+// here imports lipgloss, huh or Bubble Tea: this is pixel work.
 package brand
 
 import (
@@ -94,22 +95,20 @@ func Field() [Rows][Cols]Piece {
 	return out
 }
 
-// Look is one drawing of the mark: the ink for the 5, for s and n, and for the
-// unlit pieces, which are the variant's dim. Every piece is opaque, because the
-// page behind the field is the variant's own background.
+// Look is one drawing of the mark: the single ink every lit piece takes, and the
+// ink for the unlit pieces. Every piece is opaque, because the page behind the
+// field is the variant's own background.
 type Look struct {
-	Five    color.NRGBA
-	Letters color.NRGBA
-	Unlit   color.NRGBA
+	Lit   color.NRGBA
+	Unlit color.NRGBA
 }
 
-// LookOf is a variant's own two-tone: the 5 in the accent, s and n in the fg,
-// unlit pieces in the dim.
+// LookOf is a variant's own drawing: every lit piece in the fg, unlit pieces in
+// the dim. The accent is the terminal's loud colour, not the mark's.
 func LookOf(v theme.Variant) Look {
 	return Look{
-		Five:    mustHex(v.Accent),
-		Letters: mustHex(v.FG),
-		Unlit:   mustHex(v.Dim),
+		Lit:   mustHex(v.FG),
+		Unlit: mustHex(v.Dim),
 	}
 }
 
@@ -180,16 +179,13 @@ func MarkSVG(l Look, cell, gap int) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// ink is the colour a cell is drawn in.
+// ink is the colour a cell is drawn in: one ink for anything lit, the dim for
+// everything else, so the three glyphs read as one field in one colour.
 func (l Look) ink(p Piece) color.NRGBA {
-	switch p {
-	case Five:
-		return l.Five
-	case S, N:
-		return l.Letters
-	default:
+	if p == Unlit {
 		return l.Unlit
 	}
+	return l.Lit
 }
 
 // The favicon is the 5 alone, pixel-exact so nothing is antialiased: 2 px cells

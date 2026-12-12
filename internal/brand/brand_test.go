@@ -61,7 +61,7 @@ func TestFieldIsTheBrandTable(t *testing.T) {
 	}
 }
 
-// darkLook is the s5n dark variant's two-tone, which every pixel test reads.
+// darkLook is the s5n dark variant's own drawing, which every pixel test reads.
 func darkLook() Look { return LookOf(theme.Default().Dark) }
 
 // The raster the login page shows: cell count times cell, and each piece in its
@@ -89,13 +89,13 @@ func TestMarkPNG(t *testing.T) {
 	at := func(row, col int) color.NRGBA {
 		return color.NRGBAModel.Convert(img.At(col*cell+cell/2, row*cell+cell/2)).(color.NRGBA)
 	}
-	// Row 0: the 5's top bar, in the accent.
-	if got := at(0, 6); got != look.Five {
-		t.Errorf("the 5's top bar = %s, want the accent %s", Hex(got), Hex(look.Five))
+	// Row 0: the 5's top bar.
+	if got := at(0, 6); got != look.Lit {
+		t.Errorf("the 5's top bar = %s, want the ink %s", Hex(got), Hex(look.Lit))
 	}
-	// The s's upper arm takes the fg.
-	if got := at(2, 0); got != look.Letters {
-		t.Errorf("an s cell = %s, want the fg %s", Hex(got), Hex(look.Letters))
+	// The s's upper arm is the same ink as the 5: the mark is one colour.
+	if got := at(2, 0); got != look.Lit {
+		t.Errorf("an s cell = %s, want the ink %s", Hex(got), Hex(look.Lit))
 	}
 	// An unlit piece above the s.
 	if got := at(0, 0); got != look.Unlit {
@@ -118,7 +118,7 @@ func TestMarkPNG(t *testing.T) {
 // The pixel-exact favicon: 16 px is 2 px cells with no gap, 32 px is 3 px cells
 // with a 1 px gap, and the 5 is centred.
 func TestFaviconPNG(t *testing.T) {
-	ink := darkLook().Five
+	ink := darkLook().Lit
 	for _, size := range FaviconSizes {
 		data, err := FaviconPNG(ink, size)
 		if err != nil {
@@ -216,7 +216,7 @@ func pixel(img image.Image, x, y int) color.NRGBA {
 // The container: two entries, 16 and 32, each a PNG payload of the size it claims
 // and inside the file.
 func TestFaviconICO(t *testing.T) {
-	ink := darkLook().Five
+	ink := darkLook().Lit
 	data, err := FaviconICO(ink)
 	if err != nil {
 		t.Fatalf("FaviconICO: %v", err)
@@ -259,7 +259,8 @@ func TestFaviconICO(t *testing.T) {
 	}
 }
 
-// The README's copy: one rect per cell, the two-tone inks, all opaque.
+// The README's copy: one rect per cell, one ink for the lit pieces and the dim
+// for the rest, all opaque.
 func TestMarkSVG(t *testing.T) {
 	look := darkLook()
 	data, err := MarkSVG(look, 40, 8)
@@ -281,10 +282,14 @@ func TestMarkSVG(t *testing.T) {
 	}
 	// Nothing translucent: an SVG is drawn on whatever page reads the README, and a
 	// fill-opacity would make the unlit pieces vanish into a dark viewer.
-	for _, want := range []string{`fill="` + Hex(look.Five) + `"`, `fill="` + Hex(look.Letters) + `"`, `fill="` + Hex(look.Unlit) + `"`} {
+	for _, want := range []string{`fill="` + Hex(look.Lit) + `"`, `fill="` + Hex(look.Unlit) + `"`} {
 		if !strings.Contains(svg, want) {
 			t.Errorf("the SVG does not carry %s", want)
 		}
+	}
+	// Two inks and no third: every piece is the one lit ink or the dim.
+	if got, want := strings.Count(svg, `fill="`+Hex(look.Lit)+`"`)+strings.Count(svg, `fill="`+Hex(look.Unlit)+`"`), Cols*Rows; got != want {
+		t.Errorf("%d of %d pieces carry one of the mark's two inks", got, want)
 	}
 	if strings.Contains(svg, "fill-opacity") {
 		t.Error("the SVG writes a fill-opacity: every piece is opaque")
@@ -294,7 +299,7 @@ func TestMarkSVG(t *testing.T) {
 	}
 }
 
-// Every variant's lit inks against the page box draws it on: a dark variant on
+// Every variant's ink against the page box draws it on: a dark variant on
 // Authelia's dark page, a light one on white. A pair name is the pair's dark
 // variant, so those are the same row twice.
 func TestEveryVariantIsLegibleOnItsAutheliaPage(t *testing.T) {
@@ -308,47 +313,31 @@ func TestEveryVariantIsLegibleOnItsAutheliaPage(t *testing.T) {
 			{"pinned light", LookOf(th.Light), AutheliaLight},
 		}
 		for _, c := range cases {
-			row := fmt.Sprintf("%-22s %-12s", th.Name, c.name)
-			worst := 21.0
 			// Contrast ignores a translucent ink's alpha, and nothing here is
 			// translucent.
-			five := Contrast(c.look.Five, c.bg.RGBA())
-			letters := Contrast(c.look.Letters, c.bg.RGBA())
-			row += fmt.Sprintf("  %s on %-5s 5:%5.2f s/n:%5.2f", Hex(c.look.Five), c.bg.Name, five, letters)
-			if five < worst {
-				worst = five
+			lit := Contrast(c.look.Lit, c.bg.RGBA())
+			if lit+1e-9 < minLitContrast {
+				t.Errorf("%s %s: the ink is %.2f:1 on Authelia's %s page", th.Name, c.name, lit, c.bg.Name)
 			}
-			if letters < worst {
-				worst = letters
-			}
-			if five+1e-9 < minLitContrast {
-				t.Errorf("%s %s: the 5 is %.2f:1 on Authelia's %s page", th.Name, c.name, five, c.bg.Name)
-			}
-			if letters+1e-9 < minLitContrast {
-				t.Errorf("%s %s: s and n are %.2f:1 on Authelia's %s page", th.Name, c.name, letters, c.bg.Name)
-			}
-			t.Logf("%s  worst %.2f:1", row, worst)
+			t.Logf("%-22s %-12s  %s on %-5s %5.2f:1", th.Name, c.name, Hex(c.look.Lit), c.bg.Name, lit)
 		}
 	}
 }
 
-// A pinned variant draws its own palette, not a derivation: the 5 the accent, s
-// and n the fg, unlit pieces the dim.
+// A pinned variant draws its own palette, not a derivation: one ink for every lit
+// piece, which is the fg, and the dim under it.
 func TestPinnedLookIsTheVariant(t *testing.T) {
 	for _, th := range theme.Themes() {
 		for _, v := range []theme.Variant{th.Dark, th.Light} {
 			look := LookOf(v)
-			if got, want := Hex(look.Five), strings.ToLower(v.Accent); got != want {
-				t.Errorf("%s-%s: the 5 is %s, want the accent %s", th.Name, v.Name, got, want)
-			}
-			if got, want := Hex(look.Letters), strings.ToLower(v.FG); got != want {
-				t.Errorf("%s-%s: s and n are %s, want the fg %s", th.Name, v.Name, got, want)
+			if got, want := Hex(look.Lit), strings.ToLower(v.FG); got != want {
+				t.Errorf("%s-%s: the ink is %s, want the fg %s", th.Name, v.Name, got, want)
 			}
 			if got, want := Hex(look.Unlit), strings.ToLower(v.Dim); got != want {
 				t.Errorf("%s-%s: unlit pieces are %s, want the dim %s", th.Name, v.Name, got, want)
 			}
-			if look.Unlit.A != 0xFF {
-				t.Errorf("%s-%s: a pinned variant's unlit pieces are translucent", th.Name, v.Name)
+			if look.Unlit.A != 0xFF || look.Lit.A != 0xFF {
+				t.Errorf("%s-%s: a pinned variant's pieces are translucent", th.Name, v.Name)
 			}
 		}
 	}
@@ -373,7 +362,7 @@ func TestAutheliaBackgroundsAreTheirOKLCH(t *testing.T) {
 
 // A size with no cell geometry is a bug in the caller, not a picture to invent.
 func TestFaviconRejectsWhatItCannotDraw(t *testing.T) {
-	if _, err := FaviconPNG(darkLook().Five, 48); err == nil {
+	if _, err := FaviconPNG(darkLook().Lit, 48); err == nil {
 		t.Error("a 48 px favicon was drawn")
 	}
 	if _, err := MarkPNG(darkLook(), 0); err == nil {

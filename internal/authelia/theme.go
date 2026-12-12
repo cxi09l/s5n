@@ -59,7 +59,7 @@ func ResolveTheme(name string) (LoginTheme, error) {
 	return LoginTheme{}, fmt.Errorf("%w: %q pins a variant %q does not have", ErrTheme, name, sel.Theme.Name)
 }
 
-// Look is the two-tone the mark and the favicon are drawn in: the palette the
+// Look is the one ink the mark and the favicon are drawn in: the palette the
 // resolved theme carries, which is always one variant's own colours.
 func (t LoginTheme) Look() brand.Look {
 	return brand.LookOf(t.Palette)
@@ -104,7 +104,7 @@ func RenderAssets(t LoginTheme) (Assets, error) {
 	}
 	// The favicon is the 5 alone: at 16 px the word is a smudge, and the 5
 	// already reads as an S.
-	favicon, err := brand.FaviconICO(look.Five)
+	favicon, err := brand.FaviconICO(look.Lit)
 	if err != nil {
 		return Assets{}, fmt.Errorf("%w: %v", ErrAssets, err)
 	}
