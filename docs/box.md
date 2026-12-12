@@ -33,9 +33,9 @@ Each section marks its status:
   on top: its masthead, accent and step header. Where huh can't behave (no terminal,
   `TERM=dumb`), box falls back to plain line prompts. `NO_COLOR` drops the styling.
   The palette is a theme (`internal/theme`), chosen by the `theme` key in the values file:
-  a pair name (`s5n`, the default, or `swizzin`, `catppuccin`, `solarized`, `gruvbox`,
-  `nord`, `dracula`) follows the terminal's background, and a variant name (`s5n-light`,
-  `catppuccin-mocha`) pins one. An unknown name stops box before it draws anything and
+  a pair name (`s5n`, the default, or `minimal`, `swizzin`, `catppuccin`, `solarized`,
+  `gruvbox`, `nord`, `dracula`) follows the terminal's background, and a variant name
+  (`s5n-light`, `catppuccin-mocha`) pins one. An unknown name stops box before it draws anything and
   lists the names. Every variant passes a contrast test. box asks the terminal for its
   background with OSC 11 followed by a device-attributes request every terminal answers,
   so a terminal with no colour to report (PuTTY, screen, mosh) costs one round trip, not
