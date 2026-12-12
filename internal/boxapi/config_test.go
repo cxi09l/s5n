@@ -6,7 +6,7 @@ import (
 )
 
 // goodConfig is what the chart renders for a small box: two apps, one served under a
-// path and one at a host of its own, each with the address its Service answers at.
+// path and one at a host of its own, each with the Service whose endpoints decide it.
 const goodConfig = `{
   "host": "box.example.com",
   "s5n": "0.9.0",
@@ -19,7 +19,7 @@ const goodConfig = `{
       "group": "library",
       "href": "/sonarr",
       "version": "4.0.15",
-      "probe": "http://sonarr.seedbox.svc:8989/sonarr/ping"
+      "service": "sonarr"
     },
     {
       "id": "sonarr-4k",
@@ -27,7 +27,7 @@ const goodConfig = `{
       "title": "Sonarr 4K",
       "group": "library",
       "href": "/sonarr-4k",
-      "probe": "http://sonarr-4k.seedbox.svc:8989/sonarr-4k/ping"
+      "service": "sonarr-4k"
     },
     {
       "id": "plex",
@@ -35,7 +35,7 @@ const goodConfig = `{
       "title": "Plex",
       "group": "media",
       "href": "https://plex.example.com",
-      "probe": "http://plex.seedbox.svc:32400/system/info/public"
+      "service": "plex"
     }
   ]
 }`
@@ -55,13 +55,13 @@ func TestParseReadsTheChartsConfig(t *testing.T) {
 	if v := cfg.Apps[1].Version; v != "" {
 		t.Fatalf("sonarr-4k version = %q, want it absent", v)
 	}
-	if p := cfg.Apps[1].Probe; p != "http://sonarr-4k.seedbox.svc:8989/sonarr-4k/ping" {
-		t.Fatalf("sonarr-4k probe = %q, want the address the API dials", p)
+	if got := cfg.Apps[1].Service; got != "sonarr-4k" {
+		t.Fatalf("sonarr-4k service = %q, want the Service whose endpoints it reads", got)
 	}
 }
 
 // The contract is the file the chart and bento both read, so a config that would show an
-// app nowhere or dial a stranger's address is refused here rather than at a viewer.
+// app nowhere or watch a stranger's Service is refused here rather than at a viewer.
 func TestParseRefusesWhatTheContractRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -78,12 +78,15 @@ func TestParseRefusesWhatTheContractRefuses(t *testing.T) {
 		{"plain-http href", func(s string) string {
 			return strings.Replace(s, `"href": "https://plex.example.com"`, `"href": "http://plex.example.com"`, 1)
 		}, "apps[2].href"},
-		{"no probe", func(s string) string {
-			return strings.Replace(s, `"probe": "http://plex.seedbox.svc:32400/system/info/public"`, `"probe": ""`, 1)
-		}, "apps[2].probe"},
-		{"a probe that is no address", func(s string) string {
-			return strings.Replace(s, `"probe": "http://plex.seedbox.svc:32400/system/info/public"`, `"probe": "plex:32400"`, 1)
-		}, "apps[2].probe"},
+		{"no service", func(s string) string {
+			return strings.Replace(s, `"service": "plex"`, `"service": ""`, 1)
+		}, "apps[2].service"},
+		{"a service that is no name", func(s string) string {
+			return strings.Replace(s, `"service": "plex"`, `"service": "Plex"`, 1)
+		}, "apps[2].service"},
+		{"one service for two apps", func(s string) string {
+			return strings.Replace(s, `"service": "sonarr-4k"`, `"service": "sonarr"`, 1)
+		}, "apps[1].service"},
 		{"a key the contract does not have", func(s string) string { return strings.Replace(s, `"title": "Plex"`, `"name": "Plex"`, 1) }, "unknown field"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,8 +105,8 @@ func TestParseRefusesWhatTheContractRefuses(t *testing.T) {
 // this file, and one run should be one fix.
 func TestValidateReportsEveryProblemInOrder(t *testing.T) {
 	cfg := &Config{Apps: []App{
-		{ID: "Bad", App: "sonarr", Title: "Sonarr", Group: "library", Href: "/sonarr", Probe: "http://a.svc:1/"},
-		{ID: "radarr", App: "radarr", Title: "Radarr", Group: "nope", Href: "/radarr", Probe: "http://b.svc:1/"},
+		{ID: "Bad", App: "sonarr", Title: "Sonarr", Group: "library", Href: "/sonarr", Service: "sonarr"},
+		{ID: "radarr", App: "radarr", Title: "Radarr", Group: "nope", Href: "/radarr", Service: "radarr"},
 	}}
 	err := cfg.Validate()
 	if err == nil {

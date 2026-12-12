@@ -16,20 +16,20 @@ type Logger interface {
 	Printf(format string, args ...any)
 }
 
-// Probe is one app as the prober walks it: the id a status names, and the address its
-// Service answers at.
-type Probe struct {
-	ID  string
-	URL string
+// Service is one app as the watcher reads it: the id a status names, and the Kubernetes
+// Service whose endpoints decide it.
+type Service struct {
+	ID   string
+	Name string
 }
 
 // Snapshot is one config read and everything served from it. It is immutable once
 // published, so every reader shares it.
 type Snapshot struct {
-	Config Config
-	Body   Body
-	Probes []Probe
-	raw    []byte
+	Config   Config
+	Body     Body
+	Services []Service
+	raw      []byte
 }
 
 // IDs is the app ids this config lists, in its order: the order a status snapshot uses.
@@ -42,8 +42,8 @@ func (s *Snapshot) IDs() []string {
 }
 
 // Store owns the config file: the last good read, the bytes the apps endpoint writes and
-// the probe list the prober walks. A reader takes the snapshot; the watcher is the only
-// thing that touches the file.
+// the Service list the watcher follows. A reader takes the snapshot; the watcher is the
+// only thing that touches the file.
 type Store struct {
 	path string
 	log  Logger
@@ -106,11 +106,11 @@ func (s *Store) Reload() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	probes := make([]Probe, 0, len(cfg.Apps))
+	services := make([]Service, 0, len(cfg.Apps))
 	for _, a := range cfg.Apps {
-		probes = append(probes, Probe{ID: a.ID, URL: a.Probe})
+		services = append(services, Service{ID: a.ID, Name: a.Service})
 	}
-	s.snap.Store(&Snapshot{Config: *cfg, Body: body, Probes: probes, raw: data})
+	s.snap.Store(&Snapshot{Config: *cfg, Body: body, Services: services, raw: data})
 	return true, nil
 }
 
@@ -119,10 +119,10 @@ func (s *Store) Snapshot() *Snapshot {
 	return s.snap.Load()
 }
 
-// Probes is the list the prober walks, or nil before the first read.
-func (s *Store) Probes() []Probe {
+// Services is the list the watcher follows, or nil before the first read.
+func (s *Store) Services() []Service {
 	if snap := s.snap.Load(); snap != nil {
-		return snap.Probes
+		return snap.Services
 	}
 	return nil
 }

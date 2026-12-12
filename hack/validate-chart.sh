@@ -1479,8 +1479,8 @@ for d in docs:
             if (peer.get("podSelector") or {}).get("matchLabels", {}).get("s5n.io/role") == "dashboard-api":
                 problems.append("%s admits the API, which reads status from Kubernetes and dials no app" % d["metadata"]["name"])
 for a in apps:
-    if "probe" not in a:
-        problems.append("%s names no probe" % a["id"])
+    if "service" not in a:
+        problems.append("%s names no Service" % a["id"])
     image = images.get(a["id"], "")
     tag = image.split("@")[0].rsplit(":", 1)[-1] if ":" in image.split("@")[0].rsplit("/", 1)[-1] else ""
     if image and tag and a.get("version") != tag:

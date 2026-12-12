@@ -29,10 +29,10 @@ type statusDoc struct {
 }
 
 // subBuffer is how many changes a viewer may have waiting. A viewer further behind is
-// disconnected: it reconnects and gets a fresh snapshot, and the prober never waits.
+// disconnected: it reconnects and gets a fresh snapshot, and the watcher never waits.
 const subBuffer = 16
 
-// Hub is the status every viewer shares: the prober's last answer per app, and the
+// Hub is the status every viewer shares: the watcher's last answer per app, and the
 // viewers a change is written to. A viewer reads memory; it never starts a check.
 type Hub struct {
 	mu       sync.Mutex

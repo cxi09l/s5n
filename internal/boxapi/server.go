@@ -48,7 +48,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // apps writes the bytes serialised when the config was read: no serialisation, no disk and
-// no probe happens here. A viewer that already has this ETag is answered with none.
+// no lookup happens here. A viewer that already has this ETag is answered with none.
 func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

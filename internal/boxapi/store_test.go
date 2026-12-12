@@ -44,7 +44,7 @@ func (c *capture) all() []string {
 }
 
 // The bytes a request writes are the whole serialisation of one config: the app list
-// without the address the API dials it at, and without where sign-out goes.
+// without the Service the API watches, and without where sign-out goes.
 func TestBodyIsTheAppsResponse(t *testing.T) {
 	cfg, err := Parse([]byte(goodConfig), "apps.json")
 	if err != nil {
@@ -68,7 +68,7 @@ func TestBodyIsTheAppsResponse(t *testing.T) {
 	if len(doc.Apps) != 3 {
 		t.Fatalf("body lists %d apps, want 3", len(doc.Apps))
 	}
-	for _, key := range []string{"probe", "logout"} {
+	for _, key := range []string{"service", "logout"} {
 		if _, ok := doc.Apps[0][key]; ok {
 			t.Fatalf("the body carries %q, which is the API's own", key)
 		}
@@ -76,8 +76,8 @@ func TestBodyIsTheAppsResponse(t *testing.T) {
 	if v, ok := doc.Apps[1]["version"]; ok {
 		t.Fatalf("sonarr-4k carries version %v, want the key absent", v)
 	}
-	if got := mapField(doc.Apps[0], "probe"); got != "" {
-		t.Fatalf("the body's first app names a probe: %q", got)
+	if got := mapField(doc.Apps[0], "service"); got != "" {
+		t.Fatalf("the body's first app names a Service: %q", got)
 	}
 }
 
@@ -160,8 +160,8 @@ func TestOpenServesTheConfigItRead(t *testing.T) {
 	if got := snap.IDs(); len(got) != 3 || got[0] != "sonarr" {
 		t.Fatalf("ids = %v, want the config's three in its order", got)
 	}
-	if len(s.Probes()) != 3 || s.Probes()[2].ID != "plex" {
-		t.Fatalf("probes = %+v, want one per app", s.Probes())
+	if len(s.Services()) != 3 || s.Services()[2].ID != "plex" {
+		t.Fatalf("services = %+v, want one per app", s.Services())
 	}
 	if v := s.Snapshot().Config.Apps[0].Version; v != "4.0.15" {
 		t.Fatalf("sonarr version = %q, want the tag the chart deploys", v)

@@ -1,6 +1,6 @@
 // api.go is `s5n api`: the read-only HTTP API the box's dashboard reads. It serves the app
 // list and the person the edge signed in from memory, and each app's status as
-// Server-Sent Events from one prober's checks (internal/boxapi).
+// Server-Sent Events from the endpoints Kubernetes reports (internal/boxapi).
 package main
 
 import (
@@ -31,8 +31,7 @@ func runAPI(args []string) error {
 	fs := flag.NewFlagSet("api", flag.ExitOnError)
 	listen := fs.String("listen", ":8080", "address to serve on")
 	path := fs.String("config", "/etc/s5n/dashboard/apps.json", "the dashboard config the chart renders")
-	interval := fs.Duration("interval", 10*time.Second, "how often every app is checked")
-	timeout := fs.Duration("timeout", 2*time.Second, "how long one check may take")
+	grace := fs.Duration("grace", 10*time.Second, "how long an app must be not ready before it reads as down")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -44,16 +43,20 @@ func runAPI(args []string) error {
 		return err
 	}
 	hub := boxapi.NewHub()
-	prober := boxapi.NewProber(store, hub, *interval, *timeout, logger)
+	watcher, err := boxapi.NewWatcher(store, hub, boxapi.InCluster(), *grace, logger)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	go store.Watch(ctx, reloadEvery, func(snap *boxapi.Snapshot) {
 		// An app the new config no longer lists is in no viewer's next snapshot.
 		ids := snap.IDs()
 		hub.Prune(ids)
-		prober.Forget(ids)
+		watcher.Forget(ids)
+		watcher.Reload()
 	})
-	go prober.Run(ctx)
+	go watcher.Run(ctx)
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err

@@ -79,7 +79,7 @@ func writeAPIConfig(t *testing.T) string {
 		"logout": "/auth/api/logout",
 		"apps": [
 			{"id": "sonarr", "app": "sonarr", "title": "Sonarr", "group": "library",
-			 "href": "/sonarr", "probe": "http://sonarr.seedbox.svc:8989/sonarr/ping"}
+			 "href": "/sonarr", "service": "sonarr"}
 		]
 	}`
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {

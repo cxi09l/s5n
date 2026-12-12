@@ -25,7 +25,7 @@ type appsDoc struct {
 	Apps []wireApp `json:"apps"`
 }
 
-// wireApp is the contract's App: every key an instance has, and no probe.
+// wireApp is the contract's App: every key an instance has, and no Service.
 type wireApp struct {
 	ID      string `json:"id"`
 	App     string `json:"app"`

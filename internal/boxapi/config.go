@@ -3,8 +3,8 @@
 // is contract/box-api-v1.schema.json, which bento generates its types from.
 //
 // Nothing a request does touches the network, the disk or the cluster. The config is read
-// once and re-read by a watcher, both answers are bytes a request writes, and one prober
-// owns every check however many viewers subscribe.
+// once and re-read by a watcher, both answers are bytes a request writes, and one watcher
+// follows every app's endpoints however many viewers subscribe.
 package boxapi
 
 import (
@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -29,7 +28,7 @@ type Config struct {
 	Apps   []App  `json:"apps"`
 }
 
-// App is one instance the dashboard lists. Probe is the API's alone and never reaches a
+// App is one instance the dashboard lists. Service is the API's alone and never reaches a
 // viewer; every other key is the contract's.
 type App struct {
 	ID      string `json:"id"`
@@ -38,7 +37,7 @@ type App struct {
 	Group   string `json:"group"`
 	Href    string `json:"href"`
 	Version string `json:"version,omitempty"`
-	Probe   string `json:"probe"`
+	Service string `json:"service"`
 }
 
 // groups are the catalog groups the contract allows, and the order the dashboard shows
@@ -59,7 +58,7 @@ func Load(path string) (*Config, error) {
 }
 
 // Parse decodes and validates one config. It is strict: a key the contract does not have
-// is a typo, and a probe the API cannot dial would be an app that never answers.
+// is a typo, and a Service the API cannot select would be an app that never answers.
 func Parse(data []byte, path string) (*Config, error) {
 	var c Config
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -78,6 +77,7 @@ func Parse(data []byte, path string) (*Config, error) {
 func (c *Config) Validate() error {
 	var problems []string
 	seen := make(map[string]bool, len(c.Apps))
+	seenService := make(map[string]bool, len(c.Apps))
 	for i, a := range c.Apps {
 		at := fmt.Sprintf("apps[%d]", i)
 		switch {
@@ -99,9 +99,13 @@ func (c *Config) Validate() error {
 		if !strings.HasPrefix(a.Href, "/") && !strings.HasPrefix(a.Href, "https://") {
 			problems = append(problems, at+".href: "+strconv.Quote(a.Href)+" is neither a path on this host nor an https address")
 		}
-		if u, err := url.Parse(a.Probe); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			problems = append(problems, at+".probe: "+strconv.Quote(a.Probe)+" is not an address the API can dial")
+		switch {
+		case !dnsLabel.MatchString(a.Service):
+			problems = append(problems, at+".service: "+strconv.Quote(a.Service)+" is not a Service name")
+		case seenService[a.Service]:
+			problems = append(problems, at+".service: "+strconv.Quote(a.Service)+" is named twice")
 		}
+		seenService[a.Service] = true
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "\n"))

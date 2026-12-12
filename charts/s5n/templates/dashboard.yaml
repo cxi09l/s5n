@@ -34,23 +34,16 @@ data:
     {{- $tag := default $variant.tag $cfg.image.tag }}
     {{- $version := "" }}
     {{- if and $tag (not (and $cfg.image.digest (not $cfg.image.tag))) }}{{ $version = toString $tag }}{{ end }}
-    {{- /* The probe is the path the app's own readinessProbe asks, against its Service, so
-           Ready and "answering" cannot disagree. rTorrent and Deluge are asked on the web
-           container in front of them, and an app whose probe is a TCP connect gets its
-           Service root, which is the listener's answer and no more. */}}
-    {{- $path := "" }}
-    {{- if or (eq $inst.app "rtorrent") (eq $inst.app "deluge") }}{{ $path = printf "%s/" $urlBase }}
-    {{- else if $inst.arr }}{{ $path = printf "%s/ping" $urlBase }}
-    {{- else }}{{ $path = include "s5n.readinessPath" (dict "app" $inst.app "name" $inst.name) | trim }}
-    {{- end }}
-    {{- if not $path }}{{ $path = "/" }}{{ end }}
+    {{- /* The status comes from the Service's EndpointSlices: the kubelet runs the app's
+           readiness probe, and the API reads its verdict from Kubernetes. So the config
+           names the Service and no address, and the API dials no app. */}}
     {{- $entry := dict
           "id" $inst.name
           "app" $inst.app
           "title" (include "s5n.dashboardTitle" (dict "app" $inst.app "suffix" $inst.suffix) | trim)
           "group" (get (get $catalog $inst.app | default dict) "group")
           "href" $href
-          "probe" (printf "http://%s.%s.svc:%v%s" $inst.name $root.Release.Namespace $cfg.port $path) }}
+          "service" $inst.name }}
     {{- with $version }}{{ $_ := set $entry "version" . }}{{ end }}
     {{- $apps = append $apps $entry }}
     {{- end }}
@@ -84,8 +77,9 @@ metadata:
     {{- include "s5n.labels" $root | nindent 4 }}
     app.kubernetes.io/name: {{ $name }}-dashboard-api
 spec:
-  {{- /* One replica: every replica runs its own prober, so two of them would check every
-         app twice and half of its answers would be half the picture. */}}
+  {{- /* One replica: every replica keeps its own watch and its own view of each app, so a
+         second one would be a second stream to the API server and a viewer's status would
+         depend on which pod answered it. */}}
   replicas: 1
   selector:
     matchLabels:
@@ -112,7 +106,6 @@ spec:
           args:
             - api
             - --config=/etc/s5n/dashboard/apps.json
-            - --interval={{ $dashboard.interval }}
           ports:
             - name: http
               containerPort: 8080
