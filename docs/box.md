@@ -35,11 +35,12 @@ Each section marks its status:
   The palette is a theme (`internal/theme`), chosen by the `theme` key in the values file:
   a pair name (`s5n`, the default, or `minimal`, `swizzin`, `catppuccin`, `solarized`,
   `gruvbox`, `nord`, `dracula`) follows the terminal's background, and a variant name
-  (`s5n-light`, `catppuccin-mocha`) pins one. An unknown name stops box before it draws anything and
-  lists the names. Every variant passes a contrast test. box asks the terminal for its
-  background with OSC 11 followed by a device-attributes request every terminal answers,
-  so a terminal with no colour to report (PuTTY, screen, mosh) costs one round trip, not
-  a timeout; one that answers neither is given a second, and the answer is dark.
+  (`s5n-light`, `catppuccin-mocha`) pins one. An unknown name stops box before it draws
+  anything and lists the names. Every variant passes a contrast test. box asks the
+  terminal for its background with OSC 11 followed by a device-attributes request every
+  terminal answers, so a terminal with no colour to report (PuTTY, screen, mosh) costs one
+  round trip, not a timeout; one that answers neither is given a second, and the answer is
+  dark.
   Painting the terminal's own background is a separate opt-in, restored on every exit
   box can catch; `kill -9` or a dropped connection leaves it behind.
   Choosing another library later means rewriting one adapter, not the configure flow.
@@ -713,18 +714,19 @@ Proposed:
   history and `ps`), and none supplied means a generated one, printed once.
 
 **The sign-in page carries the s5n mark, in root's theme (decided).** Authelia can be
-themed only through its `theme:` and `server.asset_path`, so box draws `logo.png` and
-`favicon.ico` from root's `theme:` and puts them beside the login's configuration. A theme
-pair (`s5n`, the default) gets Authelia's dark page and the pair's dark palette, so the
-mark keeps its real colours; a pinned light variant gets the light page. The page's own
-colours come through an Envoy Gateway Lua filter on the login's route: the filter serves
-a stylesheet under `/auth` and adds one `<link>` to the portal, and the sheet is the same
-palette as the mark. Lua is enabled only on the Envoy Gateway box installs, so it stays
-off for a controller box did not install; one whose configuration has it off leaves the
-page stock rather than a route that answers 500. Authelia's Content-Security-Policy is
-left as it ships, because `'self'` admits a same-origin sheet. Root's `apply` re-renders
-the login whenever its configuration, pictures or filter differ, so a theme change shows
-up at once.
+themed only through its `theme:` and `server.asset_path`, so box draws `logo.png` from
+root's `theme:` and `favicon.ico` from the brand's own picture, and puts them beside the
+login's configuration. A theme pair (`s5n`, the default) gets Authelia's dark page and the
+pair's dark palette, so the mark is drawn in that palette's ink; a pinned light variant
+gets the light page. The favicon is one picture in every theme: it is drawn for a browser's
+tab, which is not a page box paints. The page's own colours come through an Envoy Gateway
+Lua filter on the login's route: the filter serves a stylesheet under `/auth` and adds one
+`<link>` to the portal, and the sheet is the same palette as the mark. Lua is enabled only
+on the Envoy Gateway box installs, so it stays off for a controller box did not install;
+one whose configuration has it off leaves the page stock rather than a route that answers
+500. Authelia's Content-Security-Policy is left as it ships, because `'self'` admits a
+same-origin sheet. Root's `apply` re-renders the login whenever its configuration,
+pictures or filter differ, so a theme change shows up at once.
 
 ## Commands
 

@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -115,97 +117,86 @@ func TestMarkPNG(t *testing.T) {
 	}
 }
 
-// The pixel-exact favicon: 16 px is 2 px cells with no gap, 32 px is 3 px cells
-// with a 1 px gap, and the 5 is centred.
-func TestFaviconPNG(t *testing.T) {
-	ink := darkLook().Lit
+// The favicon is the brand's picture, pixel for pixel: testdata holds the brand's
+// own drawings, so a moved piece, a changed ink or a different corner fails here.
+// A corner's edge may differ by a few counts, cornerAlpha being that curve rounded.
+func TestFaviconIsTheBrandPicture(t *testing.T) {
+	ico, err := FaviconICO()
+	if err != nil {
+		t.Fatalf("FaviconICO: %v", err)
+	}
 	for _, size := range FaviconSizes {
-		data, err := FaviconPNG(ink, size)
+		got, err := png.Decode(bytes.NewReader(icoPayload(t, ico, size)))
 		if err != nil {
-			t.Fatalf("%d: %v", size, err)
+			t.Fatalf("%d: decode the ICO payload: %v", size, err)
 		}
-		img, err := png.Decode(bytes.NewReader(data))
-		if err != nil {
-			t.Fatalf("%d: decode: %v", size, err)
+		want := referenceFavicon(t, size)
+		if got.Bounds() != want.Bounds() {
+			t.Fatalf("%d: drew %v, the reference is %v", size, got.Bounds(), want.Bounds())
 		}
-		if img.Bounds().Dx() != size || img.Bounds().Dy() != size {
-			t.Fatalf("%d: size = %v", size, img.Bounds())
-		}
-		checkFaviconCells(t, img, size, ink)
-		checkFaviconGap(t, img, size, ink)
-	}
-}
-
-// Every lit cell is the ink, every unlit cell of the 5x7 box and the tile's corner
-// are transparent, so the browser's own chrome shows through.
-func checkFaviconCells(t *testing.T, img image.Image, size int, ink color.NRGBA) {
-	t.Helper()
-	geom := faviconCells[size]
-	ox, oy := faviconOrigin(size)
-	glyph := glyphs[Five]
-	for row := 0; row < 7; row++ {
-		for col := 0; col < 5; col++ {
-			x := ox + col*(geom.cell+geom.gap) + geom.cell/2
-			y := oy + row*(geom.cell+geom.gap) + geom.cell/2
-			got := pixel(img, x, y)
-			if glyph[row][col] == '#' {
-				if got != ink {
-					t.Errorf("%d: lit cell %d,%d = %s, want the accent %s", size, row, col, Hex(got), Hex(ink))
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				if msg := faviconPixelDiff(pixel(got, x, y), pixel(want, x, y)); msg != "" {
+					t.Fatalf("%d: %d,%d: %s", size, x, y, msg)
 				}
-				continue
-			}
-			if got.A != 0 {
-				t.Errorf("%d: unlit cell %d,%d is drawn (%d opaque)", size, row, col, got.A)
 			}
 		}
-	}
-	if got := pixel(img, 0, 0); got.A != 0 {
-		t.Errorf("%d: the tile's corner is painted", size)
-	}
-	// The drawing is centred: its bounds start where the centring says.
-	minX, minY := size, size
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			if pixel(img, x, y).A == 0 {
-				continue
-			}
-			if x < minX {
-				minX = x
-			}
-			if y < minY {
-				minY = y
-			}
-		}
-	}
-	if minX != ox || minY != oy {
-		t.Errorf("%d: the 5 starts at %d,%d, want the centred %d,%d", size, minX, minY, ox, oy)
 	}
 }
 
-// The one difference between the sizes: at 16 px cells touch, so the pixel between
-// two lit cells is lit; at 32 px that pixel is the transparent gap.
-func checkFaviconGap(t *testing.T, img image.Image, size int, ink color.NRGBA) {
+// referenceFavicon is the brand generator's picture of one size, from testdata.
+func referenceFavicon(t *testing.T, size int) image.Image {
 	t.Helper()
-	geom := faviconCells[size]
-	ox, oy := faviconOrigin(size)
-	between := ox + geom.cell
-	if geom.gap == 0 {
-		if got := pixel(img, between, oy); got != ink {
-			t.Errorf("%d: the no-gap drawing has a hole between cells (%s)", size, Hex(got))
-		}
-		return
+	ref, err := os.ReadFile(filepath.Join("testdata", fmt.Sprintf("favicon-%d.png", size)))
+	if err != nil {
+		t.Fatalf("%d: %v", size, err)
 	}
-	if got := pixel(img, between, oy+geom.cell/2); got.A != 0 {
-		t.Errorf("%d: the 1 px gap between cells is painted (%d opaque)", size, got.A)
+	want, err := png.Decode(bytes.NewReader(ref))
+	if err != nil {
+		t.Fatalf("%d: decode testdata: %v", size, err)
 	}
+	return want
 }
 
-// faviconOrigin is where the 5 starts in a size-square tile; the rest is margin.
-func faviconOrigin(size int) (x, y int) {
-	geom := faviconCells[size]
-	w := 5*geom.cell + 4*geom.gap
-	h := 7*geom.cell + 6*geom.gap
-	return (size - w) / 2, (size - h) / 2
+// faviconPixelDiff says how a drawn pixel misses the reference, or "" when it is
+// close enough: equal everywhere, except that a corner edge (a reference pixel
+// neither clear nor opaque) may be off by up to 8 in each channel.
+func faviconPixelDiff(g, w color.NRGBA) string {
+	if g == w {
+		return ""
+	}
+	if w.A == 0 || w.A == 0xFF {
+		return fmt.Sprintf("%v, the reference is %v", g, w)
+	}
+	for _, c := range []struct {
+		name string
+		a, b uint8
+	}{{"r", g.R, w.R}, {"g", g.G, w.G}, {"b", g.B, w.B}, {"a", g.A, w.A}} {
+		if diff := int(c.a) - int(c.b); diff > 8 || diff < -8 {
+			return fmt.Sprintf("%v, the reference is %v: %s is off by %d", g, w, c.name, diff)
+		}
+	}
+	return ""
+}
+
+// icoPayload is the PNG one ICO entry carries.
+func icoPayload(t *testing.T, ico []byte, size int) []byte {
+	t.Helper()
+	count := int(binary.LittleEndian.Uint16(ico[4:]))
+	for i := 0; i < count; i++ {
+		entry := ico[6+16*i:]
+		if int(entry[0]) != size {
+			continue
+		}
+		length := int(binary.LittleEndian.Uint32(entry[8:]))
+		offset := int(binary.LittleEndian.Uint32(entry[12:]))
+		if offset+length > len(ico) {
+			t.Fatalf("the %d entry runs past the file: %d+%d > %d", size, offset, length, len(ico))
+		}
+		return ico[offset : offset+length]
+	}
+	t.Fatalf("the ICO carries no %d entry", size)
+	return nil
 }
 
 // pixel is one pixel as a non-premultiplied colour, as the PNG was written.
@@ -216,8 +207,7 @@ func pixel(img image.Image, x, y int) color.NRGBA {
 // The container: two entries, 16 and 32, each a PNG payload of the size it claims
 // and inside the file.
 func TestFaviconICO(t *testing.T) {
-	ink := darkLook().Lit
-	data, err := FaviconICO(ink)
+	data, err := FaviconICO()
 	if err != nil {
 		t.Fatalf("FaviconICO: %v", err)
 	}
@@ -362,7 +352,7 @@ func TestAutheliaBackgroundsAreTheirOKLCH(t *testing.T) {
 
 // A size with no cell geometry is a bug in the caller, not a picture to invent.
 func TestFaviconRejectsWhatItCannotDraw(t *testing.T) {
-	if _, err := FaviconPNG(darkLook().Lit, 48); err == nil {
+	if _, err := FaviconPNG(48); err == nil {
 		t.Error("a 48 px favicon was drawn")
 	}
 	if _, err := MarkPNG(darkLook(), 0); err == nil {

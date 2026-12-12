@@ -188,39 +188,91 @@ func (l Look) ink(p Piece) color.NRGBA {
 	return l.Lit
 }
 
-// The favicon is the 5 alone, pixel-exact so nothing is antialiased: 2 px cells
-// with no gap at 16, 3 px with a 1 px gap at 32. Below 64 px the field's unlit
-// pieces drop out, so the favicon is one glyph, not the word.
-var faviconCells = map[int]struct{ cell, gap int }{
-	16: {2, 0},
-	32: {3, 1},
+// The favicon's own palette, which no theme changes: a browser draws it in a tab's
+// chrome rather than on a page box paints, so it is the brand's picture.
+var (
+	faviconInk  = color.NRGBA{R: 0x17, G: 0x8F, B: 0x77, A: 0xFF} // #178F77, the 5 at 16 px
+	faviconTile = color.NRGBA{R: 0x11, G: 0x16, B: 0x1B, A: 0xFF} // #11161B, the 32 px tile's ground
+	faviconFive = color.NRGBA{R: 0x3D, G: 0xD6, B: 0xB5, A: 0xFF} // #3DD6B5, the 5 on the tile
+)
+
+// faviconDrawing is how one size is laid out: a pixel per cell plus the gap between
+// cells, where the 5's box starts, the ink it takes, and whether it sits on the
+// tile. The margins are the reference pictures': 3 and 1 at 16 px, 9 and 6 at 32.
+type faviconDrawing struct {
+	cell, gap int
+	x, y      int
+	ink       color.NRGBA
+	tile      bool
+}
+
+// The favicon is the 5 alone, pixel-exact so nothing is antialiased: 2 px pieces on
+// a transparent ground at 16, 2 px pieces with a 1 px gap on the tile at 32. It is
+// one glyph, not the word, and one picture in every theme.
+var faviconDrawings = map[int]faviconDrawing{
+	16: {cell: 2, gap: 0, x: 3, y: 1, ink: faviconInk},
+	32: {cell: 2, gap: 1, x: 9, y: 6, ink: faviconFive, tile: true},
 }
 
 // FaviconSizes are the sizes an ICO carries, smallest first.
 var FaviconSizes = []int{16, 32}
 
-// FaviconPNG draws the 5 in one ink on a transparent tile. Only 16 and 32 exist:
-// any other size is a call with no drawing behind it.
-func FaviconPNG(ink color.NRGBA, size int) ([]byte, error) {
-	geom, ok := faviconCells[size]
+// FaviconPNG draws one size of the favicon. Only 16 and 32 exist: any other size is
+// a call with no drawing behind it.
+func FaviconPNG(size int) ([]byte, error) {
+	drawing, ok := faviconDrawings[size]
 	if !ok {
 		return nil, errFaviconSize(size)
 	}
-	glyph := glyphs[Five]
-	w := 5*geom.cell + 4*geom.gap
-	h := 7*geom.cell + 6*geom.gap
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	ox := (size - w) / 2
-	oy := (size - h) / 2
+	if drawing.tile {
+		drawTile(img, faviconTile)
+	}
+	glyph := glyphs[Five]
 	for row := 0; row < 7; row++ {
 		for col := 0; col < 5; col++ {
 			if glyph[row][col] != '#' {
 				continue
 			}
-			fill(img, ox+col*(geom.cell+geom.gap), oy+row*(geom.cell+geom.gap), geom.cell, ink)
+			fill(img, drawing.x+col*(drawing.cell+drawing.gap), drawing.y+row*(drawing.cell+drawing.gap), drawing.cell, drawing.ink)
 		}
 	}
 	return encodePNG(img)
+}
+
+// cornerAlpha is the tile's top-left 7x7 corner, alpha only, taken from the brand
+// generator's reference picture (radius 7, a cubic corner with its control points
+// at 0.55*r) and mirrored into the other three. Every pixel outside it is opaque.
+var cornerAlpha = [7][7]uint8{
+	{0, 0, 0, 40, 131, 203, 255},
+	{0, 0, 104, 247, 255, 255, 255},
+	{0, 108, 255, 255, 255, 255, 255},
+	{44, 251, 255, 255, 255, 255, 255},
+	{139, 255, 255, 255, 255, 255, 255},
+	{215, 255, 255, 255, 255, 255, 255},
+	{255, 255, 255, 255, 255, 255, 255},
+}
+
+// drawTile fills the square with the ground and shapes its corners into a squircle.
+func drawTile(img *image.NRGBA, ground color.NRGBA) {
+	size := img.Bounds().Dx()
+	fill(img, 0, 0, size, ground)
+	for y := 0; y < len(cornerAlpha); y++ {
+		for x := 0; x < len(cornerAlpha); x++ {
+			if cornerAlpha[y][x] == 0xFF {
+				continue
+			}
+			var c color.NRGBA
+			if a := cornerAlpha[y][x]; a != 0 {
+				c = ground
+				c.A = a
+			}
+			img.SetNRGBA(x, y, c)
+			img.SetNRGBA(size-1-x, y, c)
+			img.SetNRGBA(x, size-1-y, c)
+			img.SetNRGBA(size-1-x, size-1-y, c)
+		}
+	}
 }
 
 // FaviconICO is favicon.ico: an ICONDIR with one PNG payload per size. It is
@@ -228,10 +280,10 @@ func FaviconPNG(ink color.NRGBA, size int) ([]byte, error) {
 // reads a PNG payload inside an ICO (allowed since Windows Vista), and Authelia
 // serves the file as-is (internal/server/handlers.go:171, `r.GET("/favicon.ico",
 // ...)`).
-func FaviconICO(ink color.NRGBA) ([]byte, error) {
+func FaviconICO() ([]byte, error) {
 	payloads := make([][]byte, 0, len(FaviconSizes))
 	for _, size := range FaviconSizes {
-		data, err := FaviconPNG(ink, size)
+		data, err := FaviconPNG(size)
 		if err != nil {
 			return nil, err
 		}
