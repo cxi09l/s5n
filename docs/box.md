@@ -2665,8 +2665,8 @@ already holds.
 
 - `apps` writes the app list as bytes serialised once, when the config file was read,
   with its gzip copy and an ETag: a viewer that has the bytes asks with
-  `If-None-Match` and gets `304`. The address the API dials each app at is the API's
-  own and is not in the answer.
+  `If-None-Match` and gets `304`. The Service whose endpoints decide each status is the
+  API's own and is not in the answer.
 - `me` copies the two headers the login forwards into the name and, when the edge
   sends one, a display name, plus where sign-out goes. No `Remote-User` is a `401`:
   that request the login did not answer for.
@@ -2674,31 +2674,39 @@ already holds.
   per transition, a comment every 25 seconds so no proxy closes an idle stream, and a
   reconnect hint. v1 sends `up` and `down` only.
 
-One goroutine owns the checks, however many pages are open: every
-`dashboard.interval` it dials each app's own readiness path on its Service, spread
-across the interval so a box with more apps does not burst, at most eight at a time,
-each bounded by a timeout. An answer below `400` is up, as a kubelet's `httpGet` probe
-reads it; an app is down only after two failures in a row, and `since` is when it
-entered that state. A viewer subscribes to what the prober concluded and never starts a
-check; a viewer too slow to keep up is dropped, and its reconnect gets a fresh
-snapshot.
+The API dials no app, and nothing in the release reaches an app's web port for it to
+read. The kubelet already runs every app's readiness probe, so the API reads that
+verdict from Kubernetes: one list of the EndpointSlices behind the release's Services,
+then a watch from the version the list reached. An app is up while any endpoint behind
+its Service is ready; it reads down only after ten seconds of not ready, so a restart
+does not flash red, and up again at once. `since` is when that state began, and an app
+with no slice yet is left out of the snapshot rather than read as down. A `410`, a
+watch that ends, and a config that names other Services are each a fresh list; an
+error waits a second before the next attempt, doubling to thirty, and a connection that
+lasted a minute resets it. The projected ServiceAccount token is read again before every
+request, because it rotates. A viewer subscribes to what the watcher reported and never
+causes a request: a hundred of them are one list and one watch. A viewer too slow to
+keep up is dropped, and its reconnect gets a fresh snapshot.
 
 The config is one file the chart renders into a ConfigMap, mounted read-only:
-`host`, `s5n`, `logout` and, for each app, its id, its catalog entry, the title it is
-listed under, its group, where it opens (a path, or its own host name), the image tag
-the release deploys (absent when the pin is a digest alone) and the address to check.
-The list is the enabled apps whose route is published. The API re-reads the file every
-five seconds, so a chart that changed only the list restarts nothing; a file that does
-not parse keeps the last one that did and is one line in the log.
+`host`, `s5n`, the theme the page starts in, `logout` and, for each app, its id, its
+catalog entry, the title it is listed under, its group, where it opens (a path, or its
+own host name), the image tag the release deploys (absent when the pin is a digest
+alone) and the Service its status comes from. The list is the enabled apps whose route
+is published. The API re-reads the file every five seconds, so a chart that changed
+only the list restarts nothing; a file that does not parse keeps the last one that did
+and is one line in the log.
 
 `contract/box-api-v1.schema.json` is the contract: s5n owns it, and bento generates its
-types from it. The pod needs no Kubernetes API and gets no ServiceAccount token; its
-egress is DNS and this release's apps on the port their probes dial.
+types from it. The API's ServiceAccount has a Role that grants `get`, `list` and
+`watch` on EndpointSlices and nothing else, and the pod alone mounts the token. Its
+egress is the API server's own addresses on 443 and 6443 -- no DNS, because Kubernetes
+names the server to it by address, and no app's port.
 
-The block is `dashboard:` in the chart's values: `enabled`, `interval`,
-`api.resources`, and `bento.image`, whose tag is empty until an image is published --
-a release with `dashboard.enabled` on and no tag serves the API alone. nginx serving
-the page is one pod, read-only, with only `/tmp` writable.
+The block is `dashboard:` in the chart's values: `enabled`, `api.resources`, and
+`bento.image`, whose tag is empty until an image is published -- a release with
+`dashboard.enabled` on and no tag serves the API alone. nginx serving the page is one
+pod, read-only, with only `/tmp` writable.
 
 ## status and doctor (proposed; doctor planned)
 
