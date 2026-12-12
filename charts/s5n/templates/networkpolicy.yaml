@@ -238,6 +238,14 @@ spec:
         {{- with $root.Values.networkPolicy.extraHttpFrom }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- if $root.Values.dashboard.enabled }}
+        {{- /* The dashboard's API checks every app a person can open at its readiness path,
+               on the port the route serves: the same page, asked from inside. */}}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $root.Release.Name }}-dashboard-api
+              s5n.io/role: dashboard-api
+        {{- end }}
       ports:
         - port: http
           protocol: TCP
@@ -299,6 +307,14 @@ spec:
         {{- toYaml $root.Values.networkPolicy.gatewayFrom | nindent 8 }}
         {{- with $root.Values.networkPolicy.extraHttpFrom }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $root.Values.dashboard.enabled }}
+        {{- /* The dashboard's API checks every app a person can open at its readiness path,
+               on the port the route serves: the same page, asked from inside. */}}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $root.Release.Name }}-dashboard-api
+              s5n.io/role: dashboard-api
         {{- end }}
         {{- end }}
         {{- range $caller := $callers }}

@@ -1436,3 +1436,73 @@ if "routes" in json.loads(os.environ["ROUTES_DEFAULT"]):
     sys.exit("a release that runs none of the apps names a routes key the shipped s5n image may not read")
 PY
 echo "== apps.<app>.route: wiring.json carries the printed apps' state, false only where the Gateway publishes none"
+
+# The dashboard is off by default, so the default render carries none of it. On, it is one
+# ConfigMap, the API's Deployment and Service, a route whose API rule has no request timeout
+# (the status stream is one connection), its own policies, and a rule in every listed app's
+# policy that admits the API on the port its readiness path answers: without that rule every
+# check times out and every app reads as down. Its list is the box's own apps, each with the
+# tag the chart deploys and never the address the API dials; bento renders only with a tag.
+if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | grep -qi dashboard; then
+  echo "the default render carries the dashboard: it is off by default"; exit 1
+fi
+dash=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml)
+for want in 'name: t-dashboard-api' 'value: /api/box/' 'request: 0s' \
+            's5n.io/role: dashboard-api' 's5n.io/role: dashboard-bento' \
+            'automountServiceAccountToken: false'; do
+  grep -qF -- "$want" <<<"$dash" || { echo "the dashboard render has no ${want}"; exit 1; }
+done
+if helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
+     --set dashboard.bento.image.tag= | grep -q 's5n.io/role: dashboard-bento'; then
+  echo "bento renders with no image tag"; exit 1
+fi
+dashboard_check() { # dashboard_check <label> [helm args...]: the list and the policies agree
+  helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml "${@:2}" | LABEL="$1" python3 -c '
+import json, os, sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
+apps = json.loads(cm["data"]["apps.json"])["apps"]
+problems = []
+ids = [a["id"] for a in apps]
+if len(ids) != len(set(ids)):
+    problems.append("two rows share an id")
+images = {}
+for d in docs:
+    if d["kind"] == "StatefulSet":
+        c = d["spec"]["template"]["spec"]["containers"][0]
+        images[d["metadata"]["name"]] = c["image"]
+admits = set()
+for d in docs:
+    if d["kind"] != "NetworkPolicy" or not d["metadata"]["name"].endswith("-ingress"):
+        continue
+    for rule in d["spec"].get("ingress") or []:
+        froms = rule.get("from") or []
+        ports = [p.get("port") for p in rule.get("ports") or []]
+        if "http" in ports and any((f.get("podSelector") or {}).get("matchLabels", {}).get("s5n.io/role") == "dashboard-api" for f in froms):
+            admits.add(d["metadata"]["name"][: -len("-ingress")])
+for a in apps:
+    if "probe" not in a:
+        problems.append("%s has no probe" % a["id"])
+    if a["id"] not in admits:
+        problems.append("%s does not admit the API, so every check of it times out" % a["id"])
+    image = images.get(a["id"], "")
+    tag = image.split("@")[0].rsplit(":", 1)[-1] if ":" in image.split("@")[0].rsplit("/", 1)[-1] else ""
+    if image and tag and a.get("version") != tag:
+        problems.append("%s says %r, its StatefulSet runs %r" % (a["id"], a.get("version"), tag))
+if not {"sonarr-4k", "radarr-4k"} <= set(ids):
+    problems.append("the second Arr instances are missing")
+if problems:
+    print("the dashboard (%s): %s" % (os.environ["LABEL"], "; ".join(problems))); sys.exit(1)
+' || exit 1
+}
+dashboard_check "all apps"
+dashboard_check "a tag pin" --set apps.sonarr.image.tag=9.9.9
+digest_version=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set apps.sonarr.image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000 |
+  python3 -c '
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
+print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
+[ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
+echo "== dashboard: off by default; on, every listed app admits the API, versions are the deployed tag, bento only with a tag"
