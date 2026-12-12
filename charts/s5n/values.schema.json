@@ -258,18 +258,13 @@
     "dashboard": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The page bento serves at / and the read-only API it reads. Off by default: bento's image is not published yet, and a release with this on serves the API alone until its tag names one.",
+      "description": "The page bento serves at / and the read-only API it reads. Off by default: bento's image is not published yet, and a release with this on serves the API alone until its tag names one. The API reads each app's status from its Service's EndpointSlices, so nothing in the release dials an app.",
       "required": [
         "enabled"
       ],
       "properties": {
         "enabled": {
           "type": "boolean"
-        },
-        "interval": {
-          "type": "string",
-          "pattern": "^([1-9][0-9]*(s|m|h))+$",
-          "description": "How often every app is checked, as a Go duration of a second or more, e.g. 10s or 1m. The checks are spread over the interval."
         },
         "api": {
           "type": "object",

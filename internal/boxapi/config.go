@@ -19,12 +19,13 @@ import (
 )
 
 // Config is the file the chart renders into the dashboard's ConfigMap and mounts at
-// --config: the box's name and release, where sign-out goes, and every app the dashboard
-// lists with the address its Service answers at.
+// --config: the box's name and release, where sign-out goes, the theme the page starts in,
+// and every app the dashboard lists with the Service its status comes from.
 type Config struct {
 	Host   string `json:"host"`
 	S5N    string `json:"s5n"`
 	Logout string `json:"logout"`
+	Theme  string `json:"theme,omitempty"`
 	Apps   []App  `json:"apps"`
 }
 

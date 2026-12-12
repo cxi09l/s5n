@@ -574,3 +574,30 @@ seccompProfile:
 /ping
 {{- end -}}
 {{- end -}}
+
+{{- /* s5n.apiServerCIDRs: the API server's addresses, for the two pods that dial it -- the
+       wiring Job's receipt and the dashboard's API. NetworkPolicy is evaluated after
+       kube-proxy has DNAT'd a Service, so what matters is each endpoint's address, not the
+       `kubernetes` Service's; the port is 443 or 6443. Both are looked up at install time,
+       and values.networkPolicy.apiServerCIDRs is the fallback for an offline render, where
+       lookup answers nothing.
+
+       EndpointSlices, not v1 Endpoints: Endpoints is deprecated and reading it makes
+       client-go warn on every install. A slice belongs to a Service through its
+       kubernetes.io/service-name label, and its addresses are IPv4 (/32) or IPv6 (/128). */}}
+{{- define "s5n.apiServerCIDRs" -}}
+{{- $api := list }}
+{{- with (lookup "v1" "Service" "default" "kubernetes") }}
+{{- range (.spec.clusterIPs | default list) }}{{ $api = append $api (printf "%s/%s" . (ternary "32" "128" (not (contains ":" .)))) }}{{ end }}
+{{- end }}
+{{- with (lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "") }}
+{{- range .items }}
+{{- $service := index (.metadata.labels | default dict) "kubernetes.io/service-name" | default "" }}
+{{- if eq $service "kubernetes" }}
+{{- range .endpoints }}{{ range .addresses }}{{ $api = append $api (printf "%s/%s" . (ternary "32" "128" (not (contains ":" .)))) }}{{ end }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range .Values.networkPolicy.apiServerCIDRs }}{{ $api = append $api . }}{{ end }}
+{{- toJson $api -}}
+{{- end -}}

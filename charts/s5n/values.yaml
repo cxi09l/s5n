@@ -127,9 +127,6 @@ secrets:
 # alone until dashboard.bento.image.tag names one.
 dashboard:
   enabled: false
-  # How often every app is checked, as a Go duration of a second or more. The checks are
-  # spread over the interval, so a box with more apps does not dial them all at once.
-  interval: 10s
   api:
     resources:
       # A request answers from memory: the config as bytes, its gzip copy, and one status

@@ -58,12 +58,13 @@
       }
     },
     "State": {
-      "description": "up: answering. down: not answering (two failed checks in a row). starting: reserved; v1 does not send it.",
+      "description": "up: answering. down: not answering (two failed checks in a row). starting and stopped: reserved; v1 sends neither. stopped will mean the box was asked to stop it.",
       "type": "string",
       "enum": [
         "up",
         "starting",
-        "down"
+        "down",
+        "stopped"
       ]
     },
     "AppStatus": {
@@ -112,11 +113,16 @@
           "description": "The s5n release (chart version) the box runs.",
           "type": "string",
           "minLength": 1
+        },
+        "theme": {
+          "description": "The box's theme, as its values file names it: a pair (s5n, minimal, catppuccin) or a pinned variant (catppuccin-mocha). The page's default until a device picks its own.",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
     "StatusSnapshot": {
-      "description": "GET /api/box/v1/status, Server-Sent Events. First event `snapshot`: every app's status. Then one `change` event (an AppStatus) per transition. A reconnect gets a fresh snapshot.",
+      "description": "GET /api/box/v1/status, Server-Sent Events. First event `snapshot`: every app's status. Then one `change` event (an AppStatus) per transition. Then `notices` (an object with the full `notices` list) whenever box's open notices change. A reconnect gets a fresh snapshot.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -127,6 +133,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/AppStatus"
+          }
+        },
+        "notices": {
+          "description": "Open notices, oldest first. Absent or empty: nothing needs a person. After the snapshot, an `event: notices` carries the full list whenever it changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Notice"
           }
         }
       }
@@ -150,6 +163,39 @@
         },
         "logout": {
           "description": "Where sign out goes.",
+          "type": "string"
+        }
+      }
+    },
+    "Notice": {
+      "description": "Something box needs a person for, as box posted it to the notify webhook. It stays until box posts the matching all-clear.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "event",
+        "text",
+        "since"
+      ],
+      "properties": {
+        "id": {
+          "description": "Stable while the condition lasts.",
+          "type": "string"
+        },
+        "event": {
+          "description": "The webhook's event word: stopped, rolled-back, unhealthy, host-guard.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The sentence box wrote, as the webhook carried it.",
+          "type": "string"
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "command": {
+          "description": "The box command that deals with it, when there is one.",
           "type": "string"
         }
       }

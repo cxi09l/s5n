@@ -17,12 +17,13 @@ type Body struct {
 	ETag  string
 }
 
-// appsDoc is the contract's Apps: the app list without the address the API dials each
-// app at, and without where sign-out goes.
+// appsDoc is the contract's Apps: the app list without the Service whose endpoints decide
+// each status, and without where sign-out goes.
 type appsDoc struct {
-	Host string    `json:"host"`
-	S5N  string    `json:"s5n,omitempty"`
-	Apps []wireApp `json:"apps"`
+	Host  string    `json:"host"`
+	S5N   string    `json:"s5n,omitempty"`
+	Theme string    `json:"theme,omitempty"`
+	Apps  []wireApp `json:"apps"`
 }
 
 // wireApp is the contract's App: every key an instance has, and no Service.
@@ -38,7 +39,7 @@ type wireApp struct {
 // newBody is the whole serialisation of one config: the array, its gzip copy and the
 // ETag a re-validation compares.
 func newBody(c *Config) (Body, error) {
-	doc := appsDoc{Host: c.Host, S5N: c.S5N, Apps: make([]wireApp, 0, len(c.Apps))}
+	doc := appsDoc{Host: c.Host, S5N: c.S5N, Theme: c.Theme, Apps: make([]wireApp, 0, len(c.Apps))}
 	for _, a := range c.Apps {
 		doc.Apps = append(doc.Apps, wireApp{
 			ID: a.ID, App: a.App, Title: a.Title, Group: a.Group, Href: a.Href, Version: a.Version,

@@ -55,15 +55,16 @@ func TestBodyIsTheAppsResponse(t *testing.T) {
 		t.Fatalf("serialise: %v", err)
 	}
 	var doc struct {
-		Host string           `json:"host"`
-		S5N  string           `json:"s5n"`
-		Apps []map[string]any `json:"apps"`
+		Host  string           `json:"host"`
+		S5N   string           `json:"s5n"`
+		Theme string           `json:"theme"`
+		Apps  []map[string]any `json:"apps"`
 	}
 	if err := json.Unmarshal(body.Plain, &doc); err != nil {
 		t.Fatalf("the body is not JSON: %v\n%s", err, body.Plain)
 	}
-	if doc.Host != "box.example.com" || doc.S5N != "0.9.0" {
-		t.Fatalf("body = %s, want the box's name and release", body.Plain)
+	if doc.Host != "box.example.com" || doc.S5N != "0.9.0" || doc.Theme != "catppuccin-mocha" {
+		t.Fatalf("body = %s, want the box's name, release and theme", body.Plain)
 	}
 	if len(doc.Apps) != 3 {
 		t.Fatalf("body lists %d apps, want 3", len(doc.Apps))
@@ -78,6 +79,19 @@ func TestBodyIsTheAppsResponse(t *testing.T) {
 	}
 	if got := mapField(doc.Apps[0], "service"); got != "" {
 		t.Fatalf("the body's first app names a Service: %q", got)
+	}
+
+	// A values file with no theme leaves the key out: the page keeps its own default.
+	bare, err := Parse([]byte(strings.Replace(goodConfig, "\"theme\": \"catppuccin-mocha\",\n", "", 1)), "apps.json")
+	if err != nil {
+		t.Fatalf("parse a config with no theme: %v", err)
+	}
+	plain, err := newBody(bare)
+	if err != nil {
+		t.Fatalf("serialise: %v", err)
+	}
+	if bytes.Contains(plain.Plain, []byte(`"theme"`)) {
+		t.Fatalf("the body names a theme the values file does not: %s", plain.Plain)
 	}
 }
 

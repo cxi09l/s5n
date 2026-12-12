@@ -1438,18 +1438,21 @@ PY
 echo "== apps.<app>.route: wiring.json carries the printed apps' state, false only where the Gateway publishes none"
 
 # The dashboard is off by default, so the default render carries none of it. On, it is one
-# ConfigMap, the API's Deployment and Service, a route whose API rule has no request timeout
-# (the status stream is one connection) and its own policies. The API reads each app's
-# status from Kubernetes, so no app's policy admits it: nothing in the namespace reaches an
-# app's web port. Its list is the box's own apps, each with the tag the chart deploys and
-# never the address the API watches; bento renders only with a tag.
+# ConfigMap, the API's Deployment and Service under its own ServiceAccount, a route whose
+# API rule has no request timeout (the status stream is one connection) and the API's own
+# policy. The API reads each app's status from its Service's EndpointSlices, so its Role is
+# endpointslices get/list/watch and nothing else, no app's policy admits it, and its only
+# egress is the API server. Its list is the box's own apps, each naming its Service and the
+# tag the chart deploys; bento renders only with a tag.
 if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | grep -qi dashboard; then
   echo "the default render carries the dashboard: it is off by default"; exit 1
 fi
-dash=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml)
+dash=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
+  --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32')
 for want in 'name: t-dashboard-api' 'value: /api/box/' 'request: 0s' \
             's5n.io/role: dashboard-api' 's5n.io/role: dashboard-bento' \
-            'automountServiceAccountToken: false'; do
+            'automountServiceAccountToken: true' 'serviceAccountName: t-dashboard-api' \
+            'apiGroups: ["discovery.k8s.io"]' '"theme": "s5n"'; do
   grep -qF -- "$want" <<<"$dash" || { echo "the dashboard render has no ${want}"; exit 1; }
 done
 if helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
@@ -1457,15 +1460,20 @@ if helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml 
   echo "bento renders with no image tag"; exit 1
 fi
 dashboard_check() { # dashboard_check <label> [helm args...]: the list and the policies agree
-  helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml "${@:2}" | LABEL="$1" python3 -c '
+  helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32' "${@:2}" | LABEL="$1" python3 -c '
 import json, os, sys, yaml
 docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
-apps = json.loads(cm["data"]["apps.json"])["apps"]
+doc = json.loads(cm["data"]["apps.json"])
+apps = doc["apps"]
 problems = []
 ids = [a["id"] for a in apps]
 if len(ids) != len(set(ids)):
     problems.append("two rows share an id")
+if not doc.get("theme"):
+    problems.append("the list carries no theme")
+services = {d["metadata"]["name"] for d in docs if d["kind"] == "Service"}
 images = {}
 for d in docs:
     if d["kind"] == "StatefulSet":
@@ -1478,9 +1486,44 @@ for d in docs:
         for peer in rule.get("from") or []:
             if (peer.get("podSelector") or {}).get("matchLabels", {}).get("s5n.io/role") == "dashboard-api":
                 problems.append("%s admits the API, which reads status from Kubernetes and dials no app" % d["metadata"]["name"])
+role = next((d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "t-dashboard-api"), None)
+if role is None:
+    problems.append("the API has no Role")
+else:
+    rules = role.get("rules") or []
+    if len(rules) != 1:
+        problems.append("the API Role has %d rules, want one" % len(rules))
+    else:
+        rule = rules[0]
+        if (sorted(rule.get("apiGroups") or []) != ["discovery.k8s.io"]
+                or sorted(rule.get("resources") or []) != ["endpointslices"]
+                or sorted(rule.get("verbs") or []) != ["get", "list", "watch"]
+                or set(rule) - {"apiGroups", "resources", "verbs"}):
+            problems.append("the API Role is not endpointslices get/list/watch alone: %r" % rule)
+policy = next((d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "t-dashboard-api"), None)
+if policy is None:
+    problems.append("the API has no NetworkPolicy")
+else:
+    if not policy["spec"].get("ingress"):
+        problems.append("the API policy admits no Gateway")
+    egress = policy["spec"].get("egress") or []
+    if not egress:
+        problems.append("the API policy has no egress: it could not read the API server")
+    for rule in egress:
+        peers = rule.get("to") or []
+        if not peers:
+            problems.append("an egress rule of the API policy admits every destination")
+        for peer in peers:
+            if list(peer) != ["ipBlock"] or (peer.get("ipBlock") or {}).get("cidr") != "10.0.0.1/32":
+                problems.append("the API egress reaches %r, want the API server alone" % peer)
+        ports = {(p.get("port"), p.get("protocol")) for p in rule.get("ports") or []}
+        if not ports or ports - {(443, "TCP"), (6443, "TCP")}:
+            problems.append("the API egress opens %r, want the API server ports" % sorted(ports))
 for a in apps:
-    if "service" not in a:
-        problems.append("%s names no Service" % a["id"])
+    if a.get("service") not in services:
+        problems.append("%s watches %r, which is no Service in the render" % (a["id"], a.get("service")))
+    if "probe" in a:
+        problems.append("%s carries a probe address, so the API would dial it" % a["id"])
     image = images.get(a["id"], "")
     tag = image.split("@")[0].rsplit(":", 1)[-1] if ":" in image.split("@")[0].rsplit("/", 1)[-1] else ""
     if image and tag and a.get("version") != tag:
@@ -1494,6 +1537,7 @@ if problems:
 dashboard_check "all apps"
 dashboard_check "a tag pin" --set apps.sonarr.image.tag=9.9.9
 digest_version=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32' \
     --set apps.sonarr.image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000 |
   python3 -c '
 import json, sys, yaml
@@ -1501,4 +1545,4 @@ docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
 print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
 [ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
-echo "== dashboard: off by default; on, no app admits the API, versions are the deployed tag, bento only with a tag"
+echo "== dashboard: off by default; on, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, and bento renders only with a tag"

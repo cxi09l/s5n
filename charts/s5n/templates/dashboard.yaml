@@ -62,12 +62,51 @@ data:
     {{- if not (has (get $entry "group") $groups) }}{{ $sorted = append $sorted $entry }}{{ end }}
     {{- end }}
     {{- /* Sign-out is the portal's own page, which a link can open: Authelia's
-           /api/logout answers POST only, and the page posts it, then shows the login. */}}
-    {{- toPrettyJson (dict
+           /api/logout answers POST only, and the page posts it, then shows the login. The
+           theme is the root value as the values file names it, the page's default until a
+           device picks its own. */}}
+    {{- $doc := dict
           "host" (default "" $root.Values.gateway.host)
           "s5n" $root.Chart.Version
           "logout" "/auth/logout"
-          "apps" $sorted) | nindent 4 }}
+          "apps" $sorted }}
+    {{- with $root.Values.theme }}{{ $_ := set $doc "theme" . }}{{ end }}
+    {{- toPrettyJson $doc | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+---
+{{- /* The API's whole permission: read EndpointSlices. No pod, Service, ConfigMap or Secret
+       is read by the API, and its own config arrives as a mounted file. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-dashboard-api
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}-dashboard-api
+    namespace: {{ $root.Release.Namespace }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -95,7 +134,10 @@ spec:
         app.kubernetes.io/name: {{ $name }}-dashboard-api
         s5n.io/role: dashboard-api
     spec:
-      automountServiceAccountToken: false
+      {{- /* The API's Role is what this token may do, and reading EndpointSlices is all of
+             it; the pod alone carries the token, never the release's other workloads. */}}
+      automountServiceAccountToken: true
+      serviceAccountName: {{ $name }}-dashboard-api
       enableServiceLinks: false
       securityContext:
         {{- include "s5n.podSecurity" $root | nindent 8 }}
@@ -278,10 +320,10 @@ spec:
 {{- end }}
 {{- if or $root.Values.rehearsal $root.Values.networkPolicy.enabled }}
 ---
-{{- /* The API's isolation, and its own: these pods carry no instance label, so the release's
-       policies do not select them and this one is the whole policy. Egress is DNS and this
-       release's apps on the port their readiness probes dial -- nothing else, and no
-       Kubernetes API, which the pod has no token for either. */}}
+{{- /* The API's isolation, and its whole policy: these pods carry no instance label, so the
+       release's policies do not select them and this one decides everything. Egress is the
+       API server alone -- the pod reads each app's status from EndpointSlices, so it dials no
+       app and needs no DNS, because KUBERNETES_SERVICE_HOST is an address. */}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -302,25 +344,18 @@ spec:
       ports:
         - port: http
           protocol: TCP
+  {{- $api := include "s5n.apiServerCIDRs" $root | fromJsonArray }}
+  {{- with $api }}
   egress:
     - to:
-        - namespaceSelector: {}
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-        {{- /* NodeLocal DNS answers on a link-local address: see the release's own rule. */}}
+        {{- range $cidr := . }}
         - ipBlock:
-            cidr: 169.254.0.0/16
+            cidr: {{ $cidr | quote }}
+        {{- end }}
       ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/instance: {{ $root.Release.Name }}
-      ports:
-        - port: http
-          protocol: TCP
+        - { port: 443, protocol: TCP }
+        - { port: 6443, protocol: TCP }
+  {{- end }}
 {{- if $dashboard.bento.image.tag }}
 ---
 apiVersion: networking.k8s.io/v1

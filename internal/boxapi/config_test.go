@@ -11,6 +11,7 @@ const goodConfig = `{
   "host": "box.example.com",
   "s5n": "0.9.0",
   "logout": "/auth/logout",
+  "theme": "catppuccin-mocha",
   "apps": [
     {
       "id": "sonarr",
@@ -47,6 +48,9 @@ func TestParseReadsTheChartsConfig(t *testing.T) {
 	}
 	if cfg.Host != "box.example.com" || cfg.S5N != "0.9.0" || cfg.Logout != "/auth/logout" {
 		t.Fatalf("config = %+v, want the box's name, release and sign-out", cfg)
+	}
+	if cfg.Theme != "catppuccin-mocha" {
+		t.Fatalf("theme = %q, want the palette the values file names", cfg.Theme)
 	}
 	if len(cfg.Apps) != 3 {
 		t.Fatalf("apps = %d, want 3", len(cfg.Apps))
