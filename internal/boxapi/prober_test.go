@@ -57,7 +57,7 @@ func newFakeApps(t *testing.T, ids ...string) *fakeApps {
 // probeConfig is a config that lists ids, each probing this fake.
 func probeConfig(t testing.TB, f *fakeApps, ids ...string) *Config {
 	t.Helper()
-	cfg := &Config{Host: "box.example.com", Logout: "/auth/api/logout"}
+	cfg := &Config{Host: "box.example.com", Logout: "/auth/logout"}
 	for _, id := range ids {
 		cfg.Apps = append(cfg.Apps, App{
 			ID: id, App: id, Title: id, Group: "tools", Href: "/" + id,

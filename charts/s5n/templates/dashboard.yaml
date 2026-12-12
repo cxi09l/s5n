@@ -68,10 +68,12 @@ data:
     {{- range $entry := $apps }}
     {{- if not (has (get $entry "group") $groups) }}{{ $sorted = append $sorted $entry }}{{ end }}
     {{- end }}
+    {{- /* Sign-out is the portal's own page, which a link can open: Authelia's
+           /api/logout answers POST only, and the page posts it, then shows the login. */}}
     {{- toPrettyJson (dict
           "host" (default "" $root.Values.gateway.host)
           "s5n" $root.Chart.Version
-          "logout" "/auth/api/logout"
+          "logout" "/auth/logout"
           "apps" $sorted) | nindent 4 }}
 ---
 apiVersion: apps/v1

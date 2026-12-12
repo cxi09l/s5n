@@ -137,7 +137,7 @@ func TestMeIsWhoTheEdgeSignedIn(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 		t.Fatalf("me is not JSON: %v", err)
 	}
-	if doc.User != "liara" || doc.Name != "Liara T'Soni" || doc.Logout != "/auth/api/logout" {
+	if doc.User != "liara" || doc.Name != "Liara T'Soni" || doc.Logout != "/auth/logout" {
 		t.Fatalf("me = %+v, want the person and the config's sign-out", doc)
 	}
 

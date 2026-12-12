@@ -10,7 +10,7 @@ import (
 const goodConfig = `{
   "host": "box.example.com",
   "s5n": "0.9.0",
-  "logout": "/auth/api/logout",
+  "logout": "/auth/logout",
   "apps": [
     {
       "id": "sonarr",
@@ -45,7 +45,7 @@ func TestParseReadsTheChartsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if cfg.Host != "box.example.com" || cfg.S5N != "0.9.0" || cfg.Logout != "/auth/api/logout" {
+	if cfg.Host != "box.example.com" || cfg.S5N != "0.9.0" || cfg.Logout != "/auth/logout" {
 		t.Fatalf("config = %+v, want the box's name, release and sign-out", cfg)
 	}
 	if len(cfg.Apps) != 3 {
