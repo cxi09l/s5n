@@ -69,7 +69,7 @@ func probeConfig(t testing.TB, f *fakeApps, ids ...string) *Config {
 
 // newProberFor builds a store over a config file and a prober that never spreads its
 // checks: a test drives the rounds itself.
-func newProberFor(t *testing.T, cfg *Config) (*Store, *Hub, *Prober) {
+func newProberFor(t *testing.T, cfg *Config) (*Hub, *Prober) {
 	t.Helper()
 	body, err := json.Marshal(cfg)
 	if err != nil {
@@ -80,8 +80,7 @@ func newProberFor(t *testing.T, cfg *Config) (*Store, *Hub, *Prober) {
 		t.Fatalf("open: %v", err)
 	}
 	hub := NewHub()
-	p := NewProber(s, hub, time.Millisecond, 2*time.Second, &capture{})
-	return s, hub, p
+	return hub, NewProber(s, hub, time.Millisecond, 2*time.Second, &capture{})
 }
 
 // status reads one app's published status.
@@ -102,7 +101,7 @@ func status(hub *Hub, id string) (AppStatus, bool) {
 // row are.
 func TestStatusIsUpAtOnceAndDownAfterTwo(t *testing.T) {
 	f := newFakeApps(t, "sonarr")
-	_, hub, p := newProberFor(t, probeConfig(t, f, "sonarr"))
+	hub, p := newProberFor(t, probeConfig(t, f, "sonarr"))
 
 	p.Round(context.Background())
 	st, ok := status(hub, "sonarr")
@@ -159,7 +158,7 @@ func TestUpIsAnyAnswerBelowFourHundred(t *testing.T) {
 		f.mu.Lock()
 		f.status["app"] = tc.code
 		f.mu.Unlock()
-		_, hub, p := newProberFor(t, probeConfig(t, f, "app"))
+		hub, p := newProberFor(t, probeConfig(t, f, "app"))
 		// Two rounds: a failure is down only after two in a row.
 		p.Round(context.Background())
 		p.Round(context.Background())
@@ -181,7 +180,7 @@ func TestACheckThatOutlastsTheTimeoutIsAFailure(t *testing.T) {
 	f.mu.Lock()
 	f.block = block
 	f.mu.Unlock()
-	_, hub, p := newProberFor(t, probeConfig(t, f, "app"))
+	hub, p := newProberFor(t, probeConfig(t, f, "app"))
 	p.timeout = 50 * time.Millisecond
 	p.client.Timeout = 50 * time.Millisecond
 	for i := 0; i < 2; i++ {
@@ -226,7 +225,7 @@ func TestARoundChecksAtMostEightAtOnce(t *testing.T) {
 	f.mu.Lock()
 	f.block = block
 	f.mu.Unlock()
-	_, _, p := newProberFor(t, probeConfig(t, f, ids...))
+	_, p := newProberFor(t, probeConfig(t, f, ids...))
 	go func() {
 		// Let the round reach its limit before anything is answered.
 		time.Sleep(100 * time.Millisecond)
@@ -242,7 +241,7 @@ func TestARoundChecksAtMostEightAtOnce(t *testing.T) {
 func TestViewersAddNoChecks(t *testing.T) {
 	ids := []string{"sonarr", "radarr", "sonarr-4k"}
 	f := newFakeApps(t, ids...)
-	_, hub, p := newProberFor(t, probeConfig(t, f, ids...))
+	hub, p := newProberFor(t, probeConfig(t, f, ids...))
 	var cancels []func()
 	for i := 0; i < 100; i++ {
 		_, cancel := hub.Subscribe()
@@ -337,7 +336,7 @@ func TestAChangeReachesEveryViewer(t *testing.T) {
 // not from what it was before.
 func TestForgetStartsAnAppOver(t *testing.T) {
 	f := newFakeApps(t, "sonarr")
-	_, hub, p := newProberFor(t, probeConfig(t, f, "sonarr"))
+	hub, p := newProberFor(t, probeConfig(t, f, "sonarr"))
 	p.Round(context.Background())
 	p.Forget([]string{"sonarr"})
 	f.mu.Lock()

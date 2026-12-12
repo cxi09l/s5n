@@ -268,10 +268,7 @@ func TestWatchReloadsAndLogsOneLinePerBadFile(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	deadline := time.After(5 * time.Second)
-	for {
-		if len(log.all()) > 0 {
-			break
-		}
+	for len(log.all()) == 0 {
 		select {
 		case <-deadline:
 			t.Fatal("a bad config reached no log line")
