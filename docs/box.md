@@ -2654,6 +2654,52 @@ labels what it owns. If a managed object is edited by hand, status reports it as
 "changed outside box, `box apply` will undo it", and the next apply does. Nothing is
 locked, and box never pretends a hand edit stuck.
 
+## The dashboard (proposed)
+
+A box has a front page: a launcher for the apps it runs, served at `/` behind the
+box's one login. The page is bento (`github.com/swizzin/bento`); the data it shows comes
+from a read-only API the release runs beside it, under `/api/box/v1/`.
+
+The API is fast because there is nothing to do: every answer is memory the process
+already holds.
+
+- `apps` writes the app list as bytes serialised once, when the config file was read,
+  with its gzip copy and an ETag: a viewer that has the bytes asks with
+  `If-None-Match` and gets `304`. The address the API dials each app at is the API's
+  own and is not in the answer.
+- `me` copies the two headers the login forwards into the name and, when the edge
+  sends one, a display name, plus where sign-out goes. No `Remote-User` is a `401`:
+  that request the login did not answer for.
+- `status` is Server-Sent Events: the snapshot from memory at once, then one `change`
+  per transition, a comment every 25 seconds so no proxy closes an idle stream, and a
+  reconnect hint. v1 sends `up` and `down` only.
+
+One goroutine owns the checks, however many pages are open: every
+`dashboard.interval` it dials each app's own readiness path on its Service, spread
+across the interval so a box with more apps does not burst, at most eight at a time,
+each bounded by a timeout. An answer below `400` is up, as a kubelet's `httpGet` probe
+reads it; an app is down only after two failures in a row, and `since` is when it
+entered that state. A viewer subscribes to what the prober concluded and never starts a
+check; a viewer too slow to keep up is dropped, and its reconnect gets a fresh
+snapshot.
+
+The config is one file the chart renders into a ConfigMap, mounted read-only:
+`host`, `s5n`, `logout` and, for each app, its id, its catalog entry, the title it is
+listed under, its group, where it opens (a path, or its own host name), the image tag
+the release deploys (absent when the pin is a digest alone) and the address to check.
+The list is the enabled apps whose route is published. The API re-reads the file every
+five seconds, so a chart that changed only the list restarts nothing; a file that does
+not parse keeps the last one that did and is one line in the log.
+
+`contract/box-api-v1.schema.json` is the contract: s5n owns it, and bento generates its
+types from it. The pod needs no Kubernetes API and gets no ServiceAccount token; its
+egress is DNS and this release's apps on the port their probes dial.
+
+The block is `dashboard:` in the chart's values: `enabled`, `interval`,
+`api.resources`, and `bento.image`, whose tag is empty until an image is published --
+a release with `dashboard.enabled` on and no tag serves the API alone. nginx serving
+the page is one pod, read-only, with only `/tmp` writable.
+
 ## status and doctor (proposed; doctor planned)
 
 What `status` shows is decided above. What it leaves out is proposed, block by block,
