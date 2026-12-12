@@ -86,13 +86,33 @@ func TestAppsAnswersGzippedWhenAsked(t *testing.T) {
 	}
 }
 
-// The app list is read-only.
-func TestAppsRefusesAMethodItDoesNotHave(t *testing.T) {
-	srv, _, _ := testServer(t)
+// A client that says it cannot take gzip (`q=0`) is answered the plain bytes.
+func TestAppsAnswersPlainToAClientThatRefusesGzip(t *testing.T) {
+	srv, store, _ := testServer(t)
+	req := httptest.NewRequest(http.MethodGet, appsPath, nil)
+	req.Header.Set("Accept-Encoding", "gzip;q=0, identity")
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, appsPath, nil))
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST answered %d, want 405", rec.Code)
+	srv.Handler().ServeHTTP(rec, req)
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("content encoding = %q, want the plain bytes", got)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), store.Snapshot().Body.Plain) {
+		t.Fatal("the answer is not the stored app list")
+	}
+}
+
+// Every endpoint is read-only: nothing here takes a write, and a POST to a stream would
+// hold a connection open for a caller that meant something else.
+func TestEveryEndpointRefusesAMethodItDoesNotHave(t *testing.T) {
+	srv, _, _ := testServer(t)
+	for _, path := range []string{appsPath, mePath, statusPath} {
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s answered %d, want 405", method, path, rec.Code)
+			}
+		}
 	}
 }
 

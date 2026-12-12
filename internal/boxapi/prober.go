@@ -39,8 +39,15 @@ type track struct {
 }
 
 // NewProber is a prober for one store and hub. interval is the round's period, over which
-// the checks are spread, and timeout is what one check may take.
+// the checks are spread, and timeout is what one check may take. A non-positive value is
+// the default: an interval of none would spin, and no timeout would hold the round.
 func NewProber(store *Store, hub *Hub, interval, timeout time.Duration, log Logger) *Prober {
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
 	return &Prober{
 		store:    store,
 		hub:      hub,

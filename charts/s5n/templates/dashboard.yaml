@@ -54,11 +54,24 @@ data:
     {{- $apps = append $apps $entry }}
     {{- end }}
     {{- end }}
+    {{- /* The list is in the order the page shows it: the catalog's groups, then the app
+           key, because a YAML map has no order left for a template to read. A group the
+           contract does not list goes last rather than missing. */}}
+    {{- $groups := list "torrent" "usenet" "indexers" "library" "media" "tools" }}
+    {{- $sorted := list }}
+    {{- range $group := $groups }}
+    {{- range $entry := $apps }}
+    {{- if eq (get $entry "group") $group }}{{ $sorted = append $sorted $entry }}{{ end }}
+    {{- end }}
+    {{- end }}
+    {{- range $entry := $apps }}
+    {{- if not (has (get $entry "group") $groups) }}{{ $sorted = append $sorted $entry }}{{ end }}
+    {{- end }}
     {{- toPrettyJson (dict
           "host" (default "" $root.Values.gateway.host)
           "s5n" $root.Chart.Version
           "logout" "/auth/api/logout"
-          "apps" $apps) | nindent 4 }}
+          "apps" $sorted) | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -113,8 +126,10 @@ spec:
             failureThreshold: 5
           securityContext:
             {{- include "s5n.containerSecurity" $root | nindent 12 }}
+          {{- with (($dashboard.api | default dict).resources) }}
           resources:
-            {{- toYaml $dashboard.api.resources | nindent 12 }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             {{- /* Read-only, and no checksum annotation: the API re-reads the file, so a
                    chart that changed only this ConfigMap restarts nothing. */}}

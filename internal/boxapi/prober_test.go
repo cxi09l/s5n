@@ -67,9 +67,8 @@ func probeConfig(t testing.TB, f *fakeApps, ids ...string) *Config {
 	return cfg
 }
 
-// newProberFor builds a store over a config file and a prober that never spreads its
-// checks: a test drives the rounds itself.
-func newProberFor(t *testing.T, cfg *Config) (*Hub, *Prober) {
+// storeFor is a store over one config, for a test that builds its own prober.
+func storeFor(t *testing.T, cfg *Config) *Store {
 	t.Helper()
 	body, err := json.Marshal(cfg)
 	if err != nil {
@@ -79,8 +78,15 @@ func newProberFor(t *testing.T, cfg *Config) (*Hub, *Prober) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
+	return s
+}
+
+// newProberFor builds a store over a config file and a prober that never spreads its
+// checks: a test drives the rounds itself.
+func newProberFor(t *testing.T, cfg *Config) (*Hub, *Prober) {
+	t.Helper()
 	hub := NewHub()
-	return hub, NewProber(s, hub, time.Millisecond, 2*time.Second, &capture{})
+	return hub, NewProber(storeFor(t, cfg), hub, time.Millisecond, 2*time.Second, &capture{})
 }
 
 // status reads one app's published status.
@@ -188,6 +194,21 @@ func TestACheckThatOutlastsTheTimeoutIsAFailure(t *testing.T) {
 	}
 	if st, _ := status(hub, "app"); st.State != StateDown {
 		t.Fatalf("a check that never answered left it %q, want down", st.State)
+	}
+}
+
+// A round with no period would spin, and a check with no timeout would hold it: both
+// fall back to the API's defaults instead.
+func TestANonPositiveIntervalOrTimeoutIsTheDefault(t *testing.T) {
+	f := newFakeApps(t, "app")
+	hub, _ := newProberFor(t, probeConfig(t, f, "app"))
+	p := NewProber(storeFor(t, probeConfig(t, f, "app")), hub, 0, 0, nil)
+	if p.interval != 10*time.Second || p.timeout != 2*time.Second {
+		t.Fatalf("interval %v, timeout %v; want 10s and 2s", p.interval, p.timeout)
+	}
+	p = NewProber(storeFor(t, probeConfig(t, f, "app")), hub, -time.Second, -time.Second, nil)
+	if p.interval != 10*time.Second || p.timeout != 2*time.Second {
+		t.Fatalf("interval %v, timeout %v; want 10s and 2s", p.interval, p.timeout)
 	}
 }
 

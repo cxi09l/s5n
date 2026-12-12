@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -87,6 +88,11 @@ type meDoc struct {
 // me copies the two headers the login forwards into the contract's answer. A request with
 // no Remote-User is one the login did not answer for.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "who signed in is read-only", http.StatusMethodNotAllowed)
+		return
+	}
 	user := r.Header.Get(headerUser)
 	if user == "" {
 		http.Error(w, "no "+headerUser+": the box's login forwards it", http.StatusUnauthorized)
@@ -112,6 +118,11 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // transition, and a comment every ping so nothing between here and the browser closes it
 // as idle.
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "the status stream is read-only", http.StatusMethodNotAllowed)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "this server cannot stream", http.StatusInternalServerError)
@@ -196,15 +207,22 @@ func etagMatches(header, etag string) bool {
 	return false
 }
 
-// acceptsGzip reports whether a request asks for a gzip answer.
+// acceptsGzip reports whether a request asks for a gzip answer; `q=0` is a client saying
+// it cannot take one.
 func acceptsGzip(header string) bool {
 	for header != "" {
 		var part string
 		part, header = listNext(header)
-		part = strings.TrimSpace(part)
-		if part == "gzip" || strings.HasPrefix(part, "gzip;") {
-			return true
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.TrimSpace(name) != "gzip" {
+			continue
 		}
+		if q, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(q), 64); err == nil && f == 0 {
+				continue
+			}
+		}
+		return true
 	}
 	return false
 }
