@@ -2206,11 +2206,13 @@ if missing:
     problems.append("not in the list: " + ", ".join(missing))
 if extra:
     problems.append("in the list and not enabled: " + ", ".join(extra))
-# A second instance is a row of its own, named for its suffix.
-if len(have.get("radarr") or []) != 2:
-    problems.append("radarr has %d rows, want both instances" % len(have.get("radarr") or []))
-if not any(a.get("title") == "Radarr 4K" for a in have.get("radarr") or []):
-    problems.append("the second Radarr instance is not titled Radarr 4K")
+# Every instance is one row, and its id is the instance: two rows named alike are
+# two cards for one app.
+ids = [a.get("id") for a in apps]
+if len(ids) != len(set(ids)):
+    problems.append("two rows share an id")
+if any(" " in (i or "") for i in ids):
+    problems.append("a row's id is not a DNS label")
 if not any(a.get("version") for a in apps):
     problems.append("no app carries a version: the chart's pins are missing")
 if problems:
