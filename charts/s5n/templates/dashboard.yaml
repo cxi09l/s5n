@@ -323,7 +323,9 @@ spec:
 {{- /* The API's isolation, and its whole policy: these pods carry no instance label, so the
        release's policies do not select them and this one decides everything. Egress is the
        API server alone -- the pod reads each app's status from EndpointSlices, so it dials no
-       app and needs no DNS, because KUBERNETES_SERVICE_HOST is an address. */}}
+       app and needs no DNS, because KUBERNETES_SERVICE_HOST is an address. An offline render
+       with no networkPolicy.apiServerCIDRs names no destination, so the pod reaches nothing;
+       box looks the addresses up. */}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

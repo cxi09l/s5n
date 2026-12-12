@@ -272,6 +272,25 @@ func TestAnyReadyEndpointOfAnySliceIsUp(t *testing.T) {
 	waitState(t, hub, "sonarr", StateDown)
 }
 
+// An API server address this pod cannot use, or no namespace to read, is refused at start
+// rather than one failed request at a time.
+func TestTheWatcherRefusesAnAPIServerItCannotUse(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {})
+	store := storeFor(t, serviceConfig(t, "sonarr"))
+	for _, base := range []string{"", "https://", "http://api.example.com"} {
+		cfg := f.config()
+		cfg.Base = base
+		if _, err := NewWatcher(store, NewHub(), cfg, time.Second, nil); err == nil {
+			t.Fatalf("the address %q was accepted", base)
+		}
+	}
+	cfg := f.config()
+	cfg.Namespace = ""
+	if _, err := NewWatcher(store, NewHub(), cfg, time.Second, nil); err == nil {
+		t.Fatal("a config with no namespace was accepted: every request would name none")
+	}
+}
+
 // The grace is a spell, not a delay: an app that has been not ready for nine seconds of a
 // ten-second grace is still up, and eleven seconds are down from the moment it stopped.
 func TestAnAppIsDownOnlyAfterTheGrace(t *testing.T) {

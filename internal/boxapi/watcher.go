@@ -99,7 +99,7 @@ func NewWatcher(store *Store, hub *Hub, api APIConfig, grace time.Duration, log 
 		grace = graceDefault
 	}
 	base, err := url.Parse(api.Base)
-	if err != nil || base.Scheme != "https" || base.Host == "" {
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" {
 		return nil, fmt.Errorf("the API server's address %q is not an https URL", api.Base)
 	}
 	if api.Namespace == "" && api.NamespaceFile != "" {
@@ -129,7 +129,8 @@ func NewWatcher(store *Store, hub *Hub, api APIConfig, grace time.Duration, log 
 	}, nil
 }
 
-// apiClient trusts the API server's own CA and reads this pod's serving certificate.
+// apiClient trusts the API server's own CA. The token is the credential, and each request
+// carries the one on disk at that moment.
 func apiClient(caFile string) (*http.Client, error) {
 	pem, err := os.ReadFile(caFile)
 	if err != nil {
