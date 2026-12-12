@@ -2255,6 +2255,47 @@ PY
   grep -q '^event: snapshot' "$WORK/dashboard-status.txt" ||
     { echo "the status stream opened with no snapshot: $(head -c 200 "$WORK/dashboard-status.txt")"; fail=1; }
   echo "  dashboard: the status stream opened with a snapshot"
+
+  # The snapshot must say every listed app is up. The apps answered the e2e's own waits by
+  # now, so an app the API reads as down is the API failing to reach it (a NetworkPolicy
+  # that does not admit it, a wrong probe path), the class of bug no render can show. The
+  # prober's first round is spread over its interval, so the snapshot fills within ~10 s.
+  local tries=0 verdict=""
+  while :; do
+    curl -sS -N --max-time 2 -b "$jar" \
+      --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
+      -H 'Accept: text/event-stream' -H 'X-Requested-With: XMLHttpRequest' \
+      "https://${DOMAIN}/api/box/v1/status" >"$WORK/dashboard-status.txt" 2>"$WORK/dashboard.err" || true
+    verdict=$(python3 - "$WORK/dashboard-apps.json" "$WORK/dashboard-status.txt" <<'PY'
+import json
+import sys
+
+apps = [a["id"] for a in json.load(open(sys.argv[1], encoding="utf-8")).get("apps") or []]
+snapshot = None
+lines = open(sys.argv[2], encoding="utf-8").read().splitlines()
+for i, line in enumerate(lines):
+    if line == "event: snapshot" and i + 1 < len(lines) and lines[i + 1].startswith("data: "):
+        snapshot = json.loads(lines[i + 1][len("data: "):])
+        break
+if snapshot is None:
+    print("no snapshot data")
+    sys.exit()
+state = {s["id"]: s["state"] for s in snapshot.get("apps") or []}
+wrong = ["%s=%s" % (a, state.get(a, "unchecked")) for a in apps if state.get(a) != "up"]
+print(", ".join(wrong) if wrong else "ok")
+PY
+)
+    [ "$verdict" = ok ] && break
+    tries=$((tries + 1))
+    [ "$tries" -ge 8 ] && break
+    sleep 5
+  done
+  if [ "$verdict" = ok ]; then
+    echo "  dashboard: the snapshot reads every listed app as up"
+  else
+    echo "the dashboard's API cannot read these apps as up after $((tries * 5)) s: ${verdict}"
+    fail=1
+  fi
 }
 
 # ---- the one public page: an invite link ------------------------------------
