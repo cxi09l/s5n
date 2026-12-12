@@ -35,10 +35,11 @@ data:
     {{- $version := "" }}
     {{- if and $tag (not (and $cfg.image.digest (not $cfg.image.tag))) }}{{ $version = toString $tag }}{{ end }}
     {{- /* The probe is the path the app's own readinessProbe asks, against its Service, so
-           Ready and "answering" cannot disagree. An app whose probe is a TCP connect gets
-           its Service root, which is the listener's answer and no more. */}}
+           Ready and "answering" cannot disagree. rTorrent and Deluge are asked on the web
+           container in front of them, and an app whose probe is a TCP connect gets its
+           Service root, which is the listener's answer and no more. */}}
     {{- $path := "" }}
-    {{- if eq $inst.app "rtorrent" }}{{ $path = printf "%s/" $urlBase }}
+    {{- if or (eq $inst.app "rtorrent") (eq $inst.app "deluge") }}{{ $path = printf "%s/" $urlBase }}
     {{- else if $inst.arr }}{{ $path = printf "%s/ping" $urlBase }}
     {{- else }}{{ $path = include "s5n.readinessPath" (dict "app" $inst.app "name" $inst.name) | trim }}
     {{- end }}
