@@ -139,7 +139,7 @@ NGF_VERSION=${NGF_VERSION:-2.8.1}
 # Pebble 2.10.3, the ACME test server the fresh scenario proves HTTP-01 against.
 PEBBLE_IMAGE=${PEBBLE_IMAGE:-ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef}  # renovate: datasource=docker
 # curl, for the NetworkPolicy probes: it asks the login directly, which must time out.
-CURL_IMAGE=${CURL_IMAGE:-docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93}  # renovate: datasource=docker
+CURL_IMAGE=${CURL_IMAGE:-docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c}  # renovate: datasource=docker
 
 KEEP=""
 SCENARIO=all
@@ -507,7 +507,7 @@ box_logs() {
 # box only installs published charts (docs/box.md), so the e2e publishes one from this
 # tree to a distribution container on 127.0.0.1 -- the only host box speaks plain HTTP
 # to. The kind cluster never pulls the chart: box runs on the host.
-REGISTRY_IMAGE=registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c  # renovate: datasource=docker
+REGISTRY_IMAGE=registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5  # renovate: datasource=docker
 REGISTRY=s5n-e2e-registry-${SCENARIO}-${E2E_ID}
 log "OCI registry (distribution 3.1.2) on 127.0.0.1 only (container ${REGISTRY})"
 docker rm -fv "$REGISTRY" >/dev/null 2>&1 || true
@@ -832,7 +832,7 @@ has_receipt() { # has_receipt <transcript>
 # assert_netpol_proof: the apply proved the cluster's CNI enforces NetworkPolicy and
 # the record carries the answer, so the scenario's later applies do not repeat it.
 assert_netpol_proof() { # assert_netpol_proof <transcript> <record>
-  grep -qF "network policy: proving a deny-all policy is enforced in " "$1" ||
+  grep -qF "network policy: testing deny-all enforcement in " "$1" ||
     { echo "the apply did not prove the cluster enforces NetworkPolicy"; fail=1; }
   grep -qF "network policy: enforced" "$1" ||
     { echo "the network policy proof did not report an outcome"; fail=1; }
@@ -2404,13 +2404,13 @@ fresh() {
   bootstrap_log=$(box_log bootstrap)
   [ -n "$bootstrap_log" ] ||
     { echo "box bootstrap wrote no run log under ${BOX_LOG_DIR}"; find "${BOX_LOG_DIR}" -maxdepth 1 -name '*.log' 2>/dev/null | head; fail=1; }
-  grep -qF "plan: + the s5n Gateway and its path policy, HTTP on :80" "$bootstrap_log" ||
+  grep -qF "plan: + s5n Gateway and path policy, HTTP on :80" "$bootstrap_log" ||
     { echo "the log does not carry the Gateway's step"; fail=1; }
   grep -qF "plan: ? Gateway s5n-gateway/s5n getting an address" "$bootstrap_log" ||
     { echo "the log does not carry the Gateway's address as the question"; fail=1; }
-  grep -qF "plan: ? IPAddressPool: this node's IP as a /32, over L2" "$bootstrap_log" ||
+  grep -qF "plan: ? IPAddressPool: node IP /32, L2" "$bootstrap_log" ||
     { echo "the log does not carry the MetalLB pool as conditional"; fail=1; }
-  grep -qF "plan: + ClusterIssuers: Let's Encrypt, plus self-signed" "$bootstrap_log" ||
+  grep -qF "plan: + ClusterIssuers: Let's Encrypt, self-signed" "$bootstrap_log" ||
     { echo "the log does not carry root's ClusterIssuers"; fail=1; }
   # The Gateway's status decided the install and the address answered.
   grep -qF "the Gateway has no address (AddressNotAssigned) after waiting up to 15s; installing MetalLB" "$bootstrap_log" ||
@@ -2775,7 +2775,7 @@ print(",".join(s.get("name", "?") for s in endpoint.get("authn_strategies") or [
   fi
   # The login is installed before the release, so its Done line comes first.
   login_line=$(grep -nE "^✓ login " "$WORK/bootstrap1.txt" | head -1 | cut -d: -f1)
-  release_line=$(grep -nE "^✓ s5n " "$WORK/bootstrap1.txt" | head -1 | cut -d: -f1)
+  release_line=$(grep -nE "^✓ s5n [0-9]" "$WORK/bootstrap1.txt" | head -1 | cut -d: -f1)
   echo "  transcript: login at line ${login_line}, release at line ${release_line}"
   if [ -z "$login_line" ] || [ -z "$release_line" ]; then
     echo "the transcript does not show both the login and the release"
@@ -4487,7 +4487,7 @@ PY
   # The order is the promise: the host is served before the route that renders it moves.
   seerr_cert_line=$(grep -nE "^  ✓ ${SEERR_HOST} +https" "$WORK/apply-seerr.txt" | head -1 | cut -d: -f1 || true)
   seerr_rule_line=$(grep -nE "^✓ login rules +written" "$WORK/apply-seerr.txt" | head -1 | cut -d: -f1 || true)
-  seerr_helm_line=$(grep -nE "^✓ s5n " "$WORK/apply-seerr.txt" | head -1 | cut -d: -f1 || true)
+  seerr_helm_line=$(grep -nE "^✓ s5n [0-9]" "$WORK/apply-seerr.txt" | head -1 | cut -d: -f1 || true)
   echo "  login rule at line ${seerr_rule_line}, certificate at line ${seerr_cert_line}, release at line ${seerr_helm_line}"
   if [ -z "$seerr_rule_line" ] || [ -z "$seerr_cert_line" ] || [ -z "$seerr_helm_line" ] ||
      [ "$seerr_rule_line" -ge "$seerr_helm_line" ] || [ "$seerr_cert_line" -ge "$seerr_helm_line" ]; then

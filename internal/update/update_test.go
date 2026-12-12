@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func (f *fakeCharts) Releases(_ context.Context, _ release.ChartRef, floor strin
 	var out []release.Published
 	for _, r := range f.releases {
 		v, err := semver.NewVersion(r.Version)
-		if err != nil || v.LessThan(from) {
+		if err != nil || !v.GreaterThan(from) {
 			continue
 		}
 		out = append(out, r)
@@ -2088,5 +2089,69 @@ func TestAFailedConvergeStopsTheHopWithTheChartWhereItWas(t *testing.T) {
 	}
 	if res.state.LastStep == nil || res.state.LastStep.Outcome != OutcomeFailed {
 		t.Fatalf("the record kept %+v, want the failed hop", res.state.LastStep)
+	}
+}
+
+// The installed chart is read from Helm's record, never pulled again: a box on a
+// release the registry cannot serve or verify any more still updates off it.
+func TestTheInstalledChartComesFromHelmsRecord(t *testing.T) {
+	h := newHarness(t)
+	h.charts.publish("0.4.0", "0.4.0", "0.4.0", digestA)
+	h.charts.publish("0.5.0", "0.4.0", "0.4.0", digestB)
+	installed := h.charts.charts["0.4.0"]
+	h.rel.state.Chart = release.Chart{Name: installed.Name, Version: installed.Version, Variants: installed.Variants}
+	delete(h.charts.charts, "0.4.0") // the registry no longer serves it
+
+	res, err := h.run(t, false)
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, h.out)
+	}
+	if len(res.Steps) != 1 || !reflect.DeepEqual(res.Steps[0].Moving, []string{"sonarr"}) {
+		t.Fatalf("steps = %+v, want one step moving sonarr, compared against the record's variants", res.Steps)
+	}
+	if slices.Contains(h.charts.loads, "0.4.0") {
+		t.Fatalf("loads = %v, want the installed release never pulled", h.charts.loads)
+	}
+}
+
+// A record without variants.yaml cannot say which images move, so the release is
+// pulled rather than compared as "nothing moves".
+func TestARecordWithoutVariantsPullsTheInstalledChart(t *testing.T) {
+	h := newHarness(t)
+	h.charts.publish("0.4.0", "0.4.0", "0.4.0", digestA)
+	h.charts.publish("0.5.0", "0.4.0", "0.4.0", digestB)
+	h.rel.state.Chart = release.Chart{Name: "s5n", Version: "0.4.0"}
+
+	res, err := h.run(t, false)
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, h.out)
+	}
+	if !slices.Contains(h.charts.loads, "0.4.0") {
+		t.Fatalf("loads = %v, want the installed release pulled", h.charts.loads)
+	}
+	if len(res.Steps) != 1 || !reflect.DeepEqual(res.Steps[0].Moving, []string{"sonarr"}) {
+		t.Fatalf("steps = %+v, want sonarr moving", res.Steps)
+	}
+}
+
+// A wiring failure the apply can name leads the step's error with the Job's own
+// reason, not the path box took to the hook.
+func TestAWiringGateFailureNamesTheFailedCheck(t *testing.T) {
+	h := newHarness(t)
+	h.charts.publish("0.4.0", "0.4.0", "0.4.0", digestA)
+	h.charts.publish("0.5.0", "0.4.0", "0.4.0", digestB)
+	reason := "seerr/radarr: update radarr server: Bad Request: request/body/id is read-only"
+	h.app.errSeq = map[string][]error{"0.5.0": {nil, &release.WiringError{Reason: reason}}}
+
+	_, err := h.run(t, false)
+	want := "update s5n to 0.5.0: wiring failed: " + reason + "; s5n is on 0.5.0 (revision 4, deployed)"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	if strings.Contains(err.Error(), "with its hooks") {
+		t.Fatalf("error %q still names the path to the hook", err)
+	}
+	if rec := h.state.state.LastStep; rec == nil || rec.Gate != gateWiring || !strings.Contains(rec.Error, reason) {
+		t.Fatalf("LastStep = %+v, want the wiring gate and the Job's reason", rec)
 	}
 }

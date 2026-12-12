@@ -35,8 +35,8 @@ import (
 // floor up.
 type ChartSource interface {
 	release.ChartSource
-	// Releases lists published releases at or above floor, oldest first; an
-	// empty list means the box is current, not an error.
+	// Releases lists published releases above floor, oldest first; an empty
+	// list means the box is current, not an error.
 	Releases(ctx context.Context, ref release.ChartRef, floor string) ([]release.Published, error)
 }
 
@@ -436,7 +436,7 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 	res := Result{}
 	// The registry and the cluster are read before the plan prints anything: one
 	// line, so a slow release listing is not a screen that says nothing.
-	reading := u.report().Start(say.Op{Label: "reading what this box runs"})
+	reading := u.report().Start(say.Op{Label: "checking install"})
 	defer reading.Done("")
 	if u.Charts == nil {
 		return res, errors.New("no chart source: box reads its chart from the registry")
@@ -506,25 +506,36 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	repo := opts.Apply.ChartRepo
-	// List from the installed release: an update never moves backwards, and
-	// older charts may not even be readable today.
+	// List above the installed release: an update never moves backwards, the
+	// installed chart is not pulled again, and older ones may not be readable.
 	releases, err := u.Charts.Releases(ctx, release.ChartRef{Repo: repo}, installed.ChartVersion)
 	if err != nil {
 		return res, err
 	}
-	// Load the installed chart even when current: its name and variants are
-	// the old side of every comparison.
-	fromChart, err := u.Charts.Load(ctx, release.ChartRef{Repo: repo, Version: installed.ChartVersion})
-	if err != nil {
-		return res, fmt.Errorf("the box is on chart %s, which cannot be read: %w", installed.ChartVersion, err)
+	// The old side of every comparison is the chart Helm deployed, read from its
+	// record: the box is already running it, so it is not pulled or verified
+	// again. A record without variants.yaml would compare as "no image moves"
+	// and skip a step's snapshots, so that one case pulls the release instead.
+	fromChart := installed.Chart
+	if len(fromChart.Variants) == 0 {
+		if fromChart, err = u.Charts.Load(ctx, release.ChartRef{Repo: repo, Version: installed.ChartVersion}); err != nil {
+			return res, fmt.Errorf("the box is on chart %s, which cannot be read: %w", installed.ChartVersion, err)
+		}
 	}
 	res.Name = fromChart.Name
 	if res.Name == "" {
 		res.Name = release.ReleaseName
 	}
-	// Nothing at or above installed means the release is current; a named target is
+	// Nothing above installed means the release is current; a named target is
 	// still read. Pins are resolved either way, below: a rebuilt tag is work.
 	noNewer := len(releases) == 0 && strings.TrimSpace(opts.Apply.ChartVersion) == ""
+	// The installed release is still a candidate, the one selection lands on when
+	// every newer release is skipped; its floors come from Helm's record.
+	releases = append([]release.Published{{
+		Version:     installed.ChartVersion,
+		MinBox:      strings.TrimSpace(installed.Chart.Annotations[release.MinBoxAnnotation]),
+		UpgradeFrom: strings.TrimSpace(installed.Chart.Annotations[release.UpgradeFromAnnotation]),
+	}}, releases...)
 	target := installed.ChartVersion
 	if opts.Retry {
 		// The hold is lifted for this run only: the target is named here rather
@@ -758,10 +769,10 @@ func (u *Updater) reportPlan(res Result, check bool) {
 	r := u.report()
 	if res.NothingHeld {
 		line := "nothing is held"
-		detail := "no failed release is held above the one this box runs"
+		detail := "no failed release is held above the installed one"
 		if res.Retried != "" && versionsEqual(res.Retried, res.Installed) {
 			// The hold is the failure the person is looking at, not a stale one.
-			line = fmt.Sprintf("nothing to retry: the box already runs %s, whose update failed", res.Installed)
+			line = fmt.Sprintf("nothing to retry: %s is installed and its update failed", res.Installed)
 			if step := res.state.LastStep; step != nil && step.Gate != "" && versionsEqual(step.To, res.Retried) {
 				line += " at its " + step.Gate + " gate"
 			}
@@ -1205,9 +1216,15 @@ func (u *Updater) fail(ctx context.Context, rel Release, cluster Cluster, res *R
 	// Read Helm's answer now, not box's assumption about the step.
 	state, stateErr := rel.State(cctx)
 	msg := fmt.Sprintf("update %s to %s: ", res.Name, step.To)
-	if gate == gateApply {
+	var wiring *release.WiringError
+	switch {
+	case gate == gateApply:
 		msg += fmt.Sprintf("the apply failed (%v)", cause)
-	} else {
+	case errors.As(cause, &wiring):
+		// The Job's own reason is the answer; how box reached the hook is the log's.
+		cause = wiring
+		msg += wiring.Error()
+	default:
 		msg += fmt.Sprintf("the %s gate failed (%v)", gate, cause)
 	}
 	switch {
