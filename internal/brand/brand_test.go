@@ -18,12 +18,12 @@ import (
 // table fails here, and the reviewer can see what the mark should look like.
 var wantField = [Rows]string{
 	"......#####......",
-	"......#..........",
-	".####.####..####.",
-	"#.........#.#...#",
+	".####.#.....####.",
+	"#.....####..#...#",
 	".###......#.#...#",
-	"....#.#...#.#...#",
-	"####...###..#...#",
+	"....#.....#.#...#",
+	"####..#...#.#...#",
+	".......###.......",
 }
 
 // The columns between glyphs are unlit pieces, not gaps: that is what makes three
@@ -93,8 +93,8 @@ func TestMarkPNG(t *testing.T) {
 	if got := at(0, 6); got != look.Five {
 		t.Errorf("the 5's top bar = %s, want the accent %s", Hex(got), Hex(look.Five))
 	}
-	// The s's left stroke takes the fg.
-	if got := at(3, 0); got != look.Letters {
+	// The s's upper arm takes the fg.
+	if got := at(2, 0); got != look.Letters {
 		t.Errorf("an s cell = %s, want the fg %s", Hex(got), Hex(look.Letters))
 	}
 	// An unlit piece above the s.
