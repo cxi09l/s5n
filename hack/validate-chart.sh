@@ -1439,10 +1439,10 @@ echo "== apps.<app>.route: wiring.json carries the printed apps' state, false on
 
 # The dashboard is off by default, so the default render carries none of it. On, it is one
 # ConfigMap, the API's Deployment and Service, a route whose API rule has no request timeout
-# (the status stream is one connection), its own policies, and a rule in every listed app's
-# policy that admits the API on the port its readiness path answers: without that rule every
-# check times out and every app reads as down. Its list is the box's own apps, each with the
-# tag the chart deploys and never the address the API dials; bento renders only with a tag.
+# (the status stream is one connection) and its own policies. The API reads each app's
+# status from Kubernetes, so no app's policy admits it: nothing in the namespace reaches an
+# app's web port. Its list is the box's own apps, each with the tag the chart deploys and
+# never the address the API watches; bento renders only with a tag.
 if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | grep -qi dashboard; then
   echo "the default render carries the dashboard: it is off by default"; exit 1
 fi
@@ -1471,20 +1471,16 @@ for d in docs:
     if d["kind"] == "StatefulSet":
         c = d["spec"]["template"]["spec"]["containers"][0]
         images[d["metadata"]["name"]] = c["image"]
-admits = set()
 for d in docs:
-    if d["kind"] != "NetworkPolicy" or not d["metadata"]["name"].endswith("-ingress"):
+    if d["kind"] != "NetworkPolicy":
         continue
     for rule in d["spec"].get("ingress") or []:
-        froms = rule.get("from") or []
-        ports = [p.get("port") for p in rule.get("ports") or []]
-        if "http" in ports and any((f.get("podSelector") or {}).get("matchLabels", {}).get("s5n.io/role") == "dashboard-api" for f in froms):
-            admits.add(d["metadata"]["name"][: -len("-ingress")])
+        for peer in rule.get("from") or []:
+            if (peer.get("podSelector") or {}).get("matchLabels", {}).get("s5n.io/role") == "dashboard-api":
+                problems.append("%s admits the API, which reads status from Kubernetes and dials no app" % d["metadata"]["name"])
 for a in apps:
     if "probe" not in a:
-        problems.append("%s has no probe" % a["id"])
-    if a["id"] not in admits:
-        problems.append("%s does not admit the API, so every check of it times out" % a["id"])
+        problems.append("%s names no probe" % a["id"])
     image = images.get(a["id"], "")
     tag = image.split("@")[0].rsplit(":", 1)[-1] if ":" in image.split("@")[0].rsplit("/", 1)[-1] else ""
     if image and tag and a.get("version") != tag:
@@ -1505,4 +1501,4 @@ docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
 print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
 [ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
-echo "== dashboard: off by default; on, every listed app admits the API, versions are the deployed tag, bento only with a tag"
+echo "== dashboard: off by default; on, no app admits the API, versions are the deployed tag, bento only with a tag"
