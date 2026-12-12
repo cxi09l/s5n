@@ -278,8 +278,14 @@ func TestWatchReloadsAndLogsOneLinePerBadFile(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a changed config reached no reload")
 	}
-	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
+	// Swapped in one step, as a ConfigMap's symlink is: a reader that catches a truncating
+	// write sees two changes, an empty file and then the bytes.
+	bad := path + ".bad"
+	if err := os.WriteFile(bad, []byte("not json"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
+	}
+	if err := os.Rename(bad, path); err != nil {
+		t.Fatalf("swap: %v", err)
 	}
 	deadline := time.After(5 * time.Second)
 	for len(log.all()) == 0 {
