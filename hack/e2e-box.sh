@@ -2121,9 +2121,9 @@ PYNAVREST
 
 # ---- the dashboard: the API bento reads -------------------------------------
 # The page itself is bento's, and its image is not published yet; the API it reads is
-# this box's and answers from memory. Every enabled app is in the list, the address the
-# API dials each app at is not, and the whole thing is behind the box's login like every
-# app path: a viewer with no session gets the portal.
+# this box's and answers from memory. Every enabled app is in the list, the Service each
+# status comes from is not, and the whole thing is behind the box's login like every app
+# path: a viewer with no session gets the portal.
 #
 # assert_dashboard <address> <ca-file|->.
 assert_dashboard() {
@@ -2185,6 +2185,8 @@ if doc.get("host") != host:
     problems.append("host is %r, want the box's %r" % (doc.get("host"), host))
 if not doc.get("s5n"):
     problems.append("the list names no s5n release")
+if not doc.get("theme"):
+    problems.append("the list names no theme, so the page starts in none")
 apps = doc.get("apps") or []
 want = {a for a in os.environ["APPS"].split(",") if a}
 have = {}
@@ -2193,8 +2195,9 @@ for app in apps:
     for key in ("id", "app", "title", "group", "href"):
         if not app.get(key):
             problems.append("%r has no %s" % (app.get("id"), key))
-    if "probe" in app:
-        problems.append("%r carries the address the API dials it at" % app.get("id"))
+    for key in ("probe", "service"):
+        if key in app:
+            problems.append("%r carries %s, which is the API's own" % (app.get("id"), key))
     href = app.get("href") or ""
     if not (href.startswith("/") or href.startswith("https://")):
         problems.append("%r opens at %r" % (app.get("id"), href))
@@ -2257,9 +2260,10 @@ PY
   echo "  dashboard: the status stream opened with a snapshot"
 
   # The snapshot must say every listed app is up. The apps answered the e2e's own waits by
-  # now, so an app the API reads as down is the API failing to reach it (a NetworkPolicy
-  # that does not admit it, a wrong probe path), the class of bug no render can show. The
-  # prober's first round is spread over its interval, so the snapshot fills within ~10 s.
+  # now, so an app the API reads as down is the API failing to read Kubernetes: a Role that
+  # does not grant EndpointSlices, a policy that does not admit the API server, or a Service
+  # the config does not name -- the class of bug no render can show. The snapshot fills as
+  # soon as the list is read, and the poll covers a reconnect.
   local tries=0 verdict=""
   while :; do
     curl -sS -N --max-time 2 -b "$jar" \
