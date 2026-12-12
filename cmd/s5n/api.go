@@ -1,0 +1,86 @@
+// api.go is `s5n api`: the read-only HTTP API the box's dashboard reads. It serves the app
+// list and the person the edge signed in from memory, and each app's status as
+// Server-Sent Events from one prober's checks (internal/boxapi).
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/swizzin/s5n/internal/boxapi"
+)
+
+const (
+	// reloadEvery is how often the config file is stat'ed: a ConfigMap update swaps a
+	// symlink atomically, and a file that has not changed costs one stat.
+	reloadEvery = 5 * time.Second
+	// shutdownGrace is how long a SIGTERM waits for requests in flight before the status
+	// streams -- which never finish on their own -- are closed under them.
+	shutdownGrace = 5 * time.Second
+)
+
+func runAPI(args []string) error {
+	fs := flag.NewFlagSet("api", flag.ExitOnError)
+	listen := fs.String("listen", ":8080", "address to serve on")
+	path := fs.String("config", "/etc/s5n/dashboard/apps.json", "the dashboard config the chart renders")
+	interval := fs.Duration("interval", 10*time.Second, "how often every app is checked")
+	timeout := fs.Duration("timeout", 2*time.Second, "how long one check may take")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	logger := log.New(os.Stderr, "s5n api: ", log.LstdFlags)
+	// A first read that fails is fatal: an API that started without its apps would answer
+	// every viewer with nothing.
+	store, err := boxapi.Open(*path, logger)
+	if err != nil {
+		return err
+	}
+	hub := boxapi.NewHub()
+	prober := boxapi.NewProber(store, hub, *interval, *timeout, logger)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	go store.Watch(ctx, reloadEvery, func(snap *boxapi.Snapshot) {
+		// An app the new config no longer lists is in no viewer's next snapshot.
+		ids := snap.IDs()
+		hub.Prune(ids)
+		prober.Forget(ids)
+	})
+	go prober.Run(ctx)
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	logger.Printf("serving %d apps on %s", len(store.Snapshot().Config.Apps), ln.Addr())
+	return serveAPI(ctx, ln, boxapi.NewServer(store, hub).Handler(), shutdownGrace)
+}
+
+// serveAPI serves one handler until ctx ends. A status stream never ends on its own, so
+// after the grace the remaining connections are closed: their handlers see the request end
+// and return.
+func serveAPI(ctx context.Context, ln net.Listener, handler http.Handler, grace time.Duration) error {
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	if err := srv.Shutdown(shutdown); err != nil {
+		return srv.Close()
+	}
+	return nil
+}

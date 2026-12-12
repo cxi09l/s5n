@@ -1,5 +1,6 @@
-// Command s5n is the one binary the chart ships: the wiring Job and the init
-// containers that seed an app's own settings before it starts.
+// Command s5n is the one binary the chart ships: the wiring Job, the init
+// containers that seed an app's own settings before it starts, and the API the
+// dashboard reads.
 package main
 
 import (
@@ -74,6 +75,8 @@ func main() {
 		err = runRPCFilter(os.Args[2:])
 	case "probe":
 		err = runProbe(os.Args[2:])
+	case "api":
+		err = runAPI(os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:
@@ -107,6 +110,7 @@ commands:
   deluge-config    write the web prefix and login, the daemon's account and the download paths into Deluge's config
   wait-login       wait until the box's login answers its discovery document before an app starts
   probe            dial an address and report whether it opened, or listen on a port, for box's network proofs
+  api              serve the dashboard's read-only API: the app list, who signed in, and each app's status
   version          print the build version
 `)
 	os.Exit(2)
