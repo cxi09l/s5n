@@ -2440,6 +2440,10 @@ back, and when an app stops being healthy.
 - **Posting never fails an update (decided).** One attempt, ten seconds. A receiver that
   is down is one warning naming the host box posted to -- never the path or the query,
   which is the token -- and the update that already happened stays a success.
+- **The same conditions are the dashboard's (decided).** box records each one in
+  `<release>-attention` for as long as it needs a person, and removes it when it posts
+  the matching all-clear, so the page's banner and the webhook always agree. The record
+  is box's own ConfigMap, never a chart object, and posting to no address still records.
 
 **What `status` shows (decided).** A header, a summary, and a block per thing it read,
 all from cheap reads -- no registry, no app API, no chart pull. Two header lines:
@@ -2687,6 +2691,19 @@ lasted a minute resets it. The projected ServiceAccount token is read again befo
 request, because it rotates. A viewer subscribes to what the watcher reported and never
 causes a request: a hundred of them are one list and one watch. A viewer too slow to
 keep up is dropped, and its reconnect gets a fresh snapshot.
+
+The stream also carries what needs a person. Every condition box posts to the notify
+webhook is recorded in a ConfigMap of its own, `<release>-attention` in the box's
+namespace, as one JSON list of the open notices, oldest first: `id`, `event`, the
+webhook's sentence without the box's name, `since`, and the command that deals with it
+when there is one. The ids are `stopped`, `host-guard`, `unhealthy:<app>` and
+`rolled-back:<app>`, an instance under its own name (`unhealthy:radarr-4k`). The API
+mounts the ConfigMap read-only and optional -- box creates it with the first condition,
+and the kubelet projects it when it appears -- re-reads it every five seconds, and puts
+it in the snapshot as `notices` (absent when nothing is open) and in one `notices`
+event carrying the whole list whenever it changes. The banner is the page's; a box with
+no webhook configured still shows it, because the record and the webhook are the same
+conditions.
 
 The config is one file the chart renders into a ConfigMap, mounted read-only:
 `host`, `s5n`, the theme the page starts in, `logout` and, for each app, its id, its
