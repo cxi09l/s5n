@@ -2826,7 +2826,7 @@ for expected in \
   prowlarr/application/sonarr prowlarr/application/radarr prowlarr/application/radarr-4k \
   prowlarr/application/lidarr \
   prowlarr/downloadclient prowlarr/sabnzbd prowlarr/nzbget \
-  prowlarr/transmission prowlarr/rtorrent prowlarr/deluge \
+  prowlarr/transmission prowlarr/rtorrent prowlarr/deluge deluge/label/prowlarr \
   bazarr/ready bazarr/sonarr bazarr/radarr \
   bazarr-4k/ready bazarr-4k/sonarr bazarr-4k/radarr \
   sabnzbd/ready sabnzbd/data-contract \

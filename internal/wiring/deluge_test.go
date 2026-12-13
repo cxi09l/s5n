@@ -58,6 +58,14 @@ func (f *fakeStack) delugeHandler(password string) http.HandlerFunc {
 			_, _ = w.Write([]byte(`{"result":true,"error":null,"id":1}`))
 		case "core.get_libtorrent_version":
 			_, _ = w.Write([]byte(`{"result":"2.1.3","error":null,"id":1}`))
+		case "label.get_labels":
+			out, _ := json.Marshal(map[string]any{"result": append([]string{}, f.delugeLabels...), "error": nil, "id": 1})
+			_, _ = w.Write(out)
+		case "label.add":
+			var label string
+			_ = json.Unmarshal(call.Params[0], &label)
+			f.delugeLabels = append(f.delugeLabels, label)
+			_, _ = w.Write([]byte(`{"result":null,"error":null,"id":1}`))
 		default:
 			_, _ = w.Write([]byte(`{"result":null,"error":{"code":2,"message":"Unknown method"},"id":1}`))
 		}
@@ -104,12 +112,21 @@ func TestWiringWiresDeluge(t *testing.T) {
 		t.Errorf("sonarr's Deluge priority = %d, want 50", got)
 	}
 
+	// Prowlarr's Deluge client sets its category as a label on every grab, and
+	// Deluge refuses one its Label plugin does not list.
+	if step := stepByName(t, res, "deluge/label/prowlarr"); step.Result != "ok" || step.Detail != "created" {
+		t.Errorf("deluge/label/prowlarr = %+v, want ok created", step)
+	}
+	if len(h.stack.delugeLabels) != 1 || h.stack.delugeLabels[0] != prowlarrCategory {
+		t.Errorf("Deluge labels = %v, want [%s]", h.stack.delugeLabels, prowlarrCategory)
+	}
+
 	// A second run adopts the recorded clients and writes nothing.
 	again, err := h.runner.Run(context.Background())
 	if err != nil {
 		t.Fatalf("second run: %v\n%s", err, Summary(again))
 	}
-	for _, name := range []string{"sonarr/deluge", "radarr/deluge"} {
+	for _, name := range []string{"sonarr/deluge", "radarr/deluge", "deluge/label/prowlarr"} {
 		if step := stepByName(t, again, name); step.Result != "ok" || step.Detail != "unchanged" {
 			t.Errorf("second %s = %+v, want ok unchanged", name, step)
 		}

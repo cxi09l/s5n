@@ -901,6 +901,11 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			// Prowlarr's Deluge settings have a category but no directory
 			// (DelugeSettings.cs:48-49 at v3.2.0.5840), so the client carries
 			// Prowlarr's own category and Deluge saves under its configured path.
+			// The label must exist before a grab sets it; see EnsureLabel.
+			change, err := dl.EnsureLabel(ctx, prowlarrCategory)
+			if err := r.ensure(res, "deluge/label/"+prowlarrCategory, change, err); err != nil {
+				return err
+			}
 			result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Deluge",
 				Protocol:       "torrent",

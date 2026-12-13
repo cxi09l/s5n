@@ -23,20 +23,22 @@ import (
 // fakeStack is qBittorrent + the Arrs + Prowlarr behaving like the real APIs where
 // wiring touches them, masked secrets and connection tests included.
 type fakeStack struct {
-	mu          sync.Mutex
-	cats        map[string]string
-	clients     map[string][]apps.Item // keyed by Arr instance name; each client carries an id
-	folders     map[string]bool        // keyed "sonarr:/data/media/tv"
-	apps        []apps.Item            // prowlarr applications, flat, each carries an id
-	pClients    []apps.Item            // prowlarr download clients, flat, each carries an id
-	hardlink    bool
-	writes      int
-	tests       int
-	nextID      int
-	logins      int // requests to /api/v2/auth/login: there should be none
-	prefs       map[string]any
-	ignorePrefs bool   // a qBittorrent that accepts setPreferences and changes nothing
-	linkFail    string // a save path whose hardlink proof fails
+	mu sync.Mutex
+	// delugeLabels is the Label plugin's list.
+	delugeLabels []string
+	cats         map[string]string
+	clients      map[string][]apps.Item // keyed by Arr instance name; each client carries an id
+	folders      map[string]bool        // keyed "sonarr:/data/media/tv"
+	apps         []apps.Item            // prowlarr applications, flat, each carries an id
+	pClients     []apps.Item            // prowlarr download clients, flat, each carries an id
+	hardlink     bool
+	writes       int
+	tests        int
+	nextID       int
+	logins       int // requests to /api/v2/auth/login: there should be none
+	prefs        map[string]any
+	ignorePrefs  bool   // a qBittorrent that accepts setPreferences and changes nothing
+	linkFail     string // a save path whose hardlink proof fails
 	// bazarr is each instance's settings document, in the app's own shape.
 	bazarr map[string]map[string]any
 	// sabMisc and sabCats start on the image's defaults, the trap the Job corrects.

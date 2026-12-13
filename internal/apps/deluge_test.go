@@ -20,6 +20,7 @@ func fakeDeluge(t *testing.T, version, password string) (*httptest.Server, *[]st
 func fakeDelugeConnected(t *testing.T, version, password string, connected bool) (*httptest.Server, *[]string) {
 	t.Helper()
 	var methods []string
+	labels := []string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/deluge/json" {
 			http.Error(w, "unexpected path "+r.URL.Path, http.StatusNotFound)
@@ -59,6 +60,13 @@ func fakeDelugeConnected(t *testing.T, version, password string, connected bool)
 		case "web.connect":
 			connected = true
 		case "core.get_libtorrent_version":
+		case "label.get_labels":
+			result = labels
+		case "label.add":
+			var label string
+			_ = json.Unmarshal(call.Params[0], &label)
+			labels = append(labels, label)
+			result = nil
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": nil, "error": map[string]any{"code": 2, "message": "Unknown method"}, "id": call.ID})
 			return
@@ -140,5 +148,27 @@ func TestDelugeWaitReadyAsksTheIndex(t *testing.T) {
 	}
 	if len(paths) == 0 || paths[0] != "/deluge/" {
 		t.Fatalf("paths = %v", paths)
+	}
+}
+
+func TestDelugeEnsureLabelAddsOnceThenLeavesIt(t *testing.T) {
+	srv, methods := fakeDeluge(t, "2.1.3", "web-password")
+	d := NewDeluge(srv.URL, "/deluge/", "web-password")
+	change, err := d.EnsureLabel(context.Background(), "prowlarr")
+	if err != nil || change != Created {
+		t.Fatalf("first: change=%v err=%v", change, err)
+	}
+	change, err = d.EnsureLabel(context.Background(), "prowlarr")
+	if err != nil || change != Unchanged {
+		t.Fatalf("second: change=%v err=%v", change, err)
+	}
+	adds := 0
+	for _, m := range *methods {
+		if m == "label.add" {
+			adds++
+		}
+	}
+	if adds != 1 {
+		t.Fatalf("label.add called %d times: %v", adds, *methods)
 	}
 }

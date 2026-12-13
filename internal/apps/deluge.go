@@ -227,3 +227,32 @@ func (d *Deluge) WaitReady(ctx context.Context, timeout time.Duration) error {
 		return nil
 	})
 }
+
+// EnsureLabel makes the Label plugin hold label. A client that sets a label Deluge
+// does not list fails the add after the torrent is in (set_torrent refuses an unknown
+// label, deluge_label/core.py:318 at 2.2.0), and Prowlarr creates one only while
+// testing a client with mapped categories (Deluge.cs:150-155 at v3.2.0.5840). The
+// chart enables the plugin (internal/delconf).
+func (d *Deluge) EnsureLabel(ctx context.Context, label string) (Change, error) {
+	if d.cookie == "" {
+		if err := d.login(ctx); err != nil {
+			return Unchanged, err
+		}
+	}
+	if err := d.connect(ctx); err != nil {
+		return Unchanged, err
+	}
+	var labels []string
+	if err := d.call(ctx, "label.get_labels", []any{}, &labels); err != nil {
+		return Unchanged, err
+	}
+	for _, l := range labels {
+		if l == label {
+			return Unchanged, nil
+		}
+	}
+	if err := d.call(ctx, "label.add", []any{label}, nil); err != nil {
+		return Unchanged, err
+	}
+	return Created, nil
+}
