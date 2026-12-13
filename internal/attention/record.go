@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	// MaxNotices caps the open conditions: the ids are bounded by the box's own
-	// apps and two runs, so a longer list is a loop, and the oldest go first.
+	// MaxNotices caps the open conditions so a loop cannot grow the record without
+	// end; when the cap is reached the oldest go, because they are the ones a
+	// person has had longest to see.
 	MaxNotices = 50
 	// MaxText caps one sentence in bytes, cut on a rune boundary: the ConfigMap
 	// is read and copied whole.

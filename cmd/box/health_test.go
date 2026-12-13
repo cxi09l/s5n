@@ -277,13 +277,13 @@ func (r *healthRecord) Save(_ context.Context, notices []attention.Notice) error
 	return nil
 }
 
-func healthRecordHarness(t *testing.T, state *healthState, now map[string]update.AppHealth, rec *healthRecord) (healthRead, *bytes.Buffer) {
+func healthRecordHarness(t *testing.T, state *healthState, now map[string]update.AppHealth, rec *healthRecord) healthRead {
 	t.Helper()
 	receiver := newReceiver(t)
-	h, out := healthHarness(t, state, now, receiver)
+	h, _ := healthHarness(t, state, now, receiver)
 	h.Attention = attention.Recorder{Writer: rec}
 	h.Now = func() time.Time { return time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC) }
-	return h, out
+	return h
 }
 
 // A box that was already unhealthy when this landed has no flip to post, and the
@@ -298,7 +298,7 @@ func TestAnAppThatWasAlreadyNotReadyIsStillRecorded(t *testing.T) {
 		"sonarr": {Ready: true},
 		"radarr": {Ready: false, Reason: "restarting, 4 restarts"},
 	}
-	h, _ := healthRecordHarness(t, state, now, rec)
+	h := healthRecordHarness(t, state, now, rec)
 	h.run(context.Background())
 
 	if len(rec.open) != 1 {
@@ -332,7 +332,7 @@ func TestAReadyOrRemovedAppClearsItsCondition(t *testing.T) {
 	}}
 	state := &healthState{}
 	now := map[string]update.AppHealth{"radarr": {Ready: true}}
-	h, _ := healthRecordHarness(t, state, now, rec)
+	h := healthRecordHarness(t, state, now, rec)
 	h.run(context.Background())
 
 	if len(rec.open) != 1 || rec.open[0].ID != "stopped" {
@@ -346,7 +346,7 @@ func TestAnOpenConditionKeepsWhenItStarted(t *testing.T) {
 	rec := &healthRecord{open: []attention.Notice{{ID: "unhealthy:radarr", Event: "unhealthy", Text: "radarr is not ready", Since: since}}}
 	state := &healthState{}
 	now := map[string]update.AppHealth{"radarr": {Ready: false, Reason: "restarting"}}
-	h, _ := healthRecordHarness(t, state, now, rec)
+	h := healthRecordHarness(t, state, now, rec)
 	h.run(context.Background())
 
 	if len(rec.open) != 1 || !rec.open[0].Since.Equal(since) {
