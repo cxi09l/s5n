@@ -92,11 +92,14 @@ func TestAChangeReachesEveryViewer(t *testing.T) {
 	two, cancelTwo := hub.Subscribe()
 	defer cancelTwo()
 	hub.Publish(AppStatus{ID: "sonarr", State: StateDown, Since: "2026-12-12T10:42:00Z"})
-	for _, ch := range []<-chan []byte{one, two} {
+	for _, ch := range []<-chan frame{one, two} {
 		select {
-		case data := <-ch:
+		case f := <-ch:
+			if f.Name != "change" {
+				t.Fatalf("event = %q, want change", f.Name)
+			}
 			var st AppStatus
-			if err := json.Unmarshal(data, &st); err != nil {
+			if err := json.Unmarshal(f.Data, &st); err != nil {
 				t.Fatalf("change is not JSON: %v", err)
 			}
 			if st.ID != "sonarr" || st.State != StateDown || st.Since != "2026-12-12T10:42:00Z" {

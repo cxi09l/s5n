@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/swizzin/s5n/internal/attention"
 )
 
 // testServer is the three endpoints over one config and an empty hub.
@@ -180,6 +182,10 @@ func readEvent(t *testing.T, r *bufio.Reader) (name string, data []byte) {
 func TestStatusStreamsTheSnapshotThenChanges(t *testing.T) {
 	srv, _, hub := testServer(t)
 	hub.Publish(AppStatus{ID: "sonarr", State: StateUp, Since: "2026-12-12T08:00:00Z"})
+	hub.SetNotices([]attention.Notice{{
+		ID: "unhealthy:radarr", Event: "unhealthy", Text: "radarr is not ready",
+		Since: time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC),
+	}})
 	httpSrv := httptest.NewServer(srv.Handler())
 	defer httpSrv.Close()
 
@@ -216,6 +222,9 @@ func TestStatusStreamsTheSnapshotThenChanges(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil || len(doc.Apps) != 1 || doc.Apps[0].ID != "sonarr" {
 		t.Fatalf("snapshot = %s (%v), want sonarr's status", data, err)
 	}
+	if !strings.Contains(string(data), `"notices"`) || !strings.Contains(string(data), "radarr is not ready") {
+		t.Fatalf("snapshot = %s, want the open condition in it", data)
+	}
 
 	hub.Publish(AppStatus{ID: "plex", State: StateDown, Since: "2026-12-12T10:42:00Z"})
 	name, data = readEvent(t, r)
@@ -225,6 +234,16 @@ func TestStatusStreamsTheSnapshotThenChanges(t *testing.T) {
 	var st AppStatus
 	if err := json.Unmarshal(data, &st); err != nil || st.ID != "plex" || st.State != StateDown {
 		t.Fatalf("change = %s (%v), want plex down", data, err)
+	}
+
+	// A condition clearing is its own event, and it carries the whole list.
+	hub.SetNotices(nil)
+	name, data = readEvent(t, r)
+	if name != "notices" {
+		t.Fatalf("third event = %q, want notices", name)
+	}
+	if got := string(data); got != `{"notices":[]}` {
+		t.Fatalf("clear = %s, want an empty list", got)
 	}
 }
 

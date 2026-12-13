@@ -157,11 +157,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case data, open := <-changes:
+		case f, open := <-changes:
 			if !open {
 				return
 			}
-			if _, err := w.Write(event("change", data)); err != nil {
+			if _, err := w.Write(event(f.Name, f.Data)); err != nil {
 				return
 			}
 			flusher.Flush()

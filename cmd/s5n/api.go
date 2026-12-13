@@ -31,6 +31,7 @@ func runAPI(args []string) error {
 	fs := flag.NewFlagSet("api", flag.ExitOnError)
 	listen := fs.String("listen", ":8080", "address to serve on")
 	path := fs.String("config", "/etc/s5n/dashboard/apps.json", "the dashboard config the chart renders")
+	notices := fs.String("notices", "/etc/s5n/dashboard/attention/notices.json", "the record box writes of what needs a person")
 	grace := fs.Duration("grace", 10*time.Second, "how long an app must be not ready before it reads as down")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -43,6 +44,10 @@ func runAPI(args []string) error {
 		return err
 	}
 	hub := boxapi.NewHub()
+	record, err := noticesFor(*notices, hub, logger)
+	if err != nil {
+		return err
+	}
 	watcher, err := boxapi.NewWatcher(store, hub, boxapi.InCluster(), *grace, logger)
 	if err != nil {
 		return err
@@ -57,12 +62,25 @@ func runAPI(args []string) error {
 		watcher.Reload()
 	})
 	go watcher.Run(ctx)
+	go record.Watch(ctx, reloadEvery, hub.SetNotices)
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
 	}
 	logger.Printf("serving %d apps on %s", len(store.Snapshot().Config.Apps), ln.Addr())
 	return serveAPI(ctx, ln, boxapi.NewServer(store, hub).Handler(), shutdownGrace)
+}
+
+// noticesFor opens the attention record box writes and gives the hub what it holds
+// now, so a viewer's first snapshot carries the open conditions. The file is
+// optional: box creates the ConfigMap with the box's first condition.
+func noticesFor(path string, hub *boxapi.Hub, logger *log.Logger) (*boxapi.NoticeStore, error) {
+	record, err := boxapi.OpenNotices(path, logger)
+	if err != nil {
+		return nil, err
+	}
+	hub.SetNotices(record.Notices())
+	return record, nil
 }
 
 // serveAPI serves one handler until ctx ends. A status stream never ends on its own, so

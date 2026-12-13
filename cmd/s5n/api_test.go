@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -86,4 +88,31 @@ func writeAPIConfig(t *testing.T) string {
 		t.Fatalf("write the config: %v", err)
 	}
 	return path
+}
+
+// The API's hub is given the record before anyone connects, so a viewer's first
+// snapshot carries the open conditions; a box with no record yet is not an error.
+func TestTheAPIStartsWithTheRecordItFinds(t *testing.T) {
+	logger := log.New(io.Discard, "", 0)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notices.json")
+	body := `[{"id":"stopped","event":"stopped","text":"s5n 0.5.1 → 0.5.2 stopped","since":"2026-12-12T03:00:00Z"}]`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hub := boxapi.NewHub()
+	if _, err := noticesFor(path, hub, logger); err != nil {
+		t.Fatalf("noticesFor: %v", err)
+	}
+	if got := string(hub.SnapshotJSON(nil)); !strings.Contains(got, "s5n 0.5.1 → 0.5.2 stopped") {
+		t.Fatalf("snapshot = %s, want the record's condition", got)
+	}
+
+	empty := boxapi.NewHub()
+	if _, err := noticesFor(filepath.Join(dir, "absent.json"), empty, logger); err != nil {
+		t.Fatalf("a box with no record yet failed: %v", err)
+	}
+	if got := string(empty.SnapshotJSON(nil)); strings.Contains(got, "notices") {
+		t.Fatalf("snapshot = %s, want no notices key", got)
+	}
 }
