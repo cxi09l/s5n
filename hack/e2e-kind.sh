@@ -2673,20 +2673,55 @@ status_field() { # status_field <python expression over `d`>
 arr_port() { $K -n "$NS" get svc "$1" -o jsonpath='{.spec.ports[0].port}'; }
 arr_key() { $K -n "$NS" get secret s5n-keys -o jsonpath="{.data.$1-apikey}" | base64 -d; }
 
-# Every Arr instance that took Deluge holds the client, and the Job's row is the Arr's own
-# test endpoint passing before the write (internal/wiring).
-for app in sonarr radarr lidarr; do
+# Every Arr instance that took Deluge holds the client, with its own label as the
+# category and its own download directory; the Job's row is the Arr's own test endpoint
+# passing before the write (internal/wiring).
+for app in sonarr radarr radarr-4k lidarr; do
+  case "$app" in
+    sonarr) category=tv; label=tv; directory=/data/downloads/tv ;;
+    radarr) category=movies; label=movies; directory=/data/downloads/movies ;;
+    radarr-4k) category=4K/Movies; label=4k-movies; directory=/data/downloads/4K/Movies ;;
+    lidarr) category=music; label=music; directory=/data/downloads/music ;;
+  esac
   got=$(status_field "\"\".join(s['result'] + ' ' + s.get('detail','') for s in d['steps'] if s['name'] == '${app}/deluge')" || true)
   echo "  wiring ${app}/deluge: ${got}"
   case "$got" in *created*|*unchanged*) : ;; *) echo "${app} has no Deluge client"; fail=1 ;; esac
   key=$(arr_key "$app")
   api=api/v3; [ "$app" = lidarr ] && api=api/v1
-  names=$(gw_get -s -H "X-Api-Key: ${key}" "https://${DOMAIN}/${app}/${api}/downloadclient" |
-    python3 -c 'import json,sys
-print(",".join(c.get("implementation","") for c in json.load(sys.stdin)))' 2>/dev/null || true)
-  echo "  ${app} download clients: ${names}"
-  case ",${names}," in *,Deluge,*) : ;; *) echo "${app} does not list Deluge"; fail=1 ;; esac
+  gw_get -s -H "X-Api-Key: ${key}" "https://${DOMAIN}/${app}/${api}/downloadclient" >"$WORK/${app}-clients-dl.json"
+  if ! python3 - "$WORK/${app}-clients-dl.json" "$app" "$label" "$directory" <<'PY'
+import json, sys
+clients = json.load(open(sys.argv[1], encoding="utf-8"))
+app, label, directory = sys.argv[2], sys.argv[3], sys.argv[4]
+found = [c for c in clients if c.get("implementation") == "Deluge"]
+if len(found) != 1:
+    sys.exit(f"{app}: {len(found)} Deluge clients, want exactly one")
+fields = {f["name"]: f.get("value") for f in found[0].get("fields", [])}
+field = "movieCategory" if app.startswith("radarr") else {"sonarr": "tvCategory", "lidarr": "musicCategory"}[app]
+problems = []
+if fields.get(field) != label:
+    problems.append(f"{field} = {fields.get(field)!r}, want the label {label!r}")
+if fields.get("downloadDirectory") != directory:
+    problems.append(f"downloadDirectory = {fields.get('downloadDirectory')!r}, want {directory!r}")
+if problems:
+    sys.exit(f"{app}: " + "; ".join(problems))
+print(f"{app}: Deluge client, label {label}, downloads into {directory}")
+PY
+  then fail=1; fi
 done
+
+# The Label plugin holds every Arr's label before a grab sets one, with Prowlarr's own.
+dl_labels=$(dl_json '{"method":"label.get_labels","params":[],"id":1}' -b "$WORK/deluge-cookies")
+printf '%s' "$dl_labels" >"$WORK/deluge-wiring-labels.json"
+python3 - "$WORK/deluge-wiring-labels.json" <<'PY' || fail=1
+import json, sys
+labels = set(json.load(open(sys.argv[1], encoding="utf-8")).get("result") or [])
+want = {"tv", "movies", "4k-movies", "music", "prowlarr"}
+missing = sorted(want - labels)
+if missing:
+    sys.exit(f"Deluge labels {sorted(labels)}, missing {missing}")
+print(f"Deluge labels: {sorted(want)}")
+PY
 
 
 # ---- qui and autobrr: the account the chart owns -----------------------------
@@ -2827,6 +2862,8 @@ for expected in \
   prowlarr/application/lidarr \
   prowlarr/downloadclient prowlarr/sabnzbd prowlarr/nzbget \
   prowlarr/transmission prowlarr/rtorrent prowlarr/deluge deluge/label/prowlarr \
+  deluge/label/tv deluge/label/movies deluge/label/4k-movies deluge/label/music \
+  sonarr/deluge/labels radarr/deluge/labels radarr-4k/deluge/labels lidarr/deluge/labels \
   bazarr/ready bazarr/sonarr bazarr/radarr \
   bazarr-4k/ready bazarr-4k/sonarr bazarr-4k/radarr \
   sabnzbd/ready sabnzbd/data-contract \

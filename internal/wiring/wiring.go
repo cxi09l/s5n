@@ -577,6 +577,22 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			return r.ensure(res, "deluge/ready", apps.Unchanged, err)
 		}
 		r.okStep(res, "deluge/ready", "libtorrent "+version)
+
+		// Every Arr's Deluge category is a label the plugin must hold before a grab
+		// sets it (deluge_label/core.py:315-318 at 2.2.0); the Arr's own client test
+		// creates one only while it tests, so each is made here once.
+		seen := map[string]bool{}
+		for _, inst := range c.Instances {
+			label := labelValue(downloadCategory(inst))
+			if seen[label] {
+				continue
+			}
+			seen[label] = true
+			change, err := dl.EnsureLabel(ctx, label)
+			if err := r.ensure(res, "deluge/label/"+label, change, err); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Every Arr gets the same qBittorrent, its own category, its root folder and
@@ -675,7 +691,10 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			// no category and the instance's own download directory instead, the
 			// same /data/downloads/<category> qBittorrent saves under. Lidarr refuses
 			// a category beside a directory outright (TransmissionSettings.cs:22-24
-			// at v3.1.2.4902).
+			// at v4.0.0.5292). The directory alone keeps each Arr to its own
+			// downloads: every Arr skips a torrent outside it by whole path segment
+			// (TransmissionBase.cs:69-72 at v5.0.0.3119 and v7.1.0.10948, :60-65 at
+			// v4.0.0.5292; OsPath.Contains), so no label is needed.
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Transmission",
 				Protocol:       "torrent",
@@ -717,14 +736,26 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			}
 		}
 		if dl != nil {
-			// Deluge's category is a label, and each Arr restricts it to letters and
-			// hyphens (DelugeSettings.cs:8-9 at the pinned tags), which a migrated
-			// category like 4K/Movies cannot be. The client carries the instance's own
-			// download directory instead, as Transmission's does.
+			// Deluge's category is a label its settings restrict to letters, digits and
+			// hyphens (DelugeSettings.cs:14 at the pinned tags); the client carries the fold
+			// and the instance's own directory, so a download lands in /data/downloads/<category>.
+			label := labelValue(downloadCategory(inst))
+			// Existing torrents from before the label was set would drop out of the
+			// Arr's queue, which asks the plugin for the label alone.
+			count, err := dl.LabelTorrents(ctx, inst.SavePath, label)
+			detail := "0 unlabeled"
+			if count > 0 {
+				detail = fmt.Sprintf("%d labeled", count)
+			}
+			if err != nil {
+				return r.ensure(res, inst.Name+"/deluge/labels", apps.Unchanged, err)
+			}
+			r.okStep(res, inst.Name+"/deluge/labels", detail)
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Deluge",
 				Protocol:       "torrent",
 				Name:           dlClientName,
+				Category:       label,
 				Directory:      inst.SavePath,
 				Host:           dlHost,
 				Port:           dlPort,

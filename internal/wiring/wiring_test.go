@@ -26,19 +26,22 @@ type fakeStack struct {
 	mu sync.Mutex
 	// delugeLabels is the Label plugin's list.
 	delugeLabels []string
-	cats         map[string]string
-	clients      map[string][]apps.Item // keyed by Arr instance name; each client carries an id
-	folders      map[string]bool        // keyed "sonarr:/data/media/tv"
-	apps         []apps.Item            // prowlarr applications, flat, each carries an id
-	pClients     []apps.Item            // prowlarr download clients, flat, each carries an id
-	hardlink     bool
-	writes       int
-	tests        int
-	nextID       int
-	logins       int // requests to /api/v2/auth/login: there should be none
-	prefs        map[string]any
-	ignorePrefs  bool   // a qBittorrent that accepts setPreferences and changes nothing
-	linkFail     string // a save path whose hardlink proof fails
+	// delugeTorrents is the daemon's torrents, keyed by hash, with the label and
+	// download directory the backfill reads.
+	delugeTorrents map[string]fakeDelugeTorrent
+	cats           map[string]string
+	clients        map[string][]apps.Item // keyed by Arr instance name; each client carries an id
+	folders        map[string]bool        // keyed "sonarr:/data/media/tv"
+	apps           []apps.Item            // prowlarr applications, flat, each carries an id
+	pClients       []apps.Item            // prowlarr download clients, flat, each carries an id
+	hardlink       bool
+	writes         int
+	tests          int
+	nextID         int
+	logins         int // requests to /api/v2/auth/login: there should be none
+	prefs          map[string]any
+	ignorePrefs    bool   // a qBittorrent that accepts setPreferences and changes nothing
+	linkFail       string // a save path whose hardlink proof fails
 	// bazarr is each instance's settings document, in the app's own shape.
 	bazarr map[string]map[string]any
 	// sabMisc and sabCats start on the image's defaults, the trap the Job corrects.
@@ -596,6 +599,12 @@ func (f *fakeStack) transmissionHandler(fault bool) http.HandlerFunc {
 	}
 }
 
+// fakeDelugeTorrent is one torrent the fake web UI's daemon holds.
+type fakeDelugeTorrent struct {
+	dir   string
+	label string
+}
+
 // rtorrentHandler answers the filter's arrs listener: a POST to /RPC2 carrying
 // system.client_version gets the daemon's version, and any other method is the fault a
 // denied request would get (rpc-filter's contract).
@@ -650,6 +659,7 @@ func newHarness(t *testing.T) *harness {
 	f := &fakeStack{
 		cats: map[string]string{}, clients: map[string][]apps.Item{},
 		folders: map[string]bool{}, hardlink: true,
+		delugeTorrents: map[string]fakeDelugeTorrent{},
 		// The image's own runtime default: on the config volume, category paths off.
 		prefs: map[string]any{"save_path": "/config/Downloads/", "temp_path": "/config/Downloads/temp/",
 			"use_category_paths_in_manual_mode": false},

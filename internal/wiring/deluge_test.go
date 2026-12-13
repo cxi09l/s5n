@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/swizzin/s5n/internal/apps"
@@ -66,6 +67,23 @@ func (f *fakeStack) delugeHandler(password string) http.HandlerFunc {
 			_ = json.Unmarshal(call.Params[0], &label)
 			f.delugeLabels = append(f.delugeLabels, label)
 			_, _ = w.Write([]byte(`{"result":null,"error":null,"id":1}`))
+		case "core.get_torrents_status":
+			torrents := map[string]any{}
+			for hash, t := range f.delugeTorrents {
+				torrents[hash] = map[string]any{"download_location": t.dir, "label": t.label}
+			}
+			out, _ := json.Marshal(map[string]any{"result": torrents, "error": nil, "id": 1})
+			_, _ = w.Write(out)
+		case "label.set_torrent":
+			var hash, label string
+			_ = json.Unmarshal(call.Params[0], &hash)
+			_ = json.Unmarshal(call.Params[1], &label)
+			if t, ok := f.delugeTorrents[hash]; ok && t.label == "" {
+				t.label = label
+				f.delugeTorrents[hash] = t
+				f.writes++
+			}
+			_, _ = w.Write([]byte(`{"result":null,"error":null,"id":1}`))
 		default:
 			_, _ = w.Write([]byte(`{"result":null,"error":{"code":2,"message":"Unknown method"},"id":1}`))
 		}
@@ -106,19 +124,25 @@ func TestWiringWiresDeluge(t *testing.T) {
 		t.Fatal(err)
 	}
 	port, _ := strconv.Atoi(u.Port())
-	assertDelugeClient(t, h.stack, "sonarr", port, h.config.Instances[0].SavePath)
-	assertDelugeClient(t, h.stack, "radarr", port, h.config.Instances[1].SavePath)
+	assertDelugeClient(t, h.stack, "sonarr", port, h.config.Instances[0].SavePath, "tv")
+	assertDelugeClient(t, h.stack, "radarr", port, h.config.Instances[1].SavePath, "movies")
 	if got := h.stack.clients["sonarr"][1].Int("priority"); got != 50 {
 		t.Errorf("sonarr's Deluge priority = %d, want 50", got)
 	}
 
 	// Prowlarr's Deluge client sets its category as a label on every grab, and
-	// Deluge refuses one its Label plugin does not list.
+	// Deluge refuses one its Label plugin does not list. Every Arr's label exists too,
+	// before its client is written.
 	if step := stepByName(t, res, "deluge/label/prowlarr"); step.Result != "ok" || step.Detail != "created" {
 		t.Errorf("deluge/label/prowlarr = %+v, want ok created", step)
 	}
-	if len(h.stack.delugeLabels) != 1 || h.stack.delugeLabels[0] != prowlarrCategory {
-		t.Errorf("Deluge labels = %v, want [%s]", h.stack.delugeLabels, prowlarrCategory)
+	if got, want := strings.Join(h.stack.delugeLabels, ","), "tv,movies,prowlarr"; got != want {
+		t.Errorf("Deluge labels = %s, want %s", got, want)
+	}
+	for _, name := range []string{"sonarr/deluge/labels", "radarr/deluge/labels"} {
+		if step := stepByName(t, res, name); step.Result != "ok" || step.Detail != "0 unlabeled" {
+			t.Errorf("%s = %+v, want ok 0 unlabeled", name, step)
+		}
 	}
 
 	// A second run adopts the recorded clients and writes nothing.
@@ -225,9 +249,9 @@ func TestWiringGivesAutobrrDelugeOverTheDaemon(t *testing.T) {
 }
 
 // assertDelugeClient is one client an Arr holds for Deluge: the release's Service under
-// the route's prefix, the Secret's password, and a download directory per instance (a
-// category here is a label, and an Arr restricts it to letters, digits and hyphens).
-func assertDelugeClient(t *testing.T, stack *fakeStack, instance string, port int, directory string) {
+// the route's prefix, the Secret's password, the instance's label as its category, and
+// its own download directory.
+func assertDelugeClient(t *testing.T, stack *fakeStack, instance string, port int, directory, label string) {
 	t.Helper()
 	var found apps.Item
 	for _, c := range stack.clients[instance] {
@@ -257,7 +281,96 @@ func assertDelugeClient(t *testing.T, stack *fakeStack, instance string, port in
 	if fields["downloadDirectory"] != directory {
 		t.Errorf("%s: downloadDirectory = %v, want %s", instance, fields["downloadDirectory"], directory)
 	}
-	if v, ok := fields["tvCategory"]; ok && v != "" {
-		t.Errorf("%s: tvCategory = %v, want none", instance, v)
+	if v, ok := fields["tvCategory"]; ok {
+		if v != label {
+			t.Errorf("%s: tvCategory = %v, want %s", instance, v, label)
+		}
+	} else if v, ok := fields["movieCategory"]; ok {
+		if v != label {
+			t.Errorf("%s: movieCategory = %v, want %s", instance, v, label)
+		}
+	} else {
+		t.Errorf("%s: no category field in %v", instance, fields)
 	}
+}
+
+// TestWiringLabelsADelugesExistingTorrents: on a box whose Torrent Deluge client had no
+// category, the instance's unlabeled torrents get the label before the client is
+// switched, so they do not drop out of the Arr's queue. A torrent with a label, or one
+// in another instance's directory, is left alone.
+func TestWiringLabelsADelugesExistingTorrents(t *testing.T) {
+	h := newHarness(t)
+	srv := httptest.NewServer(h.stack.delugeHandler("deluge-password"))
+	t.Cleanup(srv.Close)
+	h.config.Deluge = &DelugeConfig{
+		URL: srv.URL, URLBase: "/deluge/",
+		PasswordFile: h.write(t, "deluge-web-password", "deluge-password\n"),
+	}
+	h.runner.Config = h.config
+	save := h.config.Instances[0].SavePath
+	h.stack.delugeTorrents = map[string]fakeDelugeTorrent{
+		"unlabeled": {dir: save},
+		"kept":      {dir: save, label: "someone-else"},
+		"elsewhere": {dir: filepath.Join(h.dir, "data", "downloads", "unrelated")},
+	}
+
+	res, err := h.runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, Summary(res))
+	}
+	if step := stepByName(t, res, "sonarr/deluge/labels"); step.Result != "ok" || step.Detail != "1 labeled" {
+		t.Errorf("sonarr/deluge/labels = %+v, want ok 1 labeled", step)
+	}
+	for hash, want := range map[string]string{"unlabeled": "tv", "kept": "someone-else", "elsewhere": ""} {
+		if got := h.stack.delugeTorrents[hash].label; got != want {
+			t.Errorf("%s label = %q, want %q", hash, got, want)
+		}
+	}
+
+	again, err := h.runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("second run: %v\n%s", err, Summary(again))
+	}
+	if step := stepByName(t, again, "sonarr/deluge/labels"); step.Result != "ok" || step.Detail != "0 unlabeled" {
+		t.Errorf("second sonarr/deluge/labels = %+v, want ok 0 unlabeled", step)
+	}
+}
+
+// TestWiringFoldsAMigratedCategoryForTorrentClients: a category with a subdirectory and
+// capitals becomes the Deluge label 4k-movies; Transmission, beside it, keeps the
+// directory alone and no category.
+func TestWiringFoldsAMigratedCategoryForTorrentClients(t *testing.T) {
+	h := newHarness(t)
+	dsrv := httptest.NewServer(h.stack.delugeHandler("deluge-password"))
+	t.Cleanup(dsrv.Close)
+	tsrv := httptest.NewServer(h.stack.transmissionHandler(false))
+	t.Cleanup(tsrv.Close)
+	h.config.Instances[1].DownloadCategory = "4K/Movies"
+	h.config.Instances[1].SavePath = filepath.Join(h.dir, "data", "downloads", "4K", "Movies")
+	h.config.Deluge = &DelugeConfig{
+		URL: dsrv.URL, URLBase: "/deluge/",
+		PasswordFile: h.write(t, "deluge-web-password", "deluge-password\n"),
+	}
+	h.config.Transmission = &TransmissionConfig{URL: tsrv.URL, URLBase: "/transmission/"}
+	h.runner.Config = h.config
+
+	res, err := h.runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, Summary(res))
+	}
+	if step := stepByName(t, res, "deluge/label/4k-movies"); step.Result != "ok" || step.Detail != "created" {
+		t.Errorf("deluge/label/4k-movies = %+v, want ok created", step)
+	}
+	u, err := url.Parse(dsrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlPort, _ := strconv.Atoi(u.Port())
+	assertDelugeClient(t, h.stack, "radarr", dlPort, h.config.Instances[1].SavePath, "4k-movies")
+	u, err = url.Parse(tsrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trPort, _ := strconv.Atoi(u.Port())
+	assertTransmissionClient(t, h.stack, "radarr", trPort, h.config.Instances[1].SavePath, "movieDirectory")
 }

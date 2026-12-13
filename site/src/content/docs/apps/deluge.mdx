@@ -66,8 +66,9 @@ travels with it.
 box gives each Arr instance (Sonarr, Radarr and Lidarr, 4K ones included) a Deluge
 download client that downloads into that instance's own directory under `/data/downloads`,
 the same one qBittorrent saves into, so imports stay hardlinks. The client's category is
-empty: Deluge's category is a label the Arrs restrict to letters, digits and hyphens, and
-the download directory is what separates one instance's torrents from another's. Deluge's
+the instance's own label: its category, lowercased, with other characters as hyphens
+(`4K/Movies` becomes `4k-movies`). Unlabeled torrents already in that directory get the
+label. Deluge's
 client is last in each Arr's order, so what the Arrs grab keeps going to qBittorrent until
 you change an Arr's priority.
 
