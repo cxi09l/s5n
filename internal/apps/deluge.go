@@ -256,3 +256,36 @@ func (d *Deluge) EnsureLabel(ctx context.Context, label string) (Change, error) 
 	}
 	return Created, nil
 }
+
+// LabelTorrents gives label to every unlabeled torrent under dir and returns how many;
+// the plugin's set_torrent refuses a label it does not list (deluge_label/core.py:315 at
+// 2.2.0), so EnsureLabel must have run first.
+func (d *Deluge) LabelTorrents(ctx context.Context, dir, label string) (int, error) {
+	if d.cookie == "" {
+		if err := d.login(ctx); err != nil {
+			return 0, err
+		}
+	}
+	if err := d.connect(ctx); err != nil {
+		return 0, err
+	}
+	torrents := map[string]struct {
+		DownloadLocation string `json:"download_location"`
+		Label            string `json:"label"`
+	}{}
+	if err := d.call(ctx, "core.get_torrents_status",
+		[]any{map[string]any{}, []string{"download_location", "label"}}, &torrents); err != nil {
+		return 0, err
+	}
+	labeled := 0
+	for hash, torrent := range torrents {
+		if torrent.Label != "" || !underDirectory(dir, torrent.DownloadLocation) {
+			continue
+		}
+		if err := d.call(ctx, "label.set_torrent", []any{hash, label}, nil); err != nil {
+			return labeled, err
+		}
+		labeled++
+	}
+	return labeled, nil
+}
