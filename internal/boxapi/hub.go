@@ -112,8 +112,8 @@ func (h *Hub) send(f frame) {
 	}
 }
 
-// Subscribe adds one viewer. The channel carries serialised `change` events and is closed
-// when the viewer is too slow to keep up.
+// Subscribe adds one viewer. The channel carries one frame per event, already
+// serialised, and is closed when the viewer is too slow to keep up.
 func (h *Hub) Subscribe() (<-chan frame, func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
