@@ -148,6 +148,7 @@ spec:
           args:
             - api
             - --config=/etc/s5n/dashboard/apps.json
+            - --notices=/etc/s5n/dashboard/attention/notices.json
           ports:
             - name: http
               containerPort: 8080
@@ -174,10 +175,20 @@ spec:
             - name: config
               mountPath: /etc/s5n/dashboard
               readOnly: true
+            {{- /* box creates the record with the box's first condition, so the
+                   mount must not hold the pod: the kubelet projects it when the
+                   ConfigMap appears, within its own sync period. */}}
+            - name: attention
+              mountPath: /etc/s5n/dashboard/attention
+              readOnly: true
       volumes:
         - name: config
           configMap:
             name: {{ $name }}-dashboard
+        - name: attention
+          configMap:
+            name: {{ $name }}-attention
+            optional: true
 ---
 apiVersion: v1
 kind: Service

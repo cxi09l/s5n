@@ -1486,6 +1486,25 @@ for d in docs:
         for peer in rule.get("from") or []:
             if (peer.get("podSelector") or {}).get("matchLabels", {}).get("s5n.io/role") == "dashboard-api":
                 problems.append("%s admits the API, which reads status from Kubernetes and dials no app" % d["metadata"]["name"])
+api = next((d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "t-dashboard-api"), None)
+if api is None:
+    problems.append("the API has no Deployment")
+else:
+    pod = api["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    mounts = {m["name"]: m for m in container.get("volumeMounts") or []}
+    m = mounts.get("attention")
+    if m is None:
+        problems.append("the API does not mount the attention record")
+    elif m.get("mountPath") != "/etc/s5n/dashboard/attention" or not m.get("readOnly"):
+        problems.append("the attention mount is %r, want a read-only /etc/s5n/dashboard/attention" % m)
+    volumes = {v["name"]: v for v in pod.get("volumes") or []}
+    v = volumes.get("attention") or {}
+    cm = v.get("configMap") or {}
+    if cm.get("name") != "t-attention" or cm.get("optional") is not True:
+        problems.append("the attention volume is %r, want t-attention optional: box creates it later" % v)
+    if "--notices=/etc/s5n/dashboard/attention/notices.json" not in (container.get("args") or []):
+        problems.append("the API is not pointed at the attention record")
 role = next((d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "t-dashboard-api"), None)
 if role is None:
     problems.append("the API has no Role")
@@ -1545,4 +1564,4 @@ docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
 print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
 [ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
-echo "== dashboard: off by default; on, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, and bento renders only with a tag"
+echo "== dashboard: off by default; on, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, the attention record is an optional read-only mount, and bento renders only with a tag"
