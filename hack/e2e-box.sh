@@ -2312,10 +2312,14 @@ PY
   attention_wait "$WORK/dashboard-attention.txt" present "$jar" "$addr" "${ca_args[@]}"
   [ "$ATTENTION" = ok ] || { echo "the dashboard's stream carried no notice after 150 s: ${ATTENTION}"; fail=1; }
   [ "$ATTENTION" = ok ] && echo "  dashboard: a notice box wrote reached the stream"
-  $K -n "$NS" delete configmap s5n-attention --ignore-not-found >/dev/null || true
+  # box clears by writing an empty list and never deletes the ConfigMap, so clear it
+  # the same way.
+  $K -n "$NS" patch configmap s5n-attention --type merge -p '{"data":{"notices.json":"[]"}}' >/dev/null ||
+    { echo "the attention record could not be cleared"; fail=1; }
   attention_wait "$WORK/dashboard-attention.txt" absent "$jar" "$addr" "${ca_args[@]}"
   [ "$ATTENTION" = ok ] || { echo "the dashboard's stream kept a notice that cleared: ${ATTENTION}"; fail=1; }
   [ "$ATTENTION" = ok ] && echo "  dashboard: the cleared record left the stream"
+  $K -n "$NS" delete configmap s5n-attention --ignore-not-found >/dev/null || true
 }
 
 # attention_wait <file> <present|absent> <jar> <address> <curl args...>: poll the status
