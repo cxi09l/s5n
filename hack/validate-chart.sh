@@ -1444,7 +1444,7 @@ echo "== apps.<app>.route: wiring.json carries the printed apps' state, false on
 # endpointslices get/list/watch and nothing else, no app's policy admits it, and its only
 # egress is the API server. Its list is the box's own apps, each naming its Service and the
 # tag the chart deploys; bento renders only with a tag.
-if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | grep -qi dashboard; then
+if grep -qi dashboard <<<"$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml)"; then
   echo "the default render carries the dashboard: it is off by default"; exit 1
 fi
 dash=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
@@ -1455,8 +1455,8 @@ for want in 'name: t-dashboard-api' 'value: /api/box/' 'request: 0s' \
             'apiGroups: ["discovery.k8s.io"]' '"theme": "s5n"'; do
   grep -qF -- "$want" <<<"$dash" || { echo "the dashboard render has no ${want}"; exit 1; }
 done
-if helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
-     --set dashboard.bento.image.tag= | grep -q 's5n.io/role: dashboard-bento'; then
+if grep -q 's5n.io/role: dashboard-bento' <<<"$(helm template t charts/s5n -n seedbox \
+     -f charts/s5n/ci/dashboard-values.yaml --set dashboard.bento.image.tag=)"; then
   echo "bento renders with no image tag"; exit 1
 fi
 dashboard_check() { # dashboard_check <label> [helm args...]: the list and the policies agree
