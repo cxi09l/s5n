@@ -79,14 +79,17 @@ func TestQbitLoginAndCategories(t *testing.T) {
 	}
 }
 
-// fakeProwlarr serves the application schema and endpoints wiring uses.
+// fakeProwlarr serves the application and download-client endpoints wiring uses.
 type fakeProwlarr struct {
-	mu      sync.Mutex
-	apps    []Item
-	writes  int
-	tests   int
-	nextID  int
-	urlBase string
+	mu       sync.Mutex
+	apps     []Item
+	clients  []Item
+	writes   int
+	tests    int
+	dlWrites int
+	dlTests  int
+	nextID   int
+	urlBase  string
 }
 
 func (f *fakeProwlarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -136,6 +139,37 @@ func (f *fakeProwlarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		http.Error(w, "not found", http.StatusNotFound)
+	case p == "/prowlarr/api/v1/downloadclient/schema":
+		writeJSON(w, prowlarrDownloadClientSchema())
+	case p == "/prowlarr/api/v1/downloadclient" && r.Method == http.MethodGet:
+		writeJSON(w, f.clients)
+	case p == "/prowlarr/api/v1/downloadclient" && r.Method == http.MethodPost:
+		body, ok := readBody(w, r)
+		if !ok {
+			return
+		}
+		f.nextID++
+		body["id"] = f.nextID
+		f.clients = append(f.clients, body)
+		f.dlWrites++
+		writeJSON(w, body)
+	case p == "/prowlarr/api/v1/downloadclient/test":
+		f.dlTests++
+		writeJSON(w, map[string]any{"ok": true})
+	case strings.HasPrefix(p, "/prowlarr/api/v1/downloadclient/") && r.Method == http.MethodPut:
+		body, ok := readBody(w, r)
+		if !ok {
+			return
+		}
+		for i, c := range f.clients {
+			if c.Int("id") == body.Int("id") {
+				f.clients[i] = body
+				f.dlWrites++
+				writeJSON(w, body)
+				return
+			}
+		}
+		http.Error(w, "not found", http.StatusNotFound)
 	default:
 		http.Error(w, "unexpected "+r.Method+" "+p, http.StatusNotFound)
 	}
@@ -149,6 +183,38 @@ func (f *fakeProwlarr) maskedApps() {
 				field["value"] = "********"
 			}
 		}
+	}
+}
+
+// prowlarrDownloadClientSchema is Prowlarr's own client shape: every client calls the
+// category `category`, and only Transmission and rTorrent carry a directory
+// (Download/Clients/*/*Settings.cs at v3.2.0.5840).
+func prowlarrDownloadClientSchema() []Item {
+	base := func(impl, contract string, extra ...map[string]any) Item {
+		fields := []any{
+			map[string]any{"name": "host"},
+			map[string]any{"name": "port"},
+			map[string]any{"name": "useSsl"},
+			map[string]any{"name": "urlBase"},
+			map[string]any{"name": "username"},
+			map[string]any{"name": "password", "privacy": "password"},
+		}
+		if impl == "Sabnzbd" {
+			fields = append(fields, map[string]any{"name": "apiKey", "privacy": "apiKey"})
+		}
+		fields = append(fields, map[string]any{"name": "category"})
+		for _, e := range extra {
+			fields = append(fields, e)
+		}
+		return Item{"implementation": impl, "configContract": contract, "fields": fields}
+	}
+	return []Item{
+		base("QBittorrent", "QBittorrentSettings"),
+		base("Sabnzbd", "SabnzbdSettings"),
+		base("Nzbget", "NzbgetSettings"),
+		base("Transmission", "TransmissionSettings", map[string]any{"name": "directory"}),
+		base("RTorrent", "RTorrentSettings", map[string]any{"name": "directory"}),
+		base("Deluge", "DelugeSettings"),
 	}
 }
 

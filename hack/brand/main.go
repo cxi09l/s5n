@@ -3,7 +3,7 @@
 //	go run ./hack/brand
 //
 // One file per page it is read on, because a mark is drawn in its page's palette:
-// docs/brand/s5n-{light,dark}.svg, two-tone and transparent, so a README can <picture>
+// docs/brand/s5n-{light,dark}.svg, one ink and transparent, so a README can <picture>
 // them by prefers-color-scheme. They are generated, not drawn: the glyph tables live in
 // internal/brand, and a checked-in SVG beside a table nothing reads stops being the mark.
 package main

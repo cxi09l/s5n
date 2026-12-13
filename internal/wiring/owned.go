@@ -111,11 +111,13 @@ type ArrOwned struct {
 }
 
 // ProwlarrOwned is what the Job owns in Prowlarr: one application per Arr instance,
-// by id, with the sha256 of the Arr key it was written with. Prowlarr answers a mask,
-// so the fingerprint is what makes a rotation visible.
+// by id, with the sha256 of the Arr key it was written with, and one download client
+// per client the release runs, by id. Prowlarr answers a mask, so the fingerprint is
+// what makes a rotation visible.
 type ProwlarrOwned struct {
-	Applications map[string]int    `json:"applications,omitempty"`
-	Fingerprints map[string]string `json:"fingerprints,omitempty"`
+	Applications    map[string]int    `json:"applications,omitempty"`
+	Fingerprints    map[string]string `json:"fingerprints,omitempty"`
+	DownloadClients map[string]int    `json:"downloadClients,omitempty"`
 }
 
 // NewOwnedRecord returns an empty record for a run with nothing to adopt yet.
@@ -123,7 +125,7 @@ func NewOwnedRecord() *OwnedRecord {
 	return &OwnedRecord{
 		Version:  1,
 		Arr:      map[string]ArrOwned{},
-		Prowlarr: ProwlarrOwned{Applications: map[string]int{}, Fingerprints: map[string]string{}},
+		Prowlarr: ProwlarrOwned{Applications: map[string]int{}, Fingerprints: map[string]string{}, DownloadClients: map[string]int{}},
 		Autobrr:  &AutobrrOwned{Clients: map[string]int{}, Fingerprints: map[string]string{}},
 		Pbh:      &PbhOwned{},
 	}
@@ -147,6 +149,9 @@ func ParseOwnedRecord(raw []byte) (*OwnedRecord, error) {
 	}
 	if rec.Prowlarr.Fingerprints == nil {
 		rec.Prowlarr.Fingerprints = map[string]string{}
+	}
+	if rec.Prowlarr.DownloadClients == nil {
+		rec.Prowlarr.DownloadClients = map[string]int{}
 	}
 	if rec.Autobrr == nil {
 		rec.Autobrr = &AutobrrOwned{}
@@ -301,6 +306,21 @@ func (o *OwnedRecord) SetProwlarrApplicationFingerprint(instance, fingerprint st
 		o.Prowlarr.Fingerprints = map[string]string{}
 	}
 	o.Prowlarr.Fingerprints[instance] = fingerprint
+}
+
+// ProwlarrDownloadClientID returns the recorded id for one of Prowlarr's download
+// clients, or 0 when nothing is recorded.
+func (o *OwnedRecord) ProwlarrDownloadClientID(name string) int {
+	return o.Prowlarr.DownloadClients[name]
+}
+
+// SetProwlarrDownloadClientID records the id of the download client the Job created or
+// adopted in Prowlarr.
+func (o *OwnedRecord) SetProwlarrDownloadClientID(name string, id int) {
+	if o.Prowlarr.DownloadClients == nil {
+		o.Prowlarr.DownloadClients = map[string]int{}
+	}
+	o.Prowlarr.DownloadClients[name] = id
 }
 
 // TautulliPlexTokenFingerprint returns the fingerprint of the Plex server token

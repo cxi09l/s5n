@@ -69,20 +69,36 @@ func (a *Arr) WaitReady(ctx context.Context, timeout time.Duration) error {
 	return Retry(ctx, timeout, a.Ping)
 }
 
-func (a *Arr) downloadClients(ctx context.Context) ([]Item, error) {
+func (a *Arr) downloadClientList(ctx context.Context) ([]Item, error) {
 	var out []Item
 	err := a.client.Get(ctx, a.api("/downloadclient"), &out)
 	return out, err
 }
 
-func (a *Arr) downloadClientSchema(ctx context.Context) ([]Item, error) {
+func (a *Arr) downloadClientSchemas(ctx context.Context) ([]Item, error) {
 	var out []Item
 	err := a.client.Get(ctx, a.api("/downloadclient/schema"), &out)
 	return out, err
 }
 
-// DownloadClientSpec is one download client every Arr instance gets: the release's
-// qBittorrent, and SABnzbd when it is on.
+func (a *Arr) downloadClientTest(ctx context.Context, body Item) error {
+	return a.client.Post(ctx, a.api("/downloadclient/test"), body, nil)
+}
+
+func (a *Arr) downloadClientCreate(ctx context.Context, body Item) (Item, error) {
+	var out Item
+	err := a.client.Post(ctx, a.api("/downloadclient"), body, &out)
+	return out, err
+}
+
+func (a *Arr) downloadClientUpdate(ctx context.Context, body Item) error {
+	return a.client.Put(ctx, fmt.Sprintf("%s/%d", a.api("/downloadclient"), body.Int("id")), body, nil)
+}
+
+func (a *Arr) downloadClientApp() string { return string(a.Kind) }
+
+// DownloadClientSpec is one download client an Arr instance, or Prowlarr, gets: the
+// release's qBittorrent, and each other client it runs.
 type DownloadClientSpec struct {
 	// Implementation is the Arr's own name for the client type; empty means
 	// qBittorrent, the client every release has.
@@ -132,9 +148,9 @@ func (s DownloadClientSpec) priority() int {
 	return s.Priority
 }
 
-// categoryField is the field each app's qBittorrent settings call the download
+// downloadCategoryField is the field each app's qBittorrent settings call the download
 // category (Download/Clients/QBittorrent/QBittorrentSettings.cs at each tag).
-func (a *Arr) categoryField() string {
+func (a *Arr) downloadCategoryField() string {
 	switch a.Kind {
 	case Radarr:
 		return "movieCategory"
@@ -144,11 +160,12 @@ func (a *Arr) categoryField() string {
 	return "tvCategory"
 }
 
-// directoryField is the same client's own download directory. Transmission's settings
-// spell it per app (Download/Clients/Transmission/TransmissionSettings.cs at each tag);
-// Deluge's carry one field for every app (Download/Clients/Deluge/DelugeSettings.cs,
-// `DownloadDirectory`, serialized camel-case like every other setting).
-func (a *Arr) directoryField(implementation string) string {
+// downloadDirectoryField is the same client's own download directory. Transmission's
+// settings spell it per app (Download/Clients/Transmission/TransmissionSettings.cs at
+// each tag); Deluge's carry one field for every app
+// (Download/Clients/Deluge/DelugeSettings.cs, `DownloadDirectory`, serialized
+// camel-case like every other setting).
+func (a *Arr) downloadDirectoryField(implementation string) string {
 	if implementation == "Deluge" {
 		return "downloadDirectory"
 	}
@@ -175,7 +192,29 @@ func (a *Arr) directoryField(implementation string) string {
 // release's addresses, so an old install's credential is cleared and nothing can
 // rotate.
 func (a *Arr) EnsureDownloadClient(ctx context.Context, spec DownloadClientSpec, ownedID int) (EnsureResult, error) {
-	list, err := a.downloadClients(ctx)
+	return ensureDownloadClient(ctx, a, spec, ownedID)
+}
+
+// downloadClientSite is the slice of a Servarr API that ensureDownloadClient speaks
+// to: the Arrs and Prowlarr serve the same /downloadclient resource, at their own API
+// version and with their own name for the category field.
+type downloadClientSite interface {
+	downloadClientList(context.Context) ([]Item, error)
+	downloadClientSchemas(context.Context) ([]Item, error)
+	downloadClientTest(context.Context, Item) error
+	downloadClientCreate(context.Context, Item) (Item, error)
+	downloadClientUpdate(context.Context, Item) error
+	downloadCategoryField() string
+	downloadDirectoryField(string) string
+	// downloadClientApp names the app in an error, as the user reads it there.
+	downloadClientApp() string
+}
+
+// ensureDownloadClient is the one download-client reconciler the Arrs and Prowlarr
+// share: find the client this Job owns, overlay the data-contract fields, prove it with
+// the app's test endpoint, then create or update.
+func ensureDownloadClient(ctx context.Context, site downloadClientSite, spec DownloadClientSpec, ownedID int) (EnsureResult, error) {
+	list, err := site.downloadClientList(ctx)
 	if err != nil {
 		return EnsureResult{}, fmt.Errorf("list download clients: %w", err)
 	}
@@ -192,10 +231,10 @@ func (a *Arr) EnsureDownloadClient(ctx context.Context, spec DownloadClientSpec,
 		{"username", spec.Username, false},
 		{"password", spec.Password, true},
 		{fieldAPIKey, spec.APIKey, true},
-		{a.categoryField(), spec.Category, false},
+		{site.downloadCategoryField(), spec.Category, false},
 	}
 	if spec.Directory != "" {
-		fields = append(fields, ownedField{a.directoryField(spec.implementation()), spec.Directory, false})
+		fields = append(fields, ownedField{site.downloadDirectoryField(spec.implementation()), spec.Directory, false})
 	}
 
 	var desired Item
@@ -210,13 +249,13 @@ func (a *Arr) EnsureDownloadClient(ctx context.Context, spec DownloadClientSpec,
 			change = Unchanged
 		}
 	} else {
-		schemas, err := a.downloadClientSchema(ctx)
+		schemas, err := site.downloadClientSchemas(ctx)
 		if err != nil {
 			return EnsureResult{}, fmt.Errorf("read download client schema: %w", err)
 		}
 		tmpl, ok := FindImplementation(schemas, spec.implementation())
 		if !ok {
-			return EnsureResult{}, fmt.Errorf("this %s build has no %s download client implementation", a.Kind, spec.implementation())
+			return EnsureResult{}, fmt.Errorf("this %s build has no %s download client implementation", site.downloadClientApp(), spec.implementation())
 		}
 		desired = tmpl.Clone()
 		desired["name"] = spec.Name
@@ -229,21 +268,21 @@ func (a *Arr) EnsureDownloadClient(ctx context.Context, spec DownloadClientSpec,
 		}
 	}
 
-	// Test before writing. The Arr validates the payload as if saving, so carrying
+	// Test before writing. The app validates the payload as if saving, so carrying
 	// the id is what keeps the test from reporting this client's own name as a clash.
-	if err := a.client.Post(ctx, a.api("/downloadclient/test"), desired, nil); err != nil {
+	if err := site.downloadClientTest(ctx, desired); err != nil {
 		return EnsureResult{Change: change, ID: desired.Int("id")}, fmt.Errorf("test download client %q: %w", spec.Name, err)
 	}
 
 	switch change {
 	case Created:
-		var out Item
-		if err := a.client.Post(ctx, a.api("/downloadclient"), desired, &out); err != nil {
+		out, err := site.downloadClientCreate(ctx, desired)
+		if err != nil {
 			return EnsureResult{}, fmt.Errorf("create download client %q: %w", spec.Name, err)
 		}
 		desired = out
 	case Updated:
-		if err := a.client.Put(ctx, fmt.Sprintf("%s/%d", a.api("/downloadclient"), desired.Int("id")), desired, nil); err != nil {
+		if err := site.downloadClientUpdate(ctx, desired); err != nil {
 			return EnsureResult{}, fmt.Errorf("update download client %q: %w", spec.Name, err)
 		}
 	}

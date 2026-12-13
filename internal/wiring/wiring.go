@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,22 @@ const dlClientName = "Deluge"
 // delClientPriority is Transmission's place: the second torrent client never outranks
 // qBittorrent, so a person's existing grabs keep going there.
 const delClientPriority = trClientPriority
+
+// prowlarrCategory is the category of a grab made from Prowlarr's own search page,
+// and the directory the clients that take one save it under (/data/downloads/prowlarr).
+// Prowlarr defaults every client to it (Download/Clients/*/*Settings.cs at v3.2.0.5840).
+const prowlarrCategory = "prowlarr"
+
+// The keys owned.json records a Prowlarr download client under: one per client the
+// release runs, not one per Arr instance.
+const (
+	prowlarrClientQBittorrent  = "qbittorrent"
+	prowlarrClientSabnzbd      = "sabnzbd"
+	prowlarrClientNzbget       = "nzbget"
+	prowlarrClientTransmission = "transmission"
+	prowlarrClientRtorrent     = "rtorrent"
+	prowlarrClientDeluge       = "deluge"
+)
 
 // maintainerrPlexStep is the receipt row for Maintainerr's Plex connection.
 const maintainerrPlexStep = "maintainerr/plex"
@@ -344,6 +361,19 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 	if err != nil {
 		return r.ensure(res, "data/dirs", apps.Unchanged, err)
 	}
+	// Prowlarr's own category, which no Arr instance brings into being: a grab from
+	// its search page saves into it, and Transmission and rTorrent dial that path.
+	if c.Prowlarr != nil && c.hasDownloadClient() {
+		dir, err := EnsureDownloadCategoryDir(c.Prowlarr.SavePath, prowlarrCategory)
+		if err != nil {
+			return r.ensure(res, dir.Name, apps.Unchanged, err)
+		}
+		detail := "exists"
+		if dir.Created {
+			detail = "created"
+		}
+		r.okStep(res, dir.Name, detail)
+	}
 
 	// Every app calls qBittorrent with an empty username and password: the WebUI
 	// skips its login for the release's addresses (docs/box.md, "Logins"), so no
@@ -381,6 +411,14 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			seen[category] = true
 			change, err := qbit.EnsureCategory(ctx, category, inst.SavePath, c.Qbittorrent.SavePath)
 			if err := r.ensure(res, "qbittorrent/category/"+category, change, err); err != nil {
+				return err
+			}
+		}
+		// Prowlarr's search page grabs into a category of its own.
+		if c.Prowlarr != nil {
+			change, err := qbit.EnsureCategory(ctx, prowlarrCategory,
+				filepath.Join(c.Prowlarr.SavePath, prowlarrCategory), c.Qbittorrent.SavePath)
+			if err := r.ensure(res, "qbittorrent/category/"+prowlarrCategory, change, err); err != nil {
 				return err
 			}
 		}
@@ -447,6 +485,14 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			seen[category] = true
 			change, err := sab.EnsureCategory(ctx, category, category)
 			if err := r.ensure(res, "sabnzbd/category/"+category, change, err); err != nil {
+				return err
+			}
+		}
+		// Prowlarr's own grabs, folded the way SAB fills a category in. The name is
+		// already lowercase, so the client it is given and this row agree.
+		if c.Prowlarr != nil {
+			change, err := sab.EnsureCategory(ctx, prowlarrCategory, prowlarrCategory)
+			if err := r.ensure(res, "sabnzbd/category/"+prowlarrCategory, change, err); err != nil {
 				return err
 			}
 		}
@@ -531,6 +577,22 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			return r.ensure(res, "deluge/ready", apps.Unchanged, err)
 		}
 		r.okStep(res, "deluge/ready", "libtorrent "+version)
+
+		// Every Arr's Deluge category is a label the plugin must hold before a grab
+		// sets it (deluge_label/core.py:315-318 at 2.2.0); the Arr's own client test
+		// creates one only while it tests, so each is made here once.
+		seen := map[string]bool{}
+		for _, inst := range c.Instances {
+			label := labelValue(downloadCategory(inst))
+			if seen[label] {
+				continue
+			}
+			seen[label] = true
+			change, err := dl.EnsureLabel(ctx, label)
+			if err := r.ensure(res, "deluge/label/"+label, change, err); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Every Arr gets the same qBittorrent, its own category, its root folder and
@@ -629,7 +691,10 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			// no category and the instance's own download directory instead, the
 			// same /data/downloads/<category> qBittorrent saves under. Lidarr refuses
 			// a category beside a directory outright (TransmissionSettings.cs:22-24
-			// at v3.1.2.4902).
+			// at v4.0.0.5292). The directory alone keeps each Arr to its own
+			// downloads: every Arr skips a torrent outside it by whole path segment
+			// (TransmissionBase.cs:69-72 at v5.0.0.3119 and v7.1.0.10948, :60-65 at
+			// v4.0.0.5292; OsPath.Contains), so no label is needed.
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Transmission",
 				Protocol:       "torrent",
@@ -671,14 +736,26 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 			}
 		}
 		if dl != nil {
-			// Deluge's category is a label, and each Arr restricts it to letters and
-			// hyphens (DelugeSettings.cs:8-9 at the pinned tags), which a migrated
-			// category like 4K/Movies cannot be. The client carries the instance's own
-			// download directory instead, as Transmission's does.
+			// Deluge's category is a label its settings restrict to letters, digits and
+			// hyphens (DelugeSettings.cs:14 at the pinned tags); the client carries the fold
+			// and the instance's own directory, so a download lands in /data/downloads/<category>.
+			label := labelValue(downloadCategory(inst))
+			// Existing torrents from before the label was set would drop out of the
+			// Arr's queue, which asks the plugin for the label alone.
+			count, err := dl.LabelTorrents(ctx, inst.SavePath, label)
+			detail := "0 unlabeled"
+			if count > 0 {
+				detail = fmt.Sprintf("%d labeled", count)
+			}
+			if err != nil {
+				return r.ensure(res, inst.Name+"/deluge/labels", apps.Unchanged, err)
+			}
+			r.okStep(res, inst.Name+"/deluge/labels", detail)
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Deluge",
 				Protocol:       "torrent",
 				Name:           dlClientName,
+				Category:       label,
 				Directory:      inst.SavePath,
 				Host:           dlHost,
 				Port:           dlPort,
@@ -743,6 +820,138 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 				owned.SetProwlarrApplicationFingerprint(inst.Name, apps.SecretFingerprint(arrKeys[inst.Name]))
 			}
 			if err := r.ensureResult(res, "prowlarr/application/"+inst.Name, result, err); err != nil {
+				return err
+			}
+		}
+
+		// Prowlarr's search page grabs into a download client of its own, so every
+		// client the release runs is registered here too. Prowlarr names the category
+		// field `category` for every client, where an Arr names it per app.
+		prowlarrDownloads := filepath.Join(c.Prowlarr.SavePath, prowlarrCategory)
+		if qbit != nil {
+			result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
+				Name:     qbitClientName,
+				Category: prowlarrCategory,
+				Host:     host,
+				Port:     port,
+				// Owned as empty: qBittorrent skips its login for the release's
+				// addresses, so one an older install stored is overwritten here.
+				Username: "",
+				Password: "",
+			}, owned.ProwlarrDownloadClientID(prowlarrClientQBittorrent))
+			if err == nil && result.ID != 0 {
+				owned.SetProwlarrDownloadClientID(prowlarrClientQBittorrent, result.ID)
+			}
+			if err := r.ensureResult(res, "prowlarr/downloadclient", result, err); err != nil {
+				return err
+			}
+		}
+		if sab != nil {
+			// SAB folds every category name, so the client carries the folded one.
+			result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
+				Implementation: "Sabnzbd",
+				Protocol:       "usenet",
+				Name:           sabClientName,
+				Category:       strings.ToLower(prowlarrCategory),
+				Host:           sabHost,
+				Port:           sabPort,
+				URLBase:        c.Sabnzbd.URLBase,
+				APIKey:         sabKey,
+			}, owned.ProwlarrDownloadClientID(prowlarrClientSabnzbd))
+			if err == nil && result.ID != 0 {
+				owned.SetProwlarrDownloadClientID(prowlarrClientSabnzbd, result.ID)
+			}
+			if err := r.ensureResult(res, "prowlarr/sabnzbd", result, err); err != nil {
+				return err
+			}
+		}
+		if nzb != nil {
+			// No urlBase: the route strips /nzbget and the app answers at the pod's
+			// root. The username and password are empty because the chart seals the
+			// control login empty, so the API needs none.
+			result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
+				Implementation: "Nzbget",
+				Protocol:       "usenet",
+				Name:           nzbClientName,
+				Category:       prowlarrCategory,
+				Host:           nzbHost,
+				Port:           nzbPort,
+			}, owned.ProwlarrDownloadClientID(prowlarrClientNzbget))
+			if err == nil && result.ID != 0 {
+				owned.SetProwlarrDownloadClientID(prowlarrClientNzbget, result.ID)
+			}
+			if err := r.ensureResult(res, "prowlarr/nzbget", result, err); err != nil {
+				return err
+			}
+		}
+		if tr != nil {
+			// Transmission's category is a label it restricts to letters and hyphens,
+			// and Prowlarr refuses one beside a directory (TransmissionSettings.cs:21-23
+			// at v3.2.0.5840): the client carries the directory alone.
+			result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
+				Implementation: "Transmission",
+				Protocol:       "torrent",
+				Name:           trClientName,
+				Directory:      prowlarrDownloads,
+				Host:           trHost,
+				Port:           trPort,
+				URLBase:        c.Transmission.URLBase,
+				Priority:       trClientPriority,
+			}, owned.ProwlarrDownloadClientID(prowlarrClientTransmission))
+			if err == nil && result.ID != 0 {
+				owned.SetProwlarrDownloadClientID(prowlarrClientTransmission, result.ID)
+			}
+			if err := r.ensureResult(res, "prowlarr/transmission", result, err); err != nil {
+				return err
+			}
+		}
+		if rt != nil {
+			// rTorrent takes both: its category is a label set through d.custom1, and
+			// its directory is Prowlarr's own downloads path
+			// (RTorrentSettings.cs:55-58 at v3.2.0.5840). The urlBase is the app's
+			// default "RPC2", the path the filter answers.
+			result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
+				Implementation: "RTorrent",
+				Protocol:       "torrent",
+				Name:           rtClientName,
+				Category:       prowlarrCategory,
+				Directory:      prowlarrDownloads,
+				Host:           rtHost,
+				Port:           rtPort,
+				URLBase:        "RPC2",
+				Priority:       rtClientPriority,
+			}, owned.ProwlarrDownloadClientID(prowlarrClientRtorrent))
+			if err == nil && result.ID != 0 {
+				owned.SetProwlarrDownloadClientID(prowlarrClientRtorrent, result.ID)
+			}
+			if err := r.ensureResult(res, "prowlarr/rtorrent", result, err); err != nil {
+				return err
+			}
+		}
+		if dl != nil {
+			// Prowlarr's Deluge settings have a category but no directory
+			// (DelugeSettings.cs:48-49 at v3.2.0.5840), so the client carries
+			// Prowlarr's own category and Deluge saves under its configured path.
+			// The label must exist before a grab sets it; see EnsureLabel.
+			change, err := dl.EnsureLabel(ctx, prowlarrCategory)
+			if err := r.ensure(res, "deluge/label/"+prowlarrCategory, change, err); err != nil {
+				return err
+			}
+			result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
+				Implementation: "Deluge",
+				Protocol:       "torrent",
+				Name:           dlClientName,
+				Category:       prowlarrCategory,
+				Host:           dlHost,
+				Port:           dlPort,
+				URLBase:        c.Deluge.URLBase,
+				Password:       dlPassword,
+				Priority:       delClientPriority,
+			}, owned.ProwlarrDownloadClientID(prowlarrClientDeluge))
+			if err == nil && result.ID != 0 {
+				owned.SetProwlarrDownloadClientID(prowlarrClientDeluge, result.ID)
+			}
+			if err := r.ensureResult(res, "prowlarr/deluge", result, err); err != nil {
 				return err
 			}
 		}

@@ -1,4 +1,4 @@
-// Package theme is box's colours: seven named light/dark pairs, as plain data --
+// Package theme is box's colours: eight named light/dark pairs, as plain data --
 // hex strings and names, no lipgloss, huh or Bubble Tea, because the chart's
 // portal page and the dashboard read the same palettes.
 //
@@ -74,6 +74,32 @@ var themes = []Theme{
 			Accent:   "#0B7F6C", // the mint at light-background contrast: 4.62:1
 			Good:     "#2E7D4F",
 			Bad:      "#C0362C",
+			OnAccent: "#FFFFFF",
+		}},
+	},
+	{
+		// minimal is ours: true black, one ink, colour only for verdicts. Every
+		// other field sits on the grey axis and the accent is the fg's own light,
+		// so the pair reads as one ink on nothing; the ratios are on the fields.
+		Name: "minimal",
+		Dark: Variant{Name: "dark", Palette: Palette{
+			BG:       "#000000",
+			FG:       "#EDEDED", // 17.94:1 on true black
+			Muted:    "#8A8A8A", // 6.08:1; the AA floor is 4.5:1
+			Dim:      "#1F1F1F",
+			Accent:   "#FFFFFF", // the ink itself: 21:1
+			Good:     "#4ADE80",
+			Bad:      "#F87171",
+			OnAccent: "#000000",
+		}},
+		Light: Variant{Name: "light", Palette: Palette{
+			BG:       "#FFFFFF",
+			FG:       "#0A0A0A", // 19.80:1 on white
+			Muted:    "#6B6B6B", // 5.33:1
+			Dim:      "#E5E5E5",
+			Accent:   "#0A0A0A", // the ink again, so the pair's accent is its text
+			Good:     "#15803D",
+			Bad:      "#DC2626",
 			OnAccent: "#FFFFFF",
 		}},
 	},

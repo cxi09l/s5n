@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // DirResult is one directory the data contract needs, with the receipt line it
@@ -40,23 +41,40 @@ func EnsureDataDirs(instances []Instance) ([]DirResult, error) {
 				continue
 			}
 			seen[d.path] = true
-			res := DirResult{Name: "data/dirs/" + d.tree + "/" + d.name, Path: d.path}
-			info, err := os.Stat(d.path)
-			switch {
-			case err == nil && !info.IsDir():
-				return out, fmt.Errorf("create %s: it exists and is not a directory", d.path)
-			case err == nil:
-				out = append(out, res)
-				continue
-			case !errors.Is(err, fs.ErrNotExist):
-				return out, fmt.Errorf("stat %s: %w", d.path, err)
+			res, err := ensureDir(DirResult{Name: "data/dirs/" + d.tree + "/" + d.name, Path: d.path})
+			if err != nil {
+				return out, err
 			}
-			if err := os.MkdirAll(d.path, 0o775); err != nil { //nolint:forbidigo // the wiring Job runs in the pod as puid: /data is that user's own tree
-				return out, fmt.Errorf("create %s: %w", d.path, err)
-			}
-			res.Created = true
 			out = append(out, res)
 		}
 	}
 	return out, nil
+}
+
+// EnsureDownloadCategoryDir creates one category directory under a downloads root:
+// Prowlarr's own category has no Arr instance to bring it into being, so the Job makes
+// it beside theirs, as the same user.
+func EnsureDownloadCategoryDir(root, category string) (DirResult, error) {
+	return ensureDir(DirResult{
+		Name: "data/dirs/downloads/" + category,
+		Path: filepath.Join(root, category),
+	})
+}
+
+// ensureDir creates one directory of the data contract, or reports it already there.
+func ensureDir(res DirResult) (DirResult, error) {
+	info, err := os.Stat(res.Path)
+	switch {
+	case err == nil && !info.IsDir():
+		return res, fmt.Errorf("create %s: it exists and is not a directory", res.Path)
+	case err == nil:
+		return res, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return res, fmt.Errorf("stat %s: %w", res.Path, err)
+	}
+	if err := os.MkdirAll(res.Path, 0o775); err != nil { //nolint:forbidigo // the wiring Job runs in the pod as puid: /data is that user's own tree
+		return res, fmt.Errorf("create %s: %w", res.Path, err)
+	}
+	res.Created = true
+	return res, nil
 }

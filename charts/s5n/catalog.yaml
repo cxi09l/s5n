@@ -188,8 +188,8 @@ apps:
     group: indexers
     instances: false
     default: true
-    # It pushes indexers to the Arrs and tests each application it registers. The wiring gives
-    # it no download client, but its search page grabs a release into one the operator adds.
+    # It pushes indexers to the Arrs and tests each application it registers. It also holds
+    # the release's download clients, so a grab from its own search page has somewhere to go.
     calls: [sonarr, radarr, lidarr, qbittorrent, transmission, rtorrent, deluge, sabnzbd, nzbget, jackett, nzbhydra2]
     # The same again (PathExtensions.cs at v2.7.0.5723: prowlarr.db, config.xml).
     snapshot: [prowlarr.db, prowlarr.db-wal, prowlarr.db-shm, config.xml]

@@ -134,12 +134,30 @@ func TestDecideRange(t *testing.T) {
 			reasonIn: []string{".github/renovate.json", "inert"},
 		},
 		{
-			name:    "a workflow beside a digest bump is a maintainer's release",
-			changed: []string{".github/workflows/ci.yaml", variantsFile},
+			// A CI fix cherry-picked onto main between cuts: no artifact is built from
+			// it, so the next bump still releases, and the reason names what it passed over.
+			name:    "a workflow, a check and a test beside a digest bump still release",
+			changed: []string{".github/workflows/ci.yaml", "hack/validate-chart.sh", "internal/box/box_test.go", variantsFile},
+			oldV:    variants, newV: variantsYAML("5.0.0.2907", hex64("b")),
+			oldP: platform, newP: platform,
+			prev: "0.2.0", release: true, version: "0.2.1",
+			reasonIn: []string{"passed over", "hack/validate-chart.sh", ".github/workflows/ci.yaml", "internal/box/box_test.go"},
+		},
+		{
+			name:    "a CI fix alone moves nothing a release ships, and is not inert",
+			changed: []string{"hack/validate-chart.sh"},
+			oldV:    variants, newV: variants,
+			oldP: platform, newP: platform,
+			prev:     "0.2.0",
+			reasonIn: []string{"neither"},
+		},
+		{
+			name:    "product code beside a CI fix and a bump is a maintainer's release",
+			changed: []string{"hack/validate-chart.sh", "internal/box/box.go", variantsFile},
 			oldV:    variants, newV: variantsYAML("5.0.0.2907", hex64("b")),
 			oldP: platform, newP: platform,
 			prev:     "0.2.0",
-			reasonIn: []string{".github/workflows/ci.yaml"},
+			reasonIn: []string{"internal/box/box.go"},
 		},
 		{
 			name:    "an app image's minor bump releases the chart",

@@ -83,11 +83,48 @@ func TestTheRegistryIsWellFormed(t *testing.T) {
 			seen[full] = true
 		}
 	}
-	if len(Themes()) != 7 {
-		t.Fatalf("%d themes, want the seven the design names", len(Themes()))
+	if len(Themes()) != 8 {
+		t.Fatalf("%d themes, want the eight the design names", len(Themes()))
 	}
 	if got := Themes()[0].Name; got != "s5n" {
 		t.Fatalf("the first theme is %q, want s5n: it is the default and the list's first line", got)
+	}
+}
+
+// minimal is the second pair: true black, one ink, and only the verdicts carry
+// colour, so every other field stays on the grey axis.
+func TestMinimalIsTrueBlack(t *testing.T) {
+	pairs := Themes()
+	if len(pairs) < 2 {
+		t.Fatalf("%d pairs, want minimal second after s5n", len(pairs))
+	}
+	got := pairs[1]
+	want := Theme{
+		Name: "minimal",
+		Dark: Variant{Name: "dark", Palette: Palette{
+			BG: "#000000", FG: "#EDEDED", Muted: "#8A8A8A", Dim: "#1F1F1F",
+			Accent: "#FFFFFF", Good: "#4ADE80", Bad: "#F87171", OnAccent: "#000000",
+		}},
+		Light: Variant{Name: "light", Palette: Palette{
+			BG: "#FFFFFF", FG: "#0A0A0A", Muted: "#6B6B6B", Dim: "#E5E5E5",
+			Accent: "#0A0A0A", Good: "#15803D", Bad: "#DC2626", OnAccent: "#FFFFFF",
+		}},
+	}
+	if got != want {
+		t.Fatalf("the second pair is %+v, want %+v", got, want)
+	}
+	for _, v := range []Variant{got.Dark, got.Light} {
+		for _, c := range []struct{ name, hex string }{
+			{"bg", v.BG}, {"fg", v.FG}, {"muted", v.Muted}, {"dim", v.Dim}, {"accent", v.Accent},
+		} {
+			r, g, b, err := rgb(c.hex)
+			if err != nil {
+				t.Fatalf("%s-%s: %s: %v", got.Name, v.Name, c.name, err)
+			}
+			if r != g || g != b {
+				t.Errorf("%s-%s: %s %s carries colour, and only good and bad may", got.Name, v.Name, c.name, c.hex)
+			}
+		}
 	}
 }
 

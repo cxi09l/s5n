@@ -159,10 +159,12 @@ func TestRenderConfigurationRefusesABaseAutheliaWouldNot(t *testing.T) {
 	}
 }
 
-// The login gets its own mark and favicon, drawn from the theme, both files
-// Authelia's handler can serve.
+// The login gets its own mark, drawn from the theme, and the brand's one favicon:
+// both files Authelia's handler can serve, and the favicon the same bytes whatever
+// theme the page is.
 func TestRenderAssets(t *testing.T) {
-	for _, name := range []string{"s5n", "s5n-dark", "s5n-light", "dracula-alucard"} {
+	var favicons [][]byte
+	for _, name := range []string{"s5n", "s5n-dark", "s5n-light", "minimal-light", "dracula-alucard"} {
 		lt, err := ResolveTheme(name)
 		if err != nil {
 			t.Fatal(err)
@@ -182,13 +184,19 @@ func TestRenderAssets(t *testing.T) {
 			t.Errorf("%s: logo is %d px high, want %d", name, got, want)
 		}
 		// An ICO: ICONDIR says two images, the first payload is the 16 px PNG;
-		// brand's own test reads the container in full.
+		// brand's own test reads the container and both pictures in full.
 		if got := int(assets.Favicon[4]) | int(assets.Favicon[5])<<8; got != 2 {
 			t.Errorf("%s: favicon carries %d images, want 2", name, got)
 		}
+		favicons = append(favicons, assets.Favicon)
 		data := assets.BinaryData()
 		if len(data) != 2 || data[AssetLogo] == "" || data[AssetFavicon] == "" {
 			t.Errorf("%s: binaryData = %v", name, data)
+		}
+	}
+	for i := 1; i < len(favicons); i++ {
+		if !bytes.Equal(favicons[i], favicons[0]) {
+			t.Fatalf("the favicon changed with the theme: it is the brand's picture, and a tab's chrome is not a page box paints")
 		}
 	}
 }

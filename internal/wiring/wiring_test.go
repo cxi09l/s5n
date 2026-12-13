@@ -23,19 +23,25 @@ import (
 // fakeStack is qBittorrent + the Arrs + Prowlarr behaving like the real APIs where
 // wiring touches them, masked secrets and connection tests included.
 type fakeStack struct {
-	mu          sync.Mutex
-	cats        map[string]string
-	clients     map[string][]apps.Item // keyed by Arr instance name; each client carries an id
-	folders     map[string]bool        // keyed "sonarr:/data/media/tv"
-	apps        []apps.Item            // prowlarr applications, flat, each carries an id
-	hardlink    bool
-	writes      int
-	tests       int
-	nextID      int
-	logins      int // requests to /api/v2/auth/login: there should be none
-	prefs       map[string]any
-	ignorePrefs bool   // a qBittorrent that accepts setPreferences and changes nothing
-	linkFail    string // a save path whose hardlink proof fails
+	mu sync.Mutex
+	// delugeLabels is the Label plugin's list.
+	delugeLabels []string
+	// delugeTorrents is the daemon's torrents, keyed by hash, with the label and
+	// download directory the backfill reads.
+	delugeTorrents map[string]fakeDelugeTorrent
+	cats           map[string]string
+	clients        map[string][]apps.Item // keyed by Arr instance name; each client carries an id
+	folders        map[string]bool        // keyed "sonarr:/data/media/tv"
+	apps           []apps.Item            // prowlarr applications, flat, each carries an id
+	pClients       []apps.Item            // prowlarr download clients, flat, each carries an id
+	hardlink       bool
+	writes         int
+	tests          int
+	nextID         int
+	logins         int // requests to /api/v2/auth/login: there should be none
+	prefs          map[string]any
+	ignorePrefs    bool   // a qBittorrent that accepts setPreferences and changes nothing
+	linkFail       string // a save path whose hardlink proof fails
 	// bazarr is each instance's settings document, in the app's own shape.
 	bazarr map[string]map[string]any
 	// sabMisc and sabCats start on the image's defaults, the trap the Job corrects.
@@ -454,9 +460,72 @@ func (f *fakeStack) prowlarrHandler() http.HandlerFunc {
 				}
 			}
 			http.Error(w, "not found", http.StatusNotFound)
+		case p == "/api/v1/downloadclient/schema":
+			writeJSON(w, prowlarrClientSchema())
+		case p == "/api/v1/downloadclient" && r.Method == http.MethodGet:
+			out := []apps.Item{}
+			for _, c := range f.pClients {
+				out = append(out, maskedItem(c, "password"))
+			}
+			writeJSON(w, out)
+		case p == "/api/v1/downloadclient" && r.Method == http.MethodPost:
+			var body apps.Item
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.nextID++
+			body["id"] = f.nextID
+			f.pClients = append(f.pClients, body)
+			f.writes++
+			writeJSON(w, body)
+		case p == "/api/v1/downloadclient/test":
+			f.tests++
+			writeJSON(w, map[string]any{"ok": true})
+		case strings.HasPrefix(p, "/api/v1/downloadclient/") && r.Method == http.MethodPut:
+			var body apps.Item
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for i, c := range f.pClients {
+				if c.Int("id") == body.Int("id") {
+					f.pClients[i] = body
+					f.writes++
+					writeJSON(w, body)
+					return
+				}
+			}
+			http.Error(w, "not found", http.StatusNotFound)
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
+	}
+}
+
+// prowlarrClientSchema is Prowlarr's download-client schema in its own shape: every
+// client names its category `category` and only Transmission and rTorrent carry a
+// directory (Download/Clients/*/*Settings.cs at v3.2.0.5840).
+func prowlarrClientSchema() []apps.Item {
+	base := func(impl, contract string, extra ...map[string]any) apps.Item {
+		fields := []any{
+			map[string]any{"name": "host"},
+			map[string]any{"name": "port"},
+			map[string]any{"name": "useSsl"},
+			map[string]any{"name": "urlBase"},
+			map[string]any{"name": "username"},
+			map[string]any{"name": "password", "privacy": "password"},
+		}
+		if impl == "Sabnzbd" {
+			fields = append(fields, map[string]any{"name": "apiKey", "privacy": "apiKey"})
+		}
+		fields = append(fields, map[string]any{"name": "category"})
+		for _, e := range extra {
+			fields = append(fields, e)
+		}
+		return apps.Item{"implementation": impl, "configContract": contract, "fields": fields}
+	}
+	return []apps.Item{
+		base("QBittorrent", "QBittorrentSettings"),
+		base("Sabnzbd", "SabnzbdSettings"),
+		base("Nzbget", "NzbgetSettings"),
+		base("Transmission", "TransmissionSettings", map[string]any{"name": "directory"}),
+		base("RTorrent", "RTorrentSettings", map[string]any{"name": "directory"}),
+		base("Deluge", "DelugeSettings"),
 	}
 }
 
@@ -530,6 +599,12 @@ func (f *fakeStack) transmissionHandler(fault bool) http.HandlerFunc {
 	}
 }
 
+// fakeDelugeTorrent is one torrent the fake web UI's daemon holds.
+type fakeDelugeTorrent struct {
+	dir   string
+	label string
+}
+
 // rtorrentHandler answers the filter's arrs listener: a POST to /RPC2 carrying
 // system.client_version gets the daemon's version, and any other method is the fault a
 // denied request would get (rpc-filter's contract).
@@ -584,6 +659,7 @@ func newHarness(t *testing.T) *harness {
 	f := &fakeStack{
 		cats: map[string]string{}, clients: map[string][]apps.Item{},
 		folders: map[string]bool{}, hardlink: true,
+		delugeTorrents: map[string]fakeDelugeTorrent{},
 		// The image's own runtime default: on the config volume, category paths off.
 		prefs: map[string]any{"save_path": "/config/Downloads/", "temp_path": "/config/Downloads/temp/",
 			"use_category_paths_in_manual_mode": false},
@@ -613,7 +689,7 @@ func newHarness(t *testing.T) *harness {
 	h.config = Config{
 		Namespace: "seedbox", ConfigMap: "s5n-wiring", TimeoutSeconds: 10,
 		Qbittorrent: &QbitConfig{URL: qbit.URL},
-		Prowlarr:    &ProwlarrConfig{URL: prowlarr.URL, URLBase: "/prowlarr", SelfURL: prowlarr.URL + "/prowlarr", APIKeyFile: write("prowlarr.key", "prowlarr-key")},
+		Prowlarr:    &ProwlarrConfig{URL: prowlarr.URL, URLBase: "/prowlarr", SelfURL: prowlarr.URL + "/prowlarr", APIKeyFile: write("prowlarr.key", "prowlarr-key"), SavePath: filepath.Join(data, "downloads")},
 		Instances: []Instance{
 			{Name: "sonarr", Kind: "sonarr", URL: sonarr.URL, URLBase: "/sonarr", APIKeyFile: write("sonarr.key", "sonarr-key"),
 				Category: "tv", SavePath: filepath.Join(data, "downloads/tv"), RootFolder: filepath.Join(data, "media/tv")},
@@ -663,7 +739,7 @@ func TestWiringIsIdempotent(t *testing.T) {
 	if first.Status != "ok" {
 		t.Fatalf("first run status = %s", first.Status)
 	}
-	wantCreated := 8 // 2 categories, 2 download clients, 2 root folders, 2 Prowlarr applications
+	wantCreated := 10 // 3 categories, 3 download clients (2 Arr, 1 Prowlarr), 2 root folders, 2 Prowlarr applications
 	// The data contract starts on the image's default and is corrected once.
 	if first.Writes.Created != wantCreated || first.Writes.Updated != 1 || first.Writes.Unchanged != 2 {
 		t.Fatalf("first run writes = %+v, want created=%d updated=1 (data contract) unchanged=2 (hardlinks)\n%s",
@@ -687,13 +763,13 @@ func TestWiringIsIdempotent(t *testing.T) {
 	if got := h.stack.count(); got != writesAfterFirst {
 		t.Fatalf("second run made %d API writes", got-writesAfterFirst)
 	}
-	if second.Writes.Unchanged != 11 {
-		t.Fatalf("second run unchanged = %d, want 11\n%s", second.Writes.Unchanged, Summary(second))
+	if second.Writes.Unchanged != 13 {
+		t.Fatalf("second run unchanged = %d, want 13\n%s", second.Writes.Unchanged, Summary(second))
 	}
 	// The connection tests run every time: that is the proof, not a write -- one
-	// client test and one application test per Arr.
-	if h.stack.tests != 8 {
-		t.Fatalf("connection tests = %d, want 8 (4 per run)", h.stack.tests)
+	// client test and one application test per Arr, beside Prowlarr's own client.
+	if h.stack.tests != 10 {
+		t.Fatalf("connection tests = %d, want 10 (5 per run)", h.stack.tests)
 	}
 
 	// The receipt is published and parseable.
@@ -938,7 +1014,7 @@ func TestWiringWithNoWiredAppReportsOK(t *testing.T) {
 	// app list is not a reason to skip an app the config does name.
 	if _, err := Load(writeFile(t, `{"namespace":"seedbox","configMap":"s5n-wiring","timeoutSeconds":10,"instances":[],`+
 		`"prowlarr":{"url":"http://127.0.0.1:1","urlBase":"/prowlarr","selfUrl":"http://127.0.0.1:1/prowlarr",`+
-		`"apiKeyFile":"/missing"}}`)); err != nil {
+		`"apiKeyFile":"/missing","savePath":"/data/downloads"}}`)); err != nil {
 		t.Fatalf("a Prowlarr-only release was refused: %v", err)
 	}
 }
@@ -1389,8 +1465,8 @@ func TestWiringKeepsAMigratedDownloadCategory(t *testing.T) {
 			made = append(made, step.Name)
 		}
 	}
-	if strings.Join(made, " ") != "data/dirs/downloads/TV data/dirs/downloads/movies" {
-		t.Errorf("the receipt's download directories are %v, want the download categories TV and movies", made)
+	if strings.Join(made, " ") != "data/dirs/downloads/TV data/dirs/downloads/movies data/dirs/downloads/prowlarr" {
+		t.Errorf("the receipt's download directories are %v, want the download categories TV, movies and Prowlarr's own", made)
 	}
 	if h.stack.count() == writesBefore {
 		t.Error("the run wrote nothing at all")

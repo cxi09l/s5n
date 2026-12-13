@@ -314,7 +314,7 @@ func locateOwned(list []Item, ownedID int, name string) (cur Item, found, recrea
 }
 
 // locateArrClient finds one download client the Job owns, of the implementation the
-// spec names.
+// spec names, in an Arr or Prowlarr.
 //
 // A recorded id is authoritative. With nothing recorded, an enabled client of that
 // implementation pointing at the release's own host is adopted before one is created:
@@ -340,7 +340,7 @@ func locateArrClient(list []Item, spec DownloadClientSpec, ownedID int) (cur Ite
 	case 1:
 		return same[0], true, false, 0, nil
 	default:
-		return nil, false, false, 0, fmt.Errorf("this Arr has %d enabled %s download clients at %s (ids %d and %d); remove all but one, this box can own only one",
+		return nil, false, false, 0, fmt.Errorf("this app has %d enabled %s download clients at %s (ids %d and %d); remove all but one, this box can own only one",
 			len(same), spec.implementation(), spec.Host, same[0].Int("id"), same[1].Int("id"))
 	}
 	if item, ok := FindByName(list, spec.Name); ok {

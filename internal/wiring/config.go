@@ -219,12 +219,14 @@ type QbitConfig struct {
 }
 
 // ProwlarrConfig points at Prowlarr. SelfURL is Prowlarr's own address as the Arrs
-// reach it, which it hands to each application.
+// reach it, which it hands to each application. SavePath is /data/downloads, where the
+// Job makes Prowlarr's own download category.
 type ProwlarrConfig struct {
 	URL        string `json:"url"`
 	URLBase    string `json:"urlBase"`
 	SelfURL    string `json:"selfUrl"`
 	APIKeyFile string `json:"apiKeyFile"`
+	SavePath   string `json:"savePath"`
 }
 
 // SabnzbdConfig points at SABnzbd. SavePath is where a finished job is left for an
@@ -419,6 +421,7 @@ func (c *Config) validate() error {
 	if c.Prowlarr != nil {
 		if err := requireFields("prowlarr", map[string]string{
 			fieldURL: c.Prowlarr.URL, "selfUrl": c.Prowlarr.SelfURL, fieldAPIKeyFile: c.Prowlarr.APIKeyFile,
+			"savePath": c.Prowlarr.SavePath,
 		}); err != nil {
 			return err
 		}
@@ -516,6 +519,13 @@ func downloadCategory(inst Instance) string {
 		return inst.DownloadCategory
 	}
 	return inst.Category
+}
+
+// hasDownloadClient reports whether the release runs a client the Job connects to
+// Prowlarr, which is also when Prowlarr's own download directory is needed.
+func (c *Config) hasDownloadClient() bool {
+	return c.Qbittorrent != nil || c.Sabnzbd != nil || c.Nzbget != nil ||
+		c.Transmission != nil || c.Rtorrent != nil || c.Deluge != nil
 }
 
 // validateSeerr checks one Seerr instance and the server it is set up against: the fields

@@ -68,6 +68,23 @@ func TestEnsureDataDirsCreatesBothTrees(t *testing.T) {
 	}
 }
 
+// Prowlarr's own category has no Arr instance to bring its directory into being: the Job
+// makes it, and a second run reports it as it is.
+func TestEnsureDownloadCategoryDir(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "downloads")
+	dir, err := EnsureDownloadCategoryDir(root, "prowlarr")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if !dir.Created || dir.Name != "data/dirs/downloads/prowlarr" || dir.Path != filepath.Join(root, "prowlarr") {
+		t.Fatalf("first = %+v", dir)
+	}
+	again, err := EnsureDownloadCategoryDir(root, "prowlarr")
+	if err != nil || again.Created {
+		t.Fatalf("second = %+v, %v", again, err)
+	}
+}
+
 // An existing directory is left alone; only the missing one is made.
 func TestEnsureDataDirsReportsExistingAndCreatesMissing(t *testing.T) {
 	root := t.TempDir()

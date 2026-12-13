@@ -6,7 +6,8 @@
 // charts/s5n/variants.yaml or charts/s5n/platform.yaml: any upgrade of a tag, pin or digest,
 // since what Renovate does not merge by itself (a major, a k0s minor, a 0.x pin's minor) reached
 // main through the maintainer's merge. Anything else -- an added or removed variant or pin, a
-// changed repository, a downgrade, any other file -- waits for the maintainer's own tag.
+// changed repository, a downgrade, any other file -- waits for the maintainer's own tag. CI,
+// docs and tests are passed over: no artifact an automatic release publishes is built from them.
 //
 // The decision is a pure function over the changed paths and the two files at the tag and
 // at HEAD (decide.go), so the case table is the test; a thin git wrapper builds those
@@ -21,6 +22,7 @@
 //	release images BASE HEAD    whether a pull request only bumps those files
 //	release overlay REF         merge those files from REF into the working tree
 //	release floors              check the chart's min-box and upgrade-from
+//	release bump                raise every pin in variants.yaml one patch, for the chart job
 //
 // The last two are what a pull request into main runs when it may be an image bump (see
 // docs/box.md, "Automatic chart releases"); floors is what a cut and every pull request
@@ -54,6 +56,8 @@ func main() {
 		err = imagesCmd(os.Args[2:])
 	case "overlay":
 		err = overlayCmd(os.Args[2:])
+	case "bump":
+		err = bumpCmd(os.Args[2:])
 	case "floors":
 		if len(os.Args) != 2 {
 			usage()
@@ -69,7 +73,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: release decide | release notes <prev-ref> <new-ref> | release notes --all <ref> | release images <base> <head> | release overlay <ref> | release floors")
+	fmt.Fprintln(os.Stderr, "usage: release decide | release notes <prev-ref> <new-ref> | release notes --all <ref> | release images <base> <head> | release overlay <ref> | release floors | release bump")
 	os.Exit(2)
 }
 

@@ -221,6 +221,15 @@ jobs:
         if: inputs.overlay-ref != ''
         run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       - run: hack/validate-chart.sh "${{ matrix.kubernetes }}"
+      # The same checks after Renovate's next patch of every image: a check that restates
+      # a shipped tag or digest fails here, on the pull request that adds it, rather than
+      # on the first image bump into main. One Kubernetes version is enough; the pins
+      # are the variable.
+      - name: the chart checks hold across an image bump
+        if: matrix.kubernetes == '1.37.0'
+        run: |
+          go run ./hack/release bump
+          hack/validate-chart.sh "${{ matrix.kubernetes }}"
 
   # The release's own steps, on every PR and push. release.yaml's s5n path ran
   # for the first time at the 0.3.0 tag and had two bugs in it, neither of which

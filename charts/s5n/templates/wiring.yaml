@@ -142,11 +142,14 @@
 {{- $_ := set $cfg "deluge" $dl }}
 {{- end }}
 {{- if and .Values.apps.prowlarr .Values.apps.prowlarr.enabled }}
+{{- /* Its own download client category lives under this path: a grab from Prowlarr's
+       search page saves there, and Transmission and rTorrent are given that directory. */}}
 {{- $_ := set $cfg "prowlarr" (dict
       "url" (printf "http://prowlarr:%v" .Values.apps.prowlarr.port)
       "urlBase" "/prowlarr"
       "selfUrl" (printf "http://prowlarr:%v/prowlarr" .Values.apps.prowlarr.port)
-      "apiKeyFile" "/etc/s5n/keys/prowlarr-apikey") }}
+      "apiKeyFile" "/etc/s5n/keys/prowlarr-apikey"
+      "savePath" "/data/downloads") }}
 {{- end }}
 {{- if and .Values.apps.plex .Values.apps.plex.enabled }}
 {{- $_ := set $cfg "plex" (dict
