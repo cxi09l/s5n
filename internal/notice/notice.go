@@ -151,12 +151,16 @@ func Health(o Options, app string, ready bool, reason, command string) Notice {
 		if reason != "" {
 			line += " (" + reason + ")"
 		}
-		if command != "" {
-			line += "; " + command
-		}
+	}
+	bare := line
+	if !ready && command != "" {
+		line += "; " + command
 	}
 	n := Notice{Event: event, Box: o.Box, Seedbox: o.Seedbox, Apps: []App{{App: app}}, Command: command}
 	n.finish(o, line)
+	// The dashboard shows the command beside the sentence, so its sentence stops
+	// before it.
+	n.Bare = bare
 	return n
 }
 
