@@ -44,6 +44,12 @@ func TestWiringWiresTransmission(t *testing.T) {
 	if got := h.stack.clients["sonarr"][1].Int("priority"); got != 50 {
 		t.Errorf("sonarr's Transmission priority = %d, want 50", got)
 	}
+	// Prowlarr holds the same client once, with Prowlarr's own download directory and
+	// no category: its search page has somewhere to put a grab.
+	if step := stepByName(t, res, "prowlarr/transmission"); step.Result != "ok" || step.Detail != "created" {
+		t.Fatalf("prowlarr/transmission = %+v, want ok created", step)
+	}
+	assertProwlarrTransmission(t, h.stack, port, h.config.Prowlarr.SavePath+"/prowlarr")
 
 	// A second run adopts the recorded clients and writes nothing.
 	again, err := h.runner.Run(context.Background())
@@ -68,10 +74,46 @@ func TestWiringWiresTransmission(t *testing.T) {
 		t.Fatalf("run with Transmission off: %v\n%s", err, Summary(off))
 	}
 	assertTransmissionClient(t, h.stack, "sonarr", port, h.config.Instances[0].SavePath, "tvDirectory")
-	for _, name := range []string{"transmission/ready", "sonarr/transmission"} {
+	for _, name := range []string{"transmission/ready", "sonarr/transmission", "prowlarr/transmission"} {
 		if hasStepName(off, name) {
 			t.Fatalf("a release without Transmission still reports %s: %s", name, Summary(off))
 		}
+	}
+	// The client Prowlarr holds is left as it is: removing an app is the person's.
+	assertProwlarrTransmission(t, h.stack, port, h.config.Prowlarr.SavePath+"/prowlarr")
+}
+
+// assertProwlarrTransmission is the one Transmission client Prowlarr holds: the release's
+// address, Prowlarr's own download directory, and no category beside it.
+func assertProwlarrTransmission(t *testing.T, stack *fakeStack, port int, directory string) {
+	t.Helper()
+	var found apps.Item
+	for _, c := range stack.pClients {
+		if c.Str("implementation") == "Transmission" {
+			found = c
+		}
+	}
+	if found == nil {
+		t.Fatalf("Prowlarr has no Transmission client: %v", stack.pClients)
+	}
+	fields := map[string]any{}
+	for _, f := range found.Fields() {
+		fields[f.Str("name")] = f["value"]
+	}
+	if fields["host"] != "127.0.0.1" {
+		t.Errorf("Prowlarr's Transmission host = %v, want the app's address", fields["host"])
+	}
+	if got, _ := fields["port"].(float64); int(got) != port {
+		t.Errorf("Prowlarr's Transmission port = %v, want %d", fields["port"], port)
+	}
+	if fields["urlBase"] != "/transmission/" {
+		t.Errorf("Prowlarr's Transmission urlBase = %v, want the route's prefix", fields["urlBase"])
+	}
+	if fields["category"] != "" {
+		t.Errorf("Prowlarr's Transmission category = %v, want none beside a directory", fields["category"])
+	}
+	if fields["directory"] != directory {
+		t.Errorf("Prowlarr's Transmission directory = %v, want %s", fields["directory"], directory)
 	}
 }
 

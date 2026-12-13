@@ -85,7 +85,7 @@ func TestConfigAcceptsAReleaseWithNoWiredApp(t *testing.T) {
 		// The box `box migrate apply` adopts into, with its apps still off.
 		"prowlarr only": `{"namespace":"seedbox","configMap":"s5n-wiring","timeoutSeconds":300,"instances":[],` +
 			`"prowlarr":{"url":"http://prowlarr:9696","urlBase":"/prowlarr","selfUrl":"http://prowlarr:9696/prowlarr",` +
-			`"apiKeyFile":"/etc/s5n/keys/prowlarr-apikey"}}`,
+			`"apiKeyFile":"/etc/s5n/keys/prowlarr-apikey","savePath":"/data/downloads"}}`,
 		// Every app off: the receipt is all the Job has to publish.
 		"nothing at all": `{"namespace":"seedbox","configMap":"s5n-wiring","timeoutSeconds":300,"instances":[]}`,
 	} {

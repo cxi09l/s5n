@@ -12,11 +12,12 @@ import AppFacts from '../../../components/AppFacts.astro';
 - **Every Arr as an application:** Sonarr, Radarr and Lidarr, each instance, with its API
   key. Prowlarr tests each one as it registers it, and syncs the indexers you add into all
   of them.
+- **A download client for each client the box runs:** qBittorrent, SABnzbd, NZBGet,
+  Transmission, rTorrent and Deluge, in the `prowlarr` category, so a grab from Prowlarr's
+  own search page has somewhere to go.
 
 box touches no indexer.
 
 ## What's yours
 
 - **Your indexers.** Add them here, once; Prowlarr hands them to the Arrs.
-- **A download client,** only if you want to grab from Prowlarr's own search page. box gives
-  Prowlarr none, because the Arrs do the grabbing.

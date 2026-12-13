@@ -25,6 +25,60 @@ func NewProwlarr(baseURL, urlBase, selfURL, apiKey string) *Prowlarr {
 
 func (p *Prowlarr) api(path string) string { return p.urlBase + "/api/v1" + path }
 
+func (p *Prowlarr) downloadClientList(ctx context.Context) ([]Item, error) {
+	var out []Item
+	err := p.client.Get(ctx, p.api("/downloadclient"), &out)
+	return out, err
+}
+
+func (p *Prowlarr) downloadClientSchemas(ctx context.Context) ([]Item, error) {
+	var out []Item
+	err := p.client.Get(ctx, p.api("/downloadclient/schema"), &out)
+	return out, err
+}
+
+func (p *Prowlarr) downloadClientTest(ctx context.Context, body Item) error {
+	return p.client.Post(ctx, p.api("/downloadclient/test"), body, nil)
+}
+
+func (p *Prowlarr) downloadClientCreate(ctx context.Context, body Item) (Item, error) {
+	var out Item
+	err := p.client.Post(ctx, p.api("/downloadclient"), body, &out)
+	return out, err
+}
+
+func (p *Prowlarr) downloadClientUpdate(ctx context.Context, body Item) error {
+	return p.client.Put(ctx, fmt.Sprintf("%s/%d", p.api("/downloadclient"), body.Int("id")), body, nil)
+}
+
+// downloadCategoryField is Prowlarr's one name for it: every client's settings call the
+// category `category` (QBittorrentSettings.cs:63, SabnzbdSettings.cs:72,
+// NzbgetSettings.cs:60, TransmissionSettings.cs:61, RTorrentSettings.cs:55, DelugeSettings.cs:49 at v3.2.0.5840).
+func (p *Prowlarr) downloadCategoryField() string { return "category" }
+
+// downloadDirectoryField is the client's own directory. Prowlarr's Transmission and
+// rTorrent settings carry one (TransmissionSettings.cs:63-64, RTorrentSettings.cs:57-58
+// at v3.2.0.5840); Deluge's has only a category (DelugeSettings.cs:48-49).
+func (p *Prowlarr) downloadDirectoryField(implementation string) string {
+	switch implementation {
+	case "Transmission", "RTorrent":
+		return "directory"
+	}
+	return ""
+}
+
+func (p *Prowlarr) downloadClientApp() string { return "Prowlarr" }
+
+// EnsureDownloadClient gives Prowlarr one of the release's download clients, proved with
+// Prowlarr's own test endpoint, so a grab from its search page has somewhere to go.
+//
+// Ownership is the Arrs' rule (locateArrClient): a recorded id is authoritative, zero
+// adopts the enabled client at the release's host, and only data-contract fields are
+// overlaid, so a person's other settings survive.
+func (p *Prowlarr) EnsureDownloadClient(ctx context.Context, spec DownloadClientSpec, ownedID int) (EnsureResult, error) {
+	return ensureDownloadClient(ctx, p, spec, ownedID)
+}
+
 // Ping hits Prowlarr's unauthenticated health endpoint.
 func (p *Prowlarr) Ping(ctx context.Context) error {
 	_, err := p.client.GetText(ctx, p.urlBase+"/ping")

@@ -545,6 +545,11 @@ spec:
             - --category={{ $i.downloadCategory }}
             {{- end }}
             {{- end }}
+            {{- /* Prowlarr's own grabs, in the category the wiring Job gives its
+                   clients: no Arr instance owns it. */}}
+            {{- if and $root.Values.apps.prowlarr $root.Values.apps.prowlarr.enabled }}
+            - --category=prowlarr
+            {{- end }}
           securityContext:
             {{- include "s5n.containerSecurity" $root | nindent 12 }}
           volumeMounts:

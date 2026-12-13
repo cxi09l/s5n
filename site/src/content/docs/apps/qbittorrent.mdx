@@ -12,7 +12,8 @@ import AppFacts from '../../../components/AppFacts.astro';
 - **Save paths on the data contract.** Every category saves under `/data/downloads`, set
   through qBittorrent's own API and then checked, so an Arr's import is always a hardlink.
 - **One category per download directory**, named after the Arr instance that uses it
-  (`tv`, `movies`, `tv-4k`, ...). A migrated box keeps the source's category names.
+  (`tv`, `movies`, `tv-4k`, ...) and `prowlarr` for Prowlarr's own grabs. A migrated box
+  keeps the source's category names.
 - **No password between apps.** The WebUI skips its login for the box's own addresses, so
   no app stores a qBittorrent credential. You reach it through box's login.
 - **No page of its own, if you use qui.** `apps.qbittorrent.route: false` takes qBittorrent's

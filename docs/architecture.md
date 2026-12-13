@@ -195,8 +195,9 @@ recorded in the wiring ConfigMap, not by name and not by tag (see AGENTS.md inva
   "Logins"). Every setting the Job owns is read back and asserted,
   and the Arr↔qBittorrent link is proven with the Arr's own connection test — Arr never
   returns the stored password, so a passing test is the only honest evidence.
-- Prowlarr: Arr applications registered, so indexers sync out; each registration is
-  likewise proven with Prowlarr's test endpoint before it is written.
+- Prowlarr: Arr applications registered, so indexers sync out, and one download client per
+  client the release runs, so its own search page can grab. Each registration is likewise
+  proven with Prowlarr's test endpoint before it is written.
 - Seerr: connected to the Arrs and the media server.
 - Plex: claimed with the token prompted at install (it expires in 4 minutes, so `box configure`
   asks for it last). Jellyfin is the alternative media server.

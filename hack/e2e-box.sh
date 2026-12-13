@@ -2475,7 +2475,7 @@ fresh() {
   # need them. The music folder is the one exception: Navidrome's pod has to be ready
   # before the Job's hook runs, and it makes that folder itself before it scans, so the
   # Job finds it there and says so.
-  for d in downloads/tv media/tv downloads/movies media/movies downloads/music media/music; do
+  for d in downloads/tv media/tv downloads/movies media/movies downloads/music media/music downloads/prowlarr; do
     got=$(status_field "[s['detail'] for s in d['steps'] if s['name']=='data/dirs/$d'][0]" 2>/dev/null || echo missing)
     echo "  data/dirs/${d}: ${got}"
     case "$d:$got" in
@@ -2498,10 +2498,12 @@ fresh() {
               autobrr/downloader/qbittorrent autobrr/downloader/sonarr autobrr/downloader/radarr \
               autobrr/downloader/lidarr pbh/ready pbh/downloader/qbittorrent \
               lidarr/downloadclient lidarr/rootfolder lidarr/hardlinks \
-              prowlarr/application/lidarr qbittorrent/category/music \
+              prowlarr/application/lidarr prowlarr/downloadclient prowlarr/sabnzbd \
+              qbittorrent/category/music qbittorrent/category/prowlarr \
               bazarr/ready bazarr/sonarr bazarr/radarr \
               sabnzbd/ready sabnzbd/data-contract \
               sabnzbd/category/tv sabnzbd/category/movies sabnzbd/category/music \
+              sabnzbd/category/prowlarr \
               sonarr/sabnzbd radarr/sabnzbd lidarr/sabnzbd; do
     res=$(status_field "[s['result'] for s in d['steps'] if s['name']=='$step'][0]" 2>/dev/null || echo missing)
     detail=$(status_field "[s['detail'] for s in d['steps'] if s['name']=='$step'][0]" 2>/dev/null || echo missing)
@@ -4791,7 +4793,7 @@ PY
   if [ "$created" != 0 ] || [ "$updated" != 0 ]; then
     echo "the rotation wrote ${created} created / ${updated} updated: something still holds the qBittorrent password"; fail=1
   fi
-  for step in qui/instance autobrr/downloader/qbittorrent pbh/downloader/qbittorrent sonarr/downloadclient radarr/downloadclient lidarr/downloadclient; do
+  for step in qui/instance autobrr/downloader/qbittorrent pbh/downloader/qbittorrent sonarr/downloadclient radarr/downloadclient lidarr/downloadclient prowlarr/downloadclient; do
     detail=$(status_field "[s['detail'] for s in d['steps'] if s['name']=='$step'][0]" 2>/dev/null || echo missing)
     echo "  ${step}: ${detail}"
     [ "$detail" = unchanged ] || { echo "${step} changed after a qBittorrent password rotation: it holds a copy"; fail=1; }

@@ -252,6 +252,11 @@ func receiptRows(g Group, caller, callee string) []string {
 		case "sonarr", "radarr", "lidarr":
 			return []string{"prowlarr/application/" + callee}
 		}
+		// Prowlarr's own search page grabs into a client of its own: the release's
+		// download clients are rows too, named as the Arrs' are.
+		if row, ok := arrClientRows[callee]; ok {
+			return []string{"prowlarr/" + row}
+		}
 	case "qui":
 		switch callee {
 		case "qbittorrent":
@@ -370,13 +375,8 @@ var unwritten = []struct {
 		},
 	},
 	{
-		why: "Prowlarr's downloaders and its own indexers are the person's; the Job writes its applications to the Arrs",
-		pairs: [][2]string{
-			{"prowlarr", "qbittorrent"}, {"prowlarr", "transmission"},
-			{"prowlarr", "rtorrent"}, {"prowlarr", "deluge"},
-			{"prowlarr", "sabnzbd"}, {"prowlarr", "nzbget"},
-			{"prowlarr", "jackett"}, {"prowlarr", "nzbhydra2"},
-		},
+		why:   "Prowlarr's own indexers are the person's: the Job adds its download clients and the Arrs' applications, not a second indexer tool",
+		pairs: [][2]string{{"prowlarr", "jackett"}, {"prowlarr", "nzbhydra2"}},
 	},
 	{
 		why:   "qui's instance types are the Arrs it resolves a title in, and Prowlarr is not one of them",

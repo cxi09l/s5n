@@ -2755,6 +2755,8 @@ snapshot() { # snapshot <dir>
   key=$(arr_key prowlarr); port=$(arr_port prowlarr)
   $K -n "$NS" exec prowlarr-0 -- curl -s -H "X-Api-Key: $key" \
     "http://localhost:${port}/prowlarr/api/v1/applications" >"$dir/prowlarr-applications.json"
+  $K -n "$NS" exec prowlarr-0 -- curl -s -H "X-Api-Key: $key" \
+    "http://localhost:${port}/prowlarr/api/v1/downloadclient" >"$dir/prowlarr-downloadclients.json"
   # Categories, with the seeded WebUI credential -- also the proof the init container's
   # hash is accepted. The image has no curl, so this reads through a tunnel.
   local qpw
@@ -2767,6 +2769,8 @@ snapshot() { # snapshot <dir>
     >"$dir/qbittorrent-categories.json" 2>/dev/null || true
   grep -q '"tv"' "$dir/qbittorrent-categories.json" ||
     { echo "qBittorrent answered no categories: $(head -c 200 "$dir/qbittorrent-categories.json")"; fail=1; }
+  grep -q '"prowlarr"' "$dir/qbittorrent-categories.json" ||
+    { echo "qBittorrent has no prowlarr category for Prowlarr's own grabs"; fail=1; }
   rm -f "$dir/qbittorrent-jar.txt"
   port_forward_stop
   # SABnzbd's data contract and categories with the Secret's key: a second run rewrote no
@@ -2814,16 +2818,20 @@ for expected in \
   data/dirs/downloads/movies data/dirs/media/movies \
   data/dirs/downloads/music data/dirs/media/music \
   data/dirs/downloads/4K/Movies data/dirs/media/4K/Movies \
+  data/dirs/downloads/prowlarr \
   sonarr/downloadclient sonarr/rootfolder sonarr/hardlinks \
   radarr/downloadclient radarr/rootfolder radarr/hardlinks \
   radarr-4k/downloadclient radarr-4k/rootfolder radarr-4k/hardlinks \
   lidarr/downloadclient lidarr/rootfolder lidarr/hardlinks \
   prowlarr/application/sonarr prowlarr/application/radarr prowlarr/application/radarr-4k \
   prowlarr/application/lidarr \
+  prowlarr/downloadclient prowlarr/sabnzbd prowlarr/nzbget \
+  prowlarr/transmission prowlarr/rtorrent prowlarr/deluge \
   bazarr/ready bazarr/sonarr bazarr/radarr \
   bazarr-4k/ready bazarr-4k/sonarr bazarr-4k/radarr \
   sabnzbd/ready sabnzbd/data-contract \
   sabnzbd/category/tv sabnzbd/category/movies sabnzbd/category/4K/Movies sabnzbd/category/music \
+  sabnzbd/category/prowlarr \
   sonarr/sabnzbd radarr/sabnzbd radarr-4k/sabnzbd lidarr/sabnzbd \
   nzbget/ready \
   sonarr/nzbget radarr/nzbget radarr-4k/nzbget lidarr/nzbget \
@@ -2831,7 +2839,7 @@ for expected in \
   sonarr/transmission radarr/transmission radarr-4k/transmission lidarr/transmission \
   rtorrent/ready sonarr/rtorrent radarr/rtorrent radarr-4k/rtorrent lidarr/rtorrent \
   qbittorrent/data-contract qbittorrent/category/tv qbittorrent/category/movies \
-  qbittorrent/category/4K/Movies qbittorrent/category/music \
+  qbittorrent/category/4K/Movies qbittorrent/category/music qbittorrent/category/prowlarr \
   data/hardlink/tv data/hardlink/movies data/hardlink/4K/Movies data/hardlink/music \
   qui/ready qui/login qui/instance \
   autobrr/ready autobrr/login autobrr/downloader/qbittorrent \
@@ -2916,7 +2924,7 @@ if complete.rstrip("/") != "/data/downloads":
     print(f"complete_dir = {complete!r}, want the data claim")
     sys.exit(1)
 cats = {c["name"]: c["dir"] for c in json.load(open(sys.argv[3], encoding="utf-8"))["config"]["categories"]}
-want = {"tv": "tv", "movies": "movies", "music": "music", "4k/movies": "4K/Movies"}
+want = {"tv": "tv", "movies": "movies", "music": "music", "4k/movies": "4K/Movies", "prowlarr": "prowlarr"}
 problems = [f"{n}: dir {cats.get(n)!r}, want {d!r}" for n, d in want.items() if cats.get(n) != d]
 if problems:
     print("; ".join(problems))
@@ -3006,7 +3014,7 @@ for n in range(1, 100):
 # Names exactly as each Arr spells its category, because the Arr's own client test
 # compares them exactly. The config RPC reports a relative DestDir resolved against
 # DestDir, so either spelling of the same directory is the init's.
-for name in ("tv", "movies", "4K/Movies", "music"):
+for name in ("tv", "movies", "4K/Movies", "music", "prowlarr"):
     if cats.get(name) not in (name, f"{options.get('DestDir')}/{name}"):
         problems.append(f"category {name}: destdir {cats.get(name)!r}, want {name!r} under DestDir (categories {sorted(cats)})")
 if problems:
@@ -3105,6 +3113,63 @@ if problems:
 print(f"{app}: Transmission client, downloads into {directory}")
 PY
 done
+
+# Prowlarr holds one download client per client the release runs, so a grab from its own
+# search page has somewhere to go. Prowlarr calls the category field `category` for every
+# client, and Transmission and rTorrent carry Prowlarr's own download directory.
+prowlarr_key=$(arr_key prowlarr); prowlarr_port=$(arr_port prowlarr)
+$K -n "$NS" exec prowlarr-0 -- curl -s -H "X-Api-Key: ${prowlarr_key}" \
+  "http://localhost:${prowlarr_port}/prowlarr/api/v1/downloadclient" >"$WORK/prowlarr-clients.json"
+python3 - "$WORK/prowlarr-clients.json" "$wiring_cfg" <<'PY' || fail=1
+import json, sys, urllib.parse
+clients = json.load(open(sys.argv[1], encoding="utf-8"))
+cfg = json.loads(sys.argv[2])
+def endpoint(key):
+    u = urllib.parse.urlsplit(cfg[key]["url"])
+    return u.hostname, u.port
+problems = []
+found = {c.get("implementation"): c for c in clients}
+want = ["QBittorrent", "Sabnzbd", "Nzbget", "Transmission", "RTorrent", "Deluge"]
+if sorted(found) != sorted(want):
+    problems.append(f"implementations {sorted(found)}, want {sorted(want)}")
+def fields(c):
+    return {f["name"]: f.get("value") for f in c.get("fields", [])}
+for impl, key in (("QBittorrent", "qbittorrent"), ("Sabnzbd", "sabnzbd"), ("Nzbget", "nzbget"),
+                  ("Transmission", "transmission"), ("RTorrent", "rtorrent"), ("Deluge", "deluge")):
+    c = found.get(impl)
+    if not c:
+        continue
+    f = fields(c)
+    host, port = endpoint(key)
+    if f.get("host") != host:
+        problems.append(f"{impl}: host {f.get('host')!r}, want {host!r}")
+    if f.get("port") != port:
+        problems.append(f"{impl}: port {f.get('port')!r}, want {port!r}")
+    if impl in ("Transmission", "RTorrent"):
+        if f.get("category"):
+            problems.append(f"{impl}: category {f.get('category')!r}, want none beside a directory")
+        if f.get("directory") != "/data/downloads/prowlarr":
+            problems.append(f"{impl}: directory {f.get('directory')!r}, want /data/downloads/prowlarr")
+    elif f.get("category") != "prowlarr":
+        problems.append(f"{impl}: category {f.get('category')!r}, want prowlarr")
+for impl, key in (("Sabnzbd", "sabnzbd"), ("Transmission", "transmission"),
+                  ("RTorrent", "rtorrent"), ("Deluge", "deluge")):
+    c = found.get(impl)
+    if not c:
+        continue
+    got = fields(c).get("urlBase") or ""
+    want_base = cfg[key].get("urlBase") or ""
+    if impl == "RTorrent":
+        want_base = "RPC2"
+    if got != want_base:
+        problems.append(f"{impl}: urlBase {got!r}, want {want_base!r}")
+if found.get("RTorrent", {}).get("priority") != 40:
+    problems.append(f"rTorrent: priority {found.get('RTorrent', {}).get('priority')!r}, want 40")
+if problems:
+    print("; ".join(problems))
+    sys.exit(1)
+print(f"Prowlarr: {len(clients)} download clients, categories prowlarr, /data/downloads/prowlarr for Transmission and rTorrent")
+PY
 
 # Read back through the apps: exactly one qui instance pointed at qBittorrent with local
 # filesystem access, and one autobrr client per Arr instance (the 4K one's host carries
