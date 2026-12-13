@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/hostguard"
@@ -78,6 +80,7 @@ type convergeGuardFixture struct {
 	record  string
 	unitDir string
 	posted  []notice.Notice
+	notices *healthRecord
 	out     strings.Builder
 	reads   *fakeUpdateGuardReads
 	host    *fakeUpdateGuardHost
@@ -85,7 +88,7 @@ type convergeGuardFixture struct {
 
 func newConvergeGuardFixture(t *testing.T, source bootstrap.Source) *convergeGuardFixture {
 	t.Helper()
-	f := &convergeGuardFixture{dir: t.TempDir()}
+	f := &convergeGuardFixture{dir: t.TempDir(), notices: &healthRecord{}}
 	// The guard's cannot-filter record is a host path: a test points it at its
 	// own directory, never /var/lib/s5n.
 	guardStateFile = filepath.Join(f.dir, "guard-state")
@@ -124,6 +127,7 @@ func (f *convergeGuardFixture) run(t *testing.T, conf hostconf.Config) {
 		out:        out,
 		Options:    notice.Options{Box: "box.example.com", Seedbox: "seedbox"},
 		Post:       func(n notice.Notice) { f.posted = append(f.posted, n) },
+		Attention:  attention.Recorder{Writer: f.notices},
 		Kubeconfig: filepath.Join(f.dir, "kubeconfig"),
 		Reads:      func() (platform.GuardCluster, error) { return f.reads, nil },
 		Host:       f.host,
@@ -375,5 +379,54 @@ func TestAFailedGuardWarnsAndWritesNoAnswer(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.unitDir, hostconf.GuardFile)); !os.IsNotExist(err) {
 		t.Errorf("a failed guard installed a boot unit: %v", err)
+	}
+}
+
+// A guard that comes on clears the condition an earlier run recorded.
+func TestAnUpdateThatTurnsTheGuardOnClearsItsCondition(t *testing.T) {
+	f := newConvergeGuardFixture(t, bootstrap.SourceK0sManaged)
+	f.notices.open = []attention.Notice{{
+		ID: "host-guard", Event: notice.EventGuard, Text: "host guard not on: operation not permitted",
+		Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC),
+	}}
+	f.run(t, hostconf.Defaults())
+	if len(f.notices.open) != 0 {
+		t.Fatalf("the guard is on and the record still holds %+v", f.notices.open)
+	}
+}
+
+// A guard that is not on records the same sentence the webhook carries, without
+// the box's name.
+func TestAGuardThatIsNotOnRecordsTheSameCondition(t *testing.T) {
+	f := newConvergeGuardFixture(t, bootstrap.SourceK0sManaged)
+	f.host.writeErr = errors.New("operation not permitted")
+	f.run(t, hostconf.Defaults())
+	if len(f.notices.open) != 1 {
+		t.Fatalf("the record holds %+v, want the guard's condition", f.notices.open)
+	}
+	got := f.notices.open[0]
+	if got.ID != "host-guard" || got.Event != notice.EventGuard {
+		t.Errorf("recorded %+v, want host-guard", got)
+	}
+	if len(f.posted) != 1 || got.Text != f.posted[0].Bare {
+		t.Errorf("recorded %q, the webhook carried %q", got.Text, f.posted[0].Bare)
+	}
+}
+
+// A host whose kernel cannot filter packets is status's off, not a person's
+// problem: the record clears and nothing is told.
+func TestAHostThatCannotFilterClearsTheConditionWithoutANotice(t *testing.T) {
+	f := newConvergeGuardFixture(t, bootstrap.SourceK0sManaged)
+	f.notices.open = []attention.Notice{{
+		ID: "host-guard", Event: notice.EventGuard, Text: "host guard not on: operation not permitted",
+		Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC),
+	}}
+	f.host.writeErr = fmt.Errorf("%w: operation not supported", hostguard.ErrNoPacketFilter)
+	f.run(t, hostconf.Defaults())
+	if len(f.notices.open) != 0 {
+		t.Fatalf("the record still holds %+v", f.notices.open)
+	}
+	if len(f.posted) != 0 {
+		t.Errorf("posted %d notices for a host that cannot filter, want none", len(f.posted))
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"flag"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/notice"
@@ -291,6 +293,15 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 			out.Warn(err.Error())
 		}
 	}
+	// The dashboard's record is the same conditions: one source, two outlets.
+	attentionRec := recorderFor(kc, namespace, out)
+	tell := func(n update.Notice) {
+		body := noticeFrom(noticeOpts, n)
+		post(body)
+		if err := recordUpdate(ctx, attentionRec, n, body, time.Now()); err != nil {
+			out.Warn("not recording what the dashboard shows: " + err.Error())
+		}
+	}
 
 	// The host and the platform, per hop: k0s's unused components off, the platform at
 	// the hop's release's pins, and the guard on a box whose file has never answered.
@@ -309,6 +320,7 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 			out:        out,
 			Post:       post,
 			Options:    noticeOpts,
+			Attention:  attentionRec,
 			Kubeconfig: kc,
 			Host:       guardRun{record: *o.record, planOnly: hostGuardPlanOnly}.host(),
 		},
@@ -384,11 +396,9 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 			}
 			return ch.Pins.K0s, nil
 		},
-		Confirm: confirmer(out, yes),
-		State:   update.FileState{Path: o.statePath()},
-		Notify: func(ctx context.Context, n update.Notice) {
-			post(noticeFrom(noticeOpts, n))
-		},
+		Confirm:    confirmer(out, yes),
+		State:      update.FileState{Path: o.statePath()},
+		Notify:     func(_ context.Context, n update.Notice) { tell(n) },
 		BoxVersion: version,
 		Say:        out,
 	}
@@ -434,6 +444,43 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		}
 	}
 	return nil
+}
+
+// stoppedID is the one condition a step that did not pass leaves open.
+const stoppedID = "stopped"
+
+// rolledBackID is the id an app box put back keeps while it waits for a release
+// that ships a fixed image.
+const rolledBackID = "rolled-back:"
+
+// recordUpdate is what a step's event means for the dashboard: a stopped step
+// opens one condition, a step that moved closes it and the put-back apps it
+// moved, and a put-back app opens its own.
+func recordUpdate(ctx context.Context, rec attention.Recorder, n update.Notice, body notice.Notice, at time.Time) error {
+	return rec.Apply(ctx, func(r *attention.Record) {
+		switch n.Event {
+		case update.EventStopped:
+			r.Open(attention.Notice{ID: stoppedID, Event: body.Event, Text: body.Bare, Command: body.Command}, at)
+		case update.EventRolledBack:
+			// An app box could not name has no id a person can find again.
+			if app := rolledBackApp(n); app != "" {
+				r.Open(attention.Notice{ID: rolledBackID + app, Event: body.Event, Text: body.Bare, Command: body.Command}, at)
+			}
+		default:
+			r.Close(stoppedID)
+			for _, app := range n.Apps {
+				r.Close(rolledBackID + app.App)
+			}
+		}
+	})
+}
+
+// rolledBackApp is the app a put-back event names, or none.
+func rolledBackApp(n update.Notice) string {
+	if len(n.Apps) == 0 {
+		return ""
+	}
+	return n.Apps[0].App
 }
 
 // reportUpdateFailure puts a failure's reason on screen once, as drawn. Before a
