@@ -403,6 +403,14 @@ if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | 
 fi
 echo "== sabnzbd render: sealed settings and key, host whitelist, readiness; nothing when off"
 
+# The image an app's default variant pins, as the render prints it: a render check names the pin
+# from variants.yaml rather than restating it, so an image bump does not fail the check.
+variant_image() {
+  python3 -c 'import sys, yaml
+v = yaml.safe_load(open("charts/s5n/variants.yaml"))[sys.argv[1]]["default"]
+print("image: %s:%s@%s" % (v["repository"], v["tag"], v["digest"]))' "$1"
+}
+
 # NZBGet's configuration is one flat file the image writes and the init containers seal: the
 # downloads on /data, the login empty, the authorized addresses box wrote, and one category per
 # Arr. Its readiness route is the JSON-RPC version a GET answers without a login.
@@ -413,7 +421,7 @@ for want in '- name: defaults' '- name: config' '- nzbget-config' \
             '--category=movies' '--category=music' '--category=tv' \
             '- name: NZBGET__PORT' 'path: /jsonrpc/version' \
             '"nzbget":{"url":"http://nzbget:6789"}' \
-            'image: ghcr.io/home-operations/nzbget:26.3.0@sha256:'; do
+            "$(variant_image nzbget)"; do
   grep -qF -- "$want" <<<"$nzb" || { echo "the nzbget render has no ${want}"; exit 1; }
 done
 grep -qF 'cp /app/nzbget.conf /config/nzbget.conf' <<<"$nzb" ||
@@ -430,7 +438,7 @@ tr=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
 for want in '- transmission-config' '--rpc-url=/transmission/' '--download-dir=/data/downloads' \
             'path: /transmission/web/' \
             '"transmission":{"url":"http://transmission:9091","urlBase":"/transmission/"}' \
-            'image: ghcr.io/home-operations/transmission:4.1.4@sha256:'; do
+            "$(variant_image transmission)"; do
   grep -qF -- "$want" <<<"$tr" || { echo "the transmission render has no ${want}"; exit 1; }
 done
 if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | grep -ci 'transmission' >/dev/null; then
