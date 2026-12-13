@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -160,5 +161,55 @@ func TestNoticesTravelInTheSnapshotAndAsOneEvent(t *testing.T) {
 	}
 	if strings.Contains(string(hub.SnapshotJSON(nil)), "notices") {
 		t.Errorf("a snapshot with nothing open carries notices: %s", hub.SnapshotJSON(nil))
+	}
+}
+
+// benchNotices is a full record: the cap's fifty conditions, each a sentence of the
+// size box writes.
+func benchNotices() []attention.Notice {
+	out := make([]attention.Notice, attention.MaxNotices)
+	for i := range out {
+		out[i] = attention.Notice{
+			ID:    "unhealthy:app-" + strconv.Itoa(i),
+			Event: "unhealthy",
+			Text:  "app-" + strconv.Itoa(i) + " is not ready (restarting, 3 restarts); box logs app-" + strconv.Itoa(i),
+			Since: time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC),
+		}
+	}
+	return out
+}
+
+// A viewer's first paint with the record full is one marshal of the apps and no
+// serialisation of the notices, which were serialised when they changed.
+func BenchmarkStatusSnapshotWithAFullRecord(b *testing.B) {
+	hub := NewHub()
+	hub.SetNotices(benchNotices())
+	ids := []string{"sonarr", "radarr", "plex", "sabnzbd", "qbittorrent"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if len(hub.SnapshotJSON(ids)) == 0 {
+			b.Fatal("empty snapshot")
+		}
+	}
+}
+
+// One change costs one serialisation and one send per viewer, whatever the number of
+// viewers: a hundred of them are not a hundred serialisations.
+func BenchmarkSetNoticesToAHundredViewers(b *testing.B) {
+	hub := NewHub()
+	for i := 0; i < 100; i++ {
+		ch, cancel := hub.Subscribe()
+		defer cancel()
+		go func() {
+			for range ch {
+			}
+		}()
+	}
+	list := benchNotices()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		hub.SetNotices(list)
 	}
 }
