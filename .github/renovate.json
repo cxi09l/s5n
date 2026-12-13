@@ -83,18 +83,11 @@
       "automerge": true
     },
     {
-      "description": "A minor app image bump on main merges itself once the full e2e is green, in a pull request of its own (no groupName: one app's broken minor must not hold the others back, and its red e2e is what keeps it out). The e2e installs, wires and signs in to every app, which is what catches a minor that changes an app's login or API. This rule sits before the Zen 3 build's, which must win over it.",
+      "description": "A minor app image bump on main merges itself once the full e2e is green, in a pull request of its own (no groupName: one app's broken minor must not hold the others back, and its red e2e is what keeps it out). The e2e installs, wires and signs in to every app, which is what catches a minor that changes an app's login or API.",
       "matchFileNames": ["charts/s5n/variants.yaml"],
       "matchBaseBranches": ["main"],
       "matchUpdateTypes": ["minor"],
       "automerge": true
-    },
-    {
-      "description": "The qBittorrent builds compiled for AMD Zen 3 are the images the e2e cannot run: they die with SIGILL on CI's runners and most hosts, and they are amd64 only. So a green run says nothing about their new bytes, and they never merge themselves, patch or digest. Each gets a pull request of its own: a group merges itself only when every update in it may, so inside the app images group they would hold every other image back. This rule sits after the app images one because the later matching rule wins, and the build profile is named in the tag (5.3.1-lt1.2-10g-znver3), which is what the rule matches, so both Zen 3 entries are covered.",
-      "matchFileNames": ["charts/s5n/variants.yaml"],
-      "matchCurrentValue": "/-znver3/",
-      "groupName": "qBittorrent Zen 3 build",
-      "automerge": false
     },
     {
       "description": "A major app image bump can change how an app stores its config or speaks its API in ways the e2e does not touch, so it gets its own pull request (no groupName, so it never joins the app images one) and waits for the maintainer, who cuts the release that ships it.",
