@@ -54,19 +54,21 @@ func decideRange(changed []string, oldVariants, newVariants, oldPlatform, newPla
 	if len(changed) == 0 {
 		return Decision{Reason: "no commits since " + since}, nil
 	}
-	var other, inert []string
+	var other, inert, unshipped []string
 	for _, path := range changed {
 		switch {
 		case releasefiles.Released[path]:
 		case releasefiles.Inert[path]:
 			inert = append(inert, path)
+		case releasefiles.Unshipped(path):
+			unshipped = append(unshipped, path)
 		default:
 			other = append(other, path)
 		}
 	}
 	if len(other) > 0 {
 		sort.Strings(other)
-		return Decision{Reason: "changed since " + since + ": " + strings.Join(other, ", ") + " (an automatic release only moves " + variantsFile + " and " + platformFile + ")"}, nil
+		return Decision{Reason: "changed since " + since + ": " + strings.Join(other, ", ") + " (an automatic release only moves " + variantsFile + " and " + platformFile + ", beside CI, docs and tests)"}, nil
 	}
 	// Nothing moved that a release ships or an e2e asserts, and that is a known answer: the
 	// run that scopes the e2e reads it, where an empty range proves nothing.
@@ -109,11 +111,16 @@ func decideRange(changed []string, oldVariants, newVariants, oldPlatform, newPla
 		return Decision{}, fmt.Errorf("%s%s is not a version: %w", tagPrefix, prevVersion, err)
 	}
 	next := prev.IncPatch()
+	passed := ""
+	if len(unshipped) > 0 {
+		sort.Strings(unshipped)
+		passed = "; passed over, as no release artifact is built from them: " + strings.Join(unshipped, ", ")
+	}
 	return Decision{
 		Release: true,
 		Version: next.String(),
-		Reason: fmt.Sprintf("%d app image and %d platform pin bump(s) since %s, each one a release may carry: releasing %s%s",
-			images, pins, since, tagPrefix, next),
+		Reason: fmt.Sprintf("%d app image and %d platform pin bump(s) since %s, each one a release may carry: releasing %s%s%s",
+			images, pins, since, tagPrefix, next, passed),
 	}, nil
 }
 

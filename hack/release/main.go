@@ -6,7 +6,8 @@
 // charts/s5n/variants.yaml or charts/s5n/platform.yaml: any upgrade of a tag, pin or digest,
 // since what Renovate does not merge by itself (a major, a k0s minor, a 0.x pin's minor) reached
 // main through the maintainer's merge. Anything else -- an added or removed variant or pin, a
-// changed repository, a downgrade, any other file -- waits for the maintainer's own tag.
+// changed repository, a downgrade, any other file -- waits for the maintainer's own tag. CI,
+// docs and tests are passed over: no artifact an automatic release publishes is built from them.
 //
 // The decision is a pure function over the changed paths and the two files at the tag and
 // at HEAD (decide.go), so the case table is the test; a thin git wrapper builds those

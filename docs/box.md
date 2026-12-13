@@ -1406,7 +1406,12 @@ since that merge is the call -- CI raises the chart's patch version and tags it.
 change on `main` (an added or removed variant or pin, a changed repository, a downgrade, any
 other file) waits for a maintainer's release, and the job names it — except Renovate's own
 config (`.github/renovate.json`), which Renovate reads from `main` and nothing ships, so
-tuning Renovate never holds a release (nor makes one). A push whose only change since the
+tuning Renovate never holds a release (nor makes one). CI, the docs and the tests
+(`hack/`, `.github/`, `docs/`, `*_test.go`, `testdata/`) don't hold one either: an
+automatic release packages the chart and reuses the previous s5n image, so no artifact it
+publishes is built from them, and a CI fix cherry-picked onto `main` between cuts leaves
+Renovate's next bump releasing. They make no release alone, and a push that carries one
+still runs the e2e it reaches. A push whose only change since the
 last tag is that config runs no e2e either: nothing an e2e asserts moved, and the job says
 so rather than reading a known diff as an empty one. There is no off
 switch in the repo: disabling the workflow in GitHub is the kill switch. Nothing is
