@@ -104,14 +104,13 @@ func variantsFixture(sonarr, radarr string) string {
 		"radarr:\n  default:\n    repository: registry.example.com/radarr\n    digest: " + radarr + "\n"
 }
 
-// zenFixture is qBittorrent's block: the build a box runs by default and the Zen 3 profile
-// beside it, whose bytes the e2e cannot run (SIGILL off a Zen 3 CPU) and which is still
-// qBittorrent's entry.
-func zenFixture(znver3 string) string {
+// qbtFixture is qBittorrent's block: the build a box runs by default and the 10 Gbit
+// profile beside it, so one app carries two entries a bump can move apart.
+func qbtFixture(tenG string) string {
 	return "qbittorrent:\n  default:\n    repository: registry.example.com/qbittorrent\n" +
 		"    tag: \"5.3.1-lt2.1\"\n    digest: sha256:aa\n" +
-		"  lt1.2-10g-znver3:\n    repository: registry.example.com/qbittorrent\n" +
-		"    tag: \"5.3.1-lt1.2-10g-znver3\"\n    digest: " + znver3 + "\n"
+		"  lt1.2-10g:\n    repository: registry.example.com/qbittorrent\n" +
+		"    tag: \"5.3.1-lt1.2-10g\"\n    digest: " + tenG + "\n"
 }
 
 // platformFixture is platform.yaml: k0s and a chart pin, one per datasource shape.
@@ -644,9 +643,9 @@ func bumpBase() map[string]string {
 }
 
 // imageFixture is every app's entry in variants.yaml: two apps' digests and qBittorrent's
-// default build beside its Zen 3 one.
-func imageFixture(sonarr, radarr, znver3 string) string {
-	return variantsFixture(sonarr, radarr) + zenFixture(znver3)
+// default build beside its 10 Gbit one.
+func imageFixture(sonarr, radarr, tenG string) string {
+	return variantsFixture(sonarr, radarr) + qbtFixture(tenG)
 }
 
 // TestABumpScopesItsOwnDiff is the rule that keeps an image bump cheap: the pull request
@@ -671,7 +670,7 @@ func TestABumpScopesItsOwnDiff(t *testing.T) {
 		head:    map[string]string{variantsFile: imageFixture("sha256:cc", "sha256:dd", "sha256:aa")},
 		want:    "e2e=true\napps=radarr sonarr\nplatform=false\ncells=true\n" + chartJobsLine,
 	}, {
-		name:    "the Zen 3 build, which the e2e cannot run",
+		name:    "the other qBittorrent build",
 		changed: []change{{status: 'M', path: variantsFile}},
 		head:    map[string]string{variantsFile: imageFixture("sha256:aa", "sha256:bb", "sha256:cc")},
 		want:    "e2e=true\napps=qbittorrent\nplatform=false\ncells=true\n" + chartJobsLine,
@@ -747,16 +746,16 @@ func TestABumpScopesItsOwnDiff(t *testing.T) {
 // "cannot tell" rather than as a skip.
 func TestABumpFromGit(t *testing.T) {
 	dir, seed := newRepo(t)
-	gitIn(t, dir, "checkout", "-q", "-b", "renovate-qbittorrent-znver3")
+	gitIn(t, dir, "checkout", "-q", "-b", "renovate-qbittorrent-10g")
 	writeFile(t, dir, "charts/s5n/variants.yaml", imageFixture("sha256:aa", "sha256:bb", "sha256:cc"))
-	commitAll(t, dir, "renovate: qBittorrent Zen 3 build")
+	commitAll(t, dir, "renovate: qBittorrent 10 Gbit build")
 	r := repo{root: dir}
 	v, err := r.bump(seed, headOf(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := verdictLine(v); got != "e2e=true\napps=qbittorrent\nplatform=false\ncells=true\n"+chartJobsLine {
-		t.Fatalf("a Zen 3 bump = %q, want qbittorrent's cell alone (reason: %s)", got, v.Reason)
+		t.Fatalf("a qBittorrent bump = %q, want qbittorrent's cell alone (reason: %s)", got, v.Reason)
 	}
 	if !strings.Contains(v.Reason, "charts/s5n/variants.yaml -> qbittorrent") {
 		t.Errorf("the log does not name the moved entry:\n%s", v.Reason)

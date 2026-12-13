@@ -2253,7 +2253,6 @@ func libtorrentPatchTag(t *testing.T, tag string) string {
 
 func TestDiscoverMapsTheVariantATagNames(t *testing.T) {
 	lt21 := qbittorrentImage(t, "lt2.1")
-	znver3 := qbittorrentImage(t, "lt1.2-10g-znver3")
 	tests := []struct {
 		why   string
 		image string
@@ -2267,14 +2266,9 @@ func TestDiscoverMapsTheVariantATagNames(t *testing.T) {
 			note:  "the chart's qBittorrent version runs",
 		},
 		{
-			why:   "the Zen 3 build under the name it had while it named its allocator",
-			image: "ghcr.io/swizzin/qbittorrent:5.3.0-lt1.2-10g-znver3-mimalloc",
-			want:  "lt1.2-10g-znver3",
-		},
-		{
-			why:   "the Zen 3 build under its own name, on libtorrent 2.1",
-			image: "ghcr.io/swizzin/qbittorrent:5.3.0-lt2.1-10g-znver3",
-			want:  "lt2.1-10g-znver3",
+			why:   "a retired build the chart no longer ships",
+			image: "ghcr.io/swizzin/qbittorrent:5.3.1-lt2.1-10g-znver3",
+			want:  "",
 		},
 		{
 			why:   "a build profile the chart does not ship",
@@ -2290,11 +2284,6 @@ func TestDiscoverMapsTheVariantATagNames(t *testing.T) {
 			why:   "a digest the chart blesses, which wins over the tag's name",
 			image: lt21.Repository + ":5.3.0-lt1.2@" + lt21.Digest,
 			want:  "lt2.1",
-		},
-		{
-			why:   "an image the chart keeps under its former name too",
-			image: chartRef(znver3),
-			want:  "lt1.2-10g-znver3",
 		},
 	}
 	for _, tt := range tests {
@@ -2348,7 +2337,7 @@ func TestLibtorrentVariantNamesABuild(t *testing.T) {
 		{"5.3.0-lt1.2.20", "lt1.2"},
 		{"5.3.0-lt2.1.2", "lt2.1"},
 		{"5.3.1-lt1.2-10g-znver3", "lt1.2-10g-znver3"},
-		{"5.3.0-lt1.2-10g-znver3-mimalloc", "lt1.2-10g-znver3"},
+		{"5.3.0-lt1.2-10g-znver3-mimalloc", "lt1.2-10g-znver3-mimalloc"},
 		{"5.3.0-lt2.1-10g-znver3-mimalloc", "lt2.1-10g-znver3-mimalloc"},
 		{"5.3.1", ""},
 		{"5.3.1-", ""},

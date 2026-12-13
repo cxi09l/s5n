@@ -830,7 +830,7 @@ func (d *discovery) variant(in *instance, variants map[string]map[string]admissi
 
 // named is the variant a picker answers among the chart's variants that share a
 // repository: one name is the answer, and otherwise a build's name wins over "default"
-// (the chart's pick, not a build) and over a former name of the same image.
+// (the chart's pick, not a build).
 func named(candidates []string, byVariant map[string]admission.Image, pick func(admission.Image) bool) string {
 	var matching []string
 	for _, name := range candidates {
@@ -852,18 +852,6 @@ func named(candidates []string, byVariant map[string]admission.Image, pick func(
 	if len(builds) == 1 {
 		return builds[0]
 	}
-	if len(builds) > 1 {
-		matching = builds
-	}
-	var own []string
-	for _, name := range matching {
-		if _, alias := legacyVariants[name]; !alias {
-			own = append(own, name)
-		}
-	}
-	if len(own) == 1 {
-		return own[0]
-	}
 	return ""
 }
 
@@ -871,17 +859,6 @@ func named(candidates []string, byVariant map[string]admission.Image, pick func(
 // qBittorrent's own version (charts/s5n/variants.yaml). It is the only place a
 // tag means more than a version, so it is the only place discovery reads one.
 const libtorrentRepo = "ghcr.io/swizzin/qbittorrent"
-
-// legacyVariants is the build names the project has since renamed, each mapped
-// onto the variant it is today (charts/s5n/variants.yaml). A name is a fact the
-// project changed rather than a version, and the image under both names is the
-// same build, so a source that ran the old one is the variant. A name that never
-// changed needs no entry: the tag's own suffix is the variant's name.
-var legacyVariants = map[string]string{
-	// The Zen 3 build carried its allocator in its name until every 10G build
-	// linked mimalloc, which is why the suffix went away.
-	"lt1.2-10g-znver3-mimalloc": "lt1.2-10g-znver3",
-}
 
 // libtorrentVariant is the variant a swizzin qBittorrent tag names, whatever
 // Empty when the tag does not begin with a version, or names no build at all:
@@ -894,9 +871,6 @@ func libtorrentVariant(tag string) string {
 	name := tag[len(version)+1:]
 	if line, ok := libtorrentLine(name); ok {
 		name = line
-	}
-	if renamed, ok := legacyVariants[name]; ok {
-		name = renamed
 	}
 	return name
 }

@@ -1638,13 +1638,11 @@ the decided rule that root decides which apps a user has.
 
 **qBittorrent's own builds (decided).** qBittorrent is the one app where the
 libtorrent line is a real choice, so its default is the project's own image,
-`ghcr.io/swizzin/qbittorrent` on libtorrent 2.1, and the list beside it is six
-more of those builds — `lt1.2`, `lt1.2-10g`, `lt2.1`, `lt2.1-10g`,
-`lt1.2-10g-znver3` and `lt2.1-10g-znver3` — plus `home-operations`, the image
-the default ran until the project built its own (a box on `default` moves to the
-project's build; naming `home-operations` keeps that builder, and a migrated source
-running it is planned onto it), and the one former name still listed beside them,
-`lt1.2-10g-znver3-mimalloc` (see below).
+`ghcr.io/swizzin/qbittorrent` on libtorrent 2.1, and the list beside it is four
+more of those builds — `lt1.2`, `lt1.2-10g`, `lt2.1` and `lt2.1-10g` — plus
+`home-operations`, the image the default ran until the project built its own (a box
+on `default` moves to the project's build; naming `home-operations` keeps that
+builder, and a migrated source running it is planned onto it).
 `lt1.2` is the static build on libtorrent 1.2 (musl, baseline x86-64-v2 and
 armv8-a) with the default's layout — `HOME` and `XDG_CONFIG_HOME` at `/config`, the
 conf at `/config/qBittorrent/qBittorrent.conf`, ports from `QBT_WEBUI_PORT` and
@@ -1674,18 +1672,12 @@ profiles differ in besides the buffers. All four are built for both architecture
 image and digest, and qBittorrent's `buildInfo` reporting the libtorrent line, which is
 what a tag alone cannot say.
 
-The two Zen 3 builds, `lt1.2-10g-znver3` and `lt2.1-10g-znver3`, are the exemption
-from "the e2e tests every variant". They are compiled for AMD Zen 3
-(`-march=znver3`), so they die with SIGILL at start on CI's runners and most hosts,
-and they are amd64 only, so an arm64 node cannot pull them. What tests them instead
-is the `swizzin/qbittorrent` repository's own binary verify and smoke test, run on a
-Zen 3 runner before the tag is pushed. Their layout is the one `lt1.2` has, which
-`hack/e2e-kind.sh` runs on every push, so the pod spec is proven for both.
-
-`lt1.2-10g-znver3-mimalloc` is the former name of `lt1.2-10g-znver3`, from when only
-the Zen 3 build linked mimalloc. It stays in the list as a real entry pinned to the
-same image, because a name the chart does not have fails the render, and a box whose
-values still say it would otherwise stop updating: nothing chooses it anew.
+**A retired variant leaves the list (decided).** A variant the project stops building is
+deleted from `variants.yaml` in the release that retires it, with no alias and no rename
+in box: a values file that still names it fails the render, which lists the variants the
+chart has, and its owner picks one. The Zen 3 builds (`lt1.2-10g-znver3`,
+`lt2.1-10g-znver3` and the older `lt1.2-10g-znver3-mimalloc`) left in 0.8.17; `lt1.2-10g`
+and `lt2.1-10g` are the same builds for every x86-64.
 
 ### uninstall (decided, planned)
 
@@ -1966,10 +1958,8 @@ data. Everything it will change is written down before it changes anything.
   patch release folds back to its line (`5.3.1-lt1.2.20-10g` is `5.3.1-lt1.2-10g`,
   because a later 1.2.21 is a new digest on that same variant), and the rest is the
   variant's name — so a source on an older qBittorrent of a build box ships maps onto
-  it, with a note saying the chart's version runs. The old Zen 3 name,
-  `lt1.2-10g-znver3-mimalloc`, maps onto `lt1.2-10g-znver3`, which is the same image
-  under its current name. The mapping is that one repository's, and a tag no variant
-  has is reported as exactly that, naming the tags box compared.
+  it, with a note saying the chart's version runs. The mapping is that one repository's, and a
+  tag no variant has is reported as exactly that, naming the tags box compared.
 - **One snapshot per owner (proposed).** discover groups the apps by the user that owns
   their config directories, so a source with several users yields one snapshot each. The
   plan records the owner's uid:gid, and every other snapshot is applied into that user's

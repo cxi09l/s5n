@@ -66,7 +66,7 @@ app.kubernetes.io/name: {{ .inst.name }}
        seeded with, in bytes, and empty for every other variant, which keeps qBittorrent's
        own 100 MiB default (src/base/bittorrent/sessionimpl.cpp:502 at release-5.3.1). */}}
 {{- define "s5n.qbtDiskQueueSize" -}}
-{{- if has (toString (default "default" .image.variant)) (list "lt2.1-10g" "lt2.1-10g-znver3") -}}
+{{- if has (toString (default "default" .image.variant)) (list "lt2.1-10g") -}}
 536870912
 {{- end -}}
 {{- end -}}

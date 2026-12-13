@@ -188,11 +188,9 @@ qbt_seed() { # qbt_seed <variant>: how many disk queue seeds that variant's init
     --set apps.qbittorrent.image.variant="$1" |
     awk '/name: webui-credentials/,/securityContext/' | grep -c -- '--disk-queue-size=536870912' || true
 }
-for variant in lt2.1-10g lt2.1-10g-znver3; do
-  [ "$(qbt_seed "$variant")" = 1 ] ||
-    { echo "the ${variant} render does not seed a 512 MiB disk queue"; exit 1; }
-done
-for variant in default lt1.2 lt1.2-10g lt2.1 lt1.2-10g-znver3; do
+[ "$(qbt_seed lt2.1-10g)" = 1 ] ||
+  { echo "the lt2.1-10g render does not seed a 512 MiB disk queue"; exit 1; }
+for variant in default lt1.2 lt1.2-10g lt2.1; do
   [ "$(qbt_seed "$variant")" = 0 ] ||
     { echo "the ${variant} render seeds a disk queue, and its build runs qBittorrent's own"; exit 1; }
 done
@@ -212,7 +210,7 @@ qbt_preset() { # qbt_preset <want> [helm args...]
   [ "$got" = "$want" ] || { echo "qBittorrent's preset arguments with '$*' are '${got}', want '${want}'"; exit 1; }
 }
 qbt_preset ''
-for line in default:2.1 lt2.1:2.1 lt2.1-10g:2.1 home-operations:2.1 lt1.2:1.2 lt1.2-10g:1.2 lt1.2-10g-znver3:1.2; do
+for line in default:2.1 lt2.1:2.1 lt2.1-10g:2.1 home-operations:2.1 lt1.2:1.2 lt1.2-10g:1.2; do
   for preset in light 1g 10g+; do
     qbt_preset "---preset=${preset} ---libtorrent=${line##*:} " \
       --set "apps.qbittorrent.image.variant=${line%%:*}" --set-string "apps.qbittorrent.preset=${preset}"
