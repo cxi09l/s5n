@@ -104,9 +104,35 @@ func (h healthRead) record(ctx context.Context, now map[string]update.AppHealth,
 				rec.Close(open.ID)
 			}
 		}
+		h.closeReleasedHolds(rec)
 	})
 	if err != nil {
 		h.report().Warn("not recording what the dashboard shows: " + err.Error())
+	}
+}
+
+// closeReleasedHolds clears each put-back app whose update hold is gone: a
+// release moved past it, a rollback by hand replaced it, or it was removed. No
+// step names such an app again, so the hold is what the condition lasts as. A
+// hold file that cannot be read changes nothing.
+func (h healthRead) closeReleasedHolds(rec *attention.Record) {
+	if h.ConfigRoot == "" {
+		return
+	}
+	holds, err := snapshot.LoadHolds(h.ConfigRoot)
+	if err != nil {
+		return
+	}
+	held := make(map[string]bool, len(holds))
+	for _, hold := range holds {
+		if hold.By == snapshot.ByUpdate {
+			held[hold.App] = true
+		}
+	}
+	for _, open := range rec.Notices() {
+		if app, ok := strings.CutPrefix(open.ID, rolledBackID); ok && !held[app] {
+			rec.Close(open.ID)
+		}
 	}
 }
 

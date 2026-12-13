@@ -449,8 +449,8 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 // stoppedID is the one condition a step that did not pass leaves open.
 const stoppedID = "stopped"
 
-// rolledBackID is the id an app box put back keeps while it waits for a release
-// that ships a fixed image.
+// rolledBackID is the id an app box put back keeps while the update's hold on it
+// stands; the timer's wake clears it once the hold is gone (closeReleasedHolds).
 const rolledBackID = "rolled-back:"
 
 // recordUpdate is what a step's event means for the dashboard: a stopped step

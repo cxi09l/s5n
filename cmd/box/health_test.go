@@ -378,3 +378,42 @@ func TestARecordThatCannotBeWrittenIsOneLine(t *testing.T) {
 		t.Errorf("a failed record write stopped the reading being kept (%d saves)", state.saves)
 	}
 }
+
+// A put-back app's condition lasts as long as the update's hold: a release that
+// moves past it, a rollback by hand or a removed hold each clear it, so nothing
+// waits forever for a step that will never name the app.
+func TestARolledBackConditionLastsAsLongAsTheUpdatesHold(t *testing.T) {
+	since := time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name  string
+		holds []snapshot.Hold
+		open  bool
+	}{
+		{name: "the update's hold stands", holds: []snapshot.Hold{heldBy("sonarr", snapshot.ByUpdate)}, open: true},
+		{name: "a rollback by hand replaced it", holds: []snapshot.Hold{heldBy("sonarr", snapshot.ByRollback)}},
+		{name: "the hold lapsed", holds: nil},
+		{name: "another app is held", holds: []snapshot.Hold{heldBy("radarr", snapshot.ByUpdate)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &healthRecord{open: []attention.Notice{{ID: "rolled-back:sonarr", Event: "rolled-back", Text: "sonarr rolled back", Since: since}}}
+			h := healthRecordHarness(t, &healthState{}, map[string]update.AppHealth{"sonarr": {Ready: true}}, rec)
+			h.ConfigRoot = t.TempDir()
+			if c.holds != nil {
+				if err := snapshot.SaveHolds(h.ConfigRoot, c.holds); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.run(context.Background())
+			if got := len(rec.open) == 1; got != c.open {
+				t.Fatalf("the record holds %+v, want open = %v", rec.open, c.open)
+			}
+		})
+	}
+}
+
+func heldBy(app, by string) snapshot.Hold {
+	image := func(tag string) snapshot.ImageRef {
+		return snapshot.ImageRef{Repository: "registry.example.com/seedbox/" + app, Tag: tag}
+	}
+	return snapshot.Hold{App: app, At: image("4.9.0"), Avoiding: image("5.0.0"), Snapshot: "0.4.0-0.5.0-20260102T030405Z", By: by}
+}

@@ -2697,7 +2697,10 @@ webhook is recorded in a ConfigMap of its own, `<release>-attention` in the box'
 namespace, as one JSON list of the open notices, oldest first: `id`, `event`, the
 webhook's sentence without the box's name, `since`, and the command that deals with it
 when there is one. The ids are `stopped`, `host-guard`, `unhealthy:<app>` and
-`rolled-back:<app>`, an instance under its own name (`unhealthy:radarr-4k`). The API
+`rolled-back:<app>`, an instance under its own name (`unhealthy:radarr-4k`). Each
+clears with its all-clear: a ready app, a step that passes, the guard on. A put-back app
+clears when its update hold is gone: a release moved past the image, or `box rollback`
+replaced the hold. The API
 mounts the ConfigMap read-only and optional -- box creates it with the first condition,
 and the kubelet projects it when it appears -- re-reads it every five seconds, and puts
 it in the snapshot as `notices` (absent when nothing is open) and in one `notices`
