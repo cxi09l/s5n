@@ -179,7 +179,7 @@
       ],
       "properties": {
         "id": {
-          "description": "Stable while the condition lasts.",
+          "description": "Stable while the condition lasts: the event, and the app where it names one (unhealthy:radarr).",
           "type": "string"
         },
         "event": {
@@ -187,7 +187,7 @@
           "type": "string"
         },
         "text": {
-          "description": "The sentence box wrote, as the webhook carried it.",
+          "description": "The sentence box wrote for the webhook, without the box's name in front: the dashboard is the box. Plain text.",
           "type": "string"
         },
         "since": {
