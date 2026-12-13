@@ -3146,8 +3146,11 @@ for impl, key in (("QBittorrent", "qbittorrent"), ("Sabnzbd", "sabnzbd"), ("Nzbg
     if f.get("port") != port:
         problems.append(f"{impl}: port {f.get('port')!r}, want {port!r}")
     if impl in ("Transmission", "RTorrent"):
-        if f.get("category"):
-            problems.append(f"{impl}: category {f.get('category')!r}, want none beside a directory")
+        # Transmission takes the directory alone; rTorrent's category is a label set
+        # beside its directory, as each Arr's rTorrent client does.
+        want_cat = "prowlarr" if impl == "RTorrent" else None
+        if (f.get("category") or None) != want_cat:
+            problems.append(f"{impl}: category {f.get('category')!r}, want {want_cat!r}")
         if f.get("directory") != "/data/downloads/prowlarr":
             problems.append(f"{impl}: directory {f.get('directory')!r}, want /data/downloads/prowlarr")
     elif f.get("category") != "prowlarr":
