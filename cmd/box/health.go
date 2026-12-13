@@ -7,8 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/swizzin/s5n/internal/attention"
+	"github.com/swizzin/s5n/internal/attention/configmap"
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/hostconf"
+	"github.com/swizzin/s5n/internal/kube"
 	"github.com/swizzin/s5n/internal/notice"
 	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/say"
@@ -32,9 +37,18 @@ type healthRead struct {
 	// ConfigRoot holds snapshots: an app with a copy from the last step can be
 	// rolled back.
 	ConfigRoot string
+	// Attention is the dashboard's record of the same conditions; a recorder
+	// with nowhere to write records nothing.
+	Attention attention.Recorder
+	// Now is this wake's clock; zero is time.Now.
+	Now func() time.Time
 }
 
 func (h healthRead) report() say.Reporter { return say.Or(h.Out, nil) }
+
+// unhealthyID is the id an app's condition keeps while it lasts; a second
+// instance is its own app name (`unhealthy:radarr-4k`).
+const unhealthyID = "unhealthy:"
 
 // run reads, compares, posts and records; a failed check is one line, never a
 // failed wake.
@@ -53,12 +67,55 @@ func (h healthRead) run(ctx context.Context) {
 	for _, app := range notice.Flips(before, readings(now)) {
 		h.post(ctx, app, now[app], state)
 	}
+	h.record(ctx, now, state)
 	// Keep the reading even when posting failed, so the next wake does not report
 	// the flip again. LastCheck is untouched: this wake checked nothing.
 	state.Health = now
 	if err := h.State.Save(state); err != nil {
 		h.report().Warn(fmt.Sprintf("keeping what this wake saw of the apps: %v", err))
 	}
+}
+
+// record reconciles the dashboard's conditions from this reading, not from the
+// flips: a box's first wake and one that was already unhealthy when the record
+// landed both show their condition, and a ready or no-longer-listed app clears
+// its own.
+func (h healthRead) record(ctx context.Context, now map[string]update.AppHealth, state update.State) {
+	if h.Attention.Writer == nil {
+		return
+	}
+	at := h.now()
+	err := h.Attention.Apply(ctx, func(rec *attention.Record) {
+		for app, health := range now {
+			if health.Ready {
+				rec.Close(unhealthyID + app)
+				continue
+			}
+			command := h.command(app, state)
+			n := notice.Health(h.Options, app, false, health.Reason, command)
+			rec.Open(attention.Notice{ID: unhealthyID + app, Event: n.Event, Text: n.Bare, Command: command}, at)
+		}
+		for _, open := range rec.Notices() {
+			app, ok := strings.CutPrefix(open.ID, unhealthyID)
+			if !ok {
+				continue
+			}
+			if _, listed := now[app]; !listed {
+				rec.Close(open.ID)
+			}
+		}
+	})
+	if err != nil {
+		h.report().Warn("not recording what the dashboard shows: " + err.Error())
+	}
+}
+
+// now is this wake's clock.
+func (h healthRead) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
 }
 
 // post tells someone about one app's change.
@@ -149,7 +206,27 @@ func boxHealth(kc, namespace, configRoot string, out say.Reporter, conf hostconf
 		Options:    notice.Options{Box: domain, Seedbox: namespace},
 		Out:        out,
 		ConfigRoot: configRoot,
+		Attention:  recorderFor(kc, namespace, out),
 	}
+}
+
+// recorderFor is the dashboard's record on this box's cluster. A client that
+// cannot be built is one line: the webhook still says what happened, and the
+// banner is the half that is missing.
+func recorderFor(kc, namespace string, out say.Reporter) attention.Recorder {
+	cfg, err := kube.Config(kc)
+	if err == nil {
+		var cs *kubernetes.Clientset
+		if cs, err = kubernetes.NewForConfig(cfg); err == nil {
+			return attention.Recorder{Writer: configmap.Writer{
+				Client:    cs,
+				Namespace: namespace,
+				Name:      release.ReleaseName + "-attention",
+			}}
+		}
+	}
+	say.Or(out, nil).Warn("not recording what the dashboard shows: " + err.Error())
+	return attention.Recorder{}
 }
 
 // noticeFrom is update's report of an event as the body box posts.

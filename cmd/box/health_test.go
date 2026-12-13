@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/notice"
 	"github.com/swizzin/s5n/internal/say"
 	"github.com/swizzin/s5n/internal/snapshot"
@@ -252,5 +253,128 @@ func TestNoticeFromMapsEveryEvent(t *testing.T) {
 	})
 	if got.Text != "box.example.com: s5n 0.5.1 → 0.5.2 (sonarr 4.0.14 → 4.0.15)" {
 		t.Fatalf("updated notice = %q", got.Text)
+	}
+}
+
+// healthRecord is the box's attention record kept in the test: what is open, how
+// often it was written, and the failure a test wants.
+type healthRecord struct {
+	open  []attention.Notice
+	saves int
+	err   error
+}
+
+func (r *healthRecord) Load(context.Context) ([]attention.Notice, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.open, nil
+}
+
+func (r *healthRecord) Save(_ context.Context, notices []attention.Notice) error {
+	r.saves++
+	r.open = notices
+	return nil
+}
+
+func healthRecordHarness(t *testing.T, state *healthState, now map[string]update.AppHealth, rec *healthRecord) (healthRead, *bytes.Buffer) {
+	t.Helper()
+	receiver := newReceiver(t)
+	h, out := healthHarness(t, state, now, receiver)
+	h.Attention = attention.Recorder{Writer: rec}
+	h.Now = func() time.Time { return time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC) }
+	return h, out
+}
+
+// A box that was already unhealthy when this landed has no flip to post, and the
+// dashboard must still show it: the record reconciles from the reading.
+func TestAnAppThatWasAlreadyNotReadyIsStillRecorded(t *testing.T) {
+	state := &healthState{state: update.State{Health: map[string]update.AppHealth{
+		"sonarr": {Ready: true},
+		"radarr": {Ready: false, Reason: "restarting, 4 restarts"},
+	}}}
+	rec := &healthRecord{}
+	now := map[string]update.AppHealth{
+		"sonarr": {Ready: true},
+		"radarr": {Ready: false, Reason: "restarting, 4 restarts"},
+	}
+	h, _ := healthRecordHarness(t, state, now, rec)
+	h.run(context.Background())
+
+	if len(rec.open) != 1 {
+		t.Fatalf("the record holds %+v, want one condition", rec.open)
+	}
+	got := rec.open[0]
+	if got.ID != "unhealthy:radarr" || got.Event != notice.EventUnhealthy {
+		t.Errorf("recorded %+v, want unhealthy:radarr", got)
+	}
+	// The banner and the webhook say the same thing, so the record carries the
+	// notice's own sentence and command, without the box's name.
+	want := notice.Health(h.Options, "radarr", false, "restarting, 4 restarts", "box logs radarr")
+	if got.Text != want.Bare {
+		t.Errorf("text = %q, want the notice's sentence %q", got.Text, want.Bare)
+	}
+	if got.Command != want.Command {
+		t.Errorf("command = %q, want %q", got.Command, want.Command)
+	}
+	if !got.Since.Equal(time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("since = %s, want this wake's clock", got.Since)
+	}
+}
+
+// A reading clears what it does not confirm: the app is ready again, or the box
+// no longer runs it.
+func TestAReadyOrRemovedAppClearsItsCondition(t *testing.T) {
+	rec := &healthRecord{open: []attention.Notice{
+		{ID: "unhealthy:radarr", Event: "unhealthy", Text: "radarr is not ready", Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)},
+		{ID: "unhealthy:sonarr", Event: "unhealthy", Text: "sonarr is not ready", Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)},
+		{ID: "stopped", Event: "stopped", Text: "s5n 0.5.1 → 0.5.2 stopped", Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)},
+	}}
+	state := &healthState{}
+	now := map[string]update.AppHealth{"radarr": {Ready: true}}
+	h, _ := healthRecordHarness(t, state, now, rec)
+	h.run(context.Background())
+
+	if len(rec.open) != 1 || rec.open[0].ID != "stopped" {
+		t.Fatalf("the record holds %+v, want the stopped condition alone", rec.open)
+	}
+}
+
+// A condition does not move its start time every wake.
+func TestAnOpenConditionKeepsWhenItStarted(t *testing.T) {
+	since := time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)
+	rec := &healthRecord{open: []attention.Notice{{ID: "unhealthy:radarr", Event: "unhealthy", Text: "radarr is not ready", Since: since}}}
+	state := &healthState{}
+	now := map[string]update.AppHealth{"radarr": {Ready: false, Reason: "restarting"}}
+	h, _ := healthRecordHarness(t, state, now, rec)
+	h.run(context.Background())
+
+	if len(rec.open) != 1 || !rec.open[0].Since.Equal(since) {
+		t.Fatalf("the record holds %+v, want the same start time %s", rec.open, since)
+	}
+	if rec.saves != 1 {
+		t.Errorf("the record was written %d times, want one refresh", rec.saves)
+	}
+}
+
+// A record the cluster would not take is one line, and the wake's own work still
+// happened.
+func TestARecordThatCannotBeWrittenIsOneLine(t *testing.T) {
+	state := &healthState{}
+	var buf bytes.Buffer
+	h := healthRead{
+		Read: func(context.Context) (map[string]update.AppHealth, error) {
+			return map[string]update.AppHealth{"radarr": {Ready: false, Reason: "not ready"}}, nil
+		},
+		State:     state,
+		Attention: attention.Recorder{Writer: &healthRecord{err: errors.New("the cluster did not answer")}},
+		Out:       &say.Plain{W: &buf},
+	}
+	h.run(context.Background())
+	if !strings.Contains(buf.String(), "the cluster did not answer") {
+		t.Fatalf("output = %q, want one line about the record", buf.String())
+	}
+	if state.saves != 1 {
+		t.Errorf("a failed record write stopped the reading being kept (%d saves)", state.saves)
 	}
 }
