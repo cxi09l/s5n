@@ -2300,6 +2300,61 @@ PY
     echo "the dashboard's API cannot read these apps as up after $((tries * 5)) s: ${verdict}"
     fail=1
   fi
+
+  # ---- the attention record ---------------------------------------------------
+  # box creates <release>-attention with the box's first condition, so the pod
+  # started with the mount optional and no ConfigMap behind it. The kubelet projects
+  # it when it appears, and the API polls the file: a notice must reach the stream
+  # without a restart, and clearing it must reach the stream too.
+  local notice='[{"id":"stopped","event":"stopped","text":"e2e: this box needs a person","since":"2026-12-12T00:00:00Z"}]'
+  $K -n "$NS" create configmap s5n-attention --from-literal=notices.json="$notice" >/dev/null ||
+    { echo "the attention record could not be created"; fail=1; }
+  attention_wait "$WORK/dashboard-attention.txt" present "$jar" "$addr" "${ca_args[@]}"
+  [ "$ATTENTION" = ok ] || { echo "the dashboard's stream carried no notice after 150 s: ${ATTENTION}"; fail=1; }
+  [ "$ATTENTION" = ok ] && echo "  dashboard: a notice box wrote reached the stream"
+  $K -n "$NS" delete configmap s5n-attention --ignore-not-found >/dev/null || true
+  attention_wait "$WORK/dashboard-attention.txt" absent "$jar" "$addr" "${ca_args[@]}"
+  [ "$ATTENTION" = ok ] || { echo "the dashboard's stream kept a notice that cleared: ${ATTENTION}"; fail=1; }
+  [ "$ATTENTION" = ok ] && echo "  dashboard: the cleared record left the stream"
+}
+
+# attention_wait <file> <present|absent> <jar> <address> <curl args...>: poll the status
+# stream's snapshot until it carries the e2e's one notice, or stops carrying it. Up to
+# 150 s: the kubelet's ConfigMap sync period is the part box does not control, and the
+# verdict is left in ATTENTION.
+attention_wait() {
+  local file=$1 want=$2 jar=$3 addr=$4
+  shift 4
+  local tries=0
+  ATTENTION="no snapshot"
+  while :; do
+    curl -sS -N --max-time 2 -b "$jar" --resolve "${DOMAIN}:443:${addr}" "$@" \
+      -H 'Accept: text/event-stream' -H 'X-Requested-With: XMLHttpRequest' \
+      "https://${DOMAIN}/api/box/v1/status" >"$file" 2>"$WORK/dashboard.err" || true
+    ATTENTION=$(WANT="$want" python3 - "$file" <<'PY'
+import json
+import os
+import sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+snapshot = None
+for i, line in enumerate(lines):
+    if line == "event: snapshot" and i + 1 < len(lines) and lines[i + 1].startswith("data: "):
+        snapshot = json.loads(lines[i + 1][len("data: "):])
+        break
+if snapshot is None:
+    print("no snapshot")
+    sys.exit()
+ids = [n.get("id") for n in snapshot.get("notices") or []]
+want = os.environ["WANT"] == "present"
+print("ok" if ("stopped" in ids) == want else "the snapshot's notices are %r" % ids)
+PY
+)
+    [ "$ATTENTION" = ok ] && return 0
+    tries=$((tries + 1))
+    [ "$tries" -ge 30 ] && return 0
+    sleep 5
+  done
 }
 
 # ---- the one public page: an invite link ------------------------------------
