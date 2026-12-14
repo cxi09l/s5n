@@ -400,10 +400,31 @@ jobs:
             printf 'e2e=true\napps=\nplatform=true\ncells=true\n' >> "$GITHUB_OUTPUT"
             printf 'go=true\nlint=true\nshellcheck=true\nchart=true\nrehearsal=true\n' >> "$GITHUB_OUTPUT"
           }
+          # The base for develop: the newest push to develop whose whole ci run passed.
+          # A cancelled or failed run is not one, so its commits stay in the diff. A
+          # scoped or skipped run that passed is one: the merge push into main runs the
+          # full matrix, so a run that proved less is still a fair base.
+          develop_base() {
+            if ! base=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?branch=develop&event=push&status=success&per_page=1" \
+                  --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base" ]; then
+              echo "::warning::no green run on develop to diff against; running the e2e"
+              everything
+              exit 0
+            fi
+            echo "base: ${base}, develop's last green run" >&2
+          }
           mode=""
           base=""
           head=""
-          if [ -n "$REF_INPUT" ]; then
+          if [ "$REF_INPUT" = develop ]; then
+            # ci.yaml's test-develop, after a back-merge. Its push came from the
+            # release job's token, which starts no run, so develop's last green run is
+            # the tree before the merge, and the diff is what the release brought: its
+            # images and pins, scoped like any other develop push.
+            mode=e2e
+            head=$(git rev-parse HEAD)
+            develop_base
+          elif [ -n "$REF_INPUT" ]; then
             reason="a called run for another ref"
           elif [ "$EVENT_NAME" = pull_request ] && [ "$PR_BASE_REF" = develop ]; then
             mode=pr
@@ -412,17 +433,7 @@ jobs:
           elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/develop ]; then
             mode=e2e
             head=$HEAD
-            # The base: the newest push to develop whose whole ci run passed. A
-            # cancelled or failed run is not one, so its commits stay in the diff.
-            # A scoped or skipped run that passed is one: the merge push into main
-            # runs the full matrix, so a run that proved less is still a fair base.
-            if ! base=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?branch=develop&event=push&status=success&per_page=1" \
-                  --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base" ]; then
-              echo "::warning::no green run on develop to diff against; running the e2e"
-              everything
-              exit 0
-            fi
-            echo "base: ${base}, develop's last green run" >&2
+            develop_base
           elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/main ]; then
             # The release job's own question, asked before it runs: a push whose net
             # change since the last s5n-v* tag is the two release files is an automatic
