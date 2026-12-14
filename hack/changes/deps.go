@@ -13,7 +13,7 @@ import (
 
 // depFiles are Go module updates': go mod tidy writes them, and nothing an e2e runs is
 // asserted by them. The docs site's manifest is under site/, which decide passes over as
-// documentation, and Renovate's config is releasefiles.Inert.
+// unshipped (releasefiles.Unshipped), and Renovate's config is releasefiles.Inert.
 var depFiles = map[string]bool{"go.mod": true, "go.sum": true}
 
 // depPass is the dependency scan over a diff: each path's kind, the line the log carries

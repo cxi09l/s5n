@@ -68,7 +68,7 @@ func decideRange(changed []string, oldVariants, newVariants, oldPlatform, newPla
 	}
 	if len(other) > 0 {
 		sort.Strings(other)
-		return Decision{Reason: "changed since " + since + ": " + strings.Join(other, ", ") + " (an automatic release only moves " + variantsFile + " and " + platformFile + ", beside CI, docs and tests)"}, nil
+		return Decision{Reason: "changed since " + since + ": " + strings.Join(other, ", ") + " (an automatic release only moves " + variantsFile + " and " + platformFile + ", beside CI, docs, the website and tests)"}, nil
 	}
 	// Nothing moved that a release ships or an e2e asserts, and that is a known answer: the
 	// run that scopes the e2e reads it, where an empty range proves nothing.
