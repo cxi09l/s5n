@@ -132,13 +132,17 @@ jobs:
   #
   # After every release, so develop's e2e tests the images and pins users are
   # running. A conflict fails the job and names the files, having pushed
-  # nothing: the maintainer merges by hand.
+  # nothing: the maintainer merges by hand. Nobody reads main's runs, so a failed
+  # merge also opens one "Back-merge failed" issue (or comments on the open one);
+  # the next back-merge that pushes closes it. #332 and #335 failed unseen while
+  # develop had dropped the variants Renovate was bumping on main.
   backmerge:
     needs: [release, s5n-release]
     if: needs.release.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write # push the merge to develop
+      issues: write # report a failed merge where a person reads it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,6 +158,7 @@ jobs:
           if ! git merge --no-edit origin/main; then
             conflicted=$(git diff --name-only --diff-filter=U)
             git merge --abort || true
+            printf '%s\n' "$conflicted" > "$RUNNER_TEMP/conflicted"
             if [[ -n "$conflicted" ]]; then
               echo "::error::merging main into develop conflicts in: ${conflicted//$'\n'/, } -- nothing was pushed; merge by hand"
             else
@@ -162,6 +167,39 @@ jobs:
             exit 1
           fi
           git push origin develop
+      - name: report the merge
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OUTCOME: ${{ job.status }}
+          VERSION: ${{ needs.release.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Back-merge failed"
+          number=$(gh issue list -R "$REPO" --state open --label backmerge-failed \
+            --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          [[ $OUTCOME == cancelled ]] && exit 0
+          if [[ $OUTCOME == success ]]; then
+            [[ -z $number ]] && exit 0
+            gh issue close "$number" -R "$REPO" --comment "s5n-v$VERSION merged into develop: $RUN_URL"
+            exit 0
+          fi
+          files=""
+          if [[ -s $RUNNER_TEMP/conflicted ]]; then
+            files=$'\n\nConflicts in:'
+            while IFS= read -r f; do files+=$'\n- '"\`$f\`"; done < "$RUNNER_TEMP/conflicted"
+          fi
+          body="Merging main into develop after s5n-v$VERSION failed; nothing was pushed, so develop does not have this release's images or pins until main is merged into it by hand.$files"$'\n\n'"Run: $RUN_URL"
+          if [[ -n $number ]]; then
+            gh issue comment "$number" -R "$REPO" --body "$body"
+            exit 0
+          fi
+          # Creating the label fails once it exists, which is every run after the first.
+          gh label create backmerge-failed -R "$REPO" --color B60205 \
+            --description "main did not merge into develop after a release" >/dev/null 2>&1 || true
+          gh issue create -R "$REPO" --title "$title" --label backmerge-failed --body "$body"
 
   # A push made with GITHUB_TOKEN starts no workflow, so the merge above runs
   # nothing on develop by itself: this call is that run, on the branch the next
