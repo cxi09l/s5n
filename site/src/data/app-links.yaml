@@ -44,7 +44,7 @@ prowlarr:
   docs: "https://wiki.servarr.com/en/prowlarr"
 
 jackett:
-  home: "https://jackett.github.io/"
+  home: ""
   github: "https://github.com/Jackett/Jackett"
   docs: "https://github.com/Jackett/Jackett/wiki"
 
@@ -132,7 +132,7 @@ calibre-web:
 filebrowser:
   home: "https://filebrowserquantum.com/en/"
   github: "https://github.com/gtsteffaniak/filebrowser"
-  docs: https://filebrowserquantum.com/en/docs/"
+  docs: "https://filebrowserquantum.com/en/docs/"
 
 maintainerr:
   home: "https://maintainerr.info/"
@@ -142,7 +142,7 @@ maintainerr:
 netronome:
   home: "https://netrono.me/"
   github: "https://github.com/autobrr/netronome"
-  docs: "https://netrono.me/docs/"
+  docs: ""
 
 syncthing:
   home: "https://syncthing.net/"
