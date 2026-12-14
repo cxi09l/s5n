@@ -99,6 +99,20 @@ jobs:
           if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
       - run: go vet ./...
       - run: go test -race ./...
+      # The image is distroless and ships this one binary: the wiring Job and the init
+      # containers run it, and the dashboard's API server is `s5n api`. So it is the
+      # standard library and this module alone -- a Helm SDK or client-go import would
+      # ship a dependency the image cannot carry (AGENTS.md, "Boundaries") -- and
+      # `-deps` is transitive, so an import three packages down fails here too.
+      - name: cmd/s5n reaches nothing outside the standard library and this module
+        run: |
+          set -euo pipefail
+          outside=$(go list -deps ./cmd/s5n | grep -vE '^(github\.com/swizzin/s5n(/|$)|[^./]+(/|$))' || true)
+          if [ -n "$outside" ]; then
+            echo "cmd/s5n depends on packages outside the standard library and github.com/swizzin/s5n/:"
+            echo "$outside" | sed 's/^/  /'
+            exit 1
+          fi
       # The k0s checksums charts/s5n/platform.yaml pins are checked against the
       # release's own assets here: a Renovate k0s pull request bumps a version
       # it cannot write sums for, so its own branch gets them from
