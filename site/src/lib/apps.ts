@@ -39,7 +39,14 @@ const variants = parse(variantsRaw) as Record<string, Record<string, Variant>>;
 const values = (parse(valuesRaw) as { apps: Record<string, { port?: number; rewritePath?: boolean; urlBase?: string }> })
 	.apps;
 
-type Links = { home?: string; github?: string; docs?: string; lightIcon?: boolean };
+type Links = { home?: string; github?: string; docs?: string; lightIcon?: boolean; with?: Record<string, Links> };
+
+// An image an app's pod runs beside the app's own, named in variants.yaml under its own key
+// (the chart's workloads.yaml pulls it into that app's pod), and the platform's own images,
+// which no app page shows. Every key in variants.yaml is one of these or a catalog app.
+const companions: Record<string, string[]> = { rtorrent: ['rutorrent'] };
+const companionNames: Record<string, string> = { rutorrent: 'ruTorrent' };
+const platformImages = ['nginx', 'toolbox', 's5n'];
 const links = (parse(linksRaw) ?? {}) as Record<string, Links>;
 {
 	// The links file and the catalog name the same apps, so a new app gets an entry.
@@ -47,6 +54,21 @@ const links = (parse(linksRaw) ?? {}) as Record<string, Links>;
 	const noIcon = want.filter((n) => !(n in icons));
 	if (noIcon.length > 0) {
 		throw new Error(`site/src/assets/apps has no icon for ${noIcon.join(', ')}: add <app>.svg or .png`);
+	}
+	const owned = new Set([...want, ...Object.values(companions).flat(), ...platformImages]);
+	const loose = Object.keys(variants).filter((n) => !owned.has(n));
+	if (loose.length > 0) {
+		throw new Error(
+			`charts/s5n/variants.yaml has images no app page shows: ${loose.join(', ')}. ` +
+				`Add each to companions (beside the app whose pod runs it) or platformImages in site/src/lib/apps.ts`,
+		);
+	}
+	for (const [n, cs] of Object.entries(companions)) {
+		const extra = Object.keys(links[n]?.with ?? {}).filter((c) => !cs.includes(c));
+		const none = cs.filter((c) => !(c in (links[n]?.with ?? {})));
+		if (extra.length > 0 || none.length > 0) {
+			throw new Error(`site/src/data/app-links.yaml: ${n}'s with: must name exactly ${cs.join(', ')}`);
+		}
 	}
 	const missing = want.filter((n) => !(n in links));
 	const extra = Object.keys(links).filter((n) => !want.includes(n));
@@ -100,15 +122,36 @@ export type AppFacts = {
 	signIn: string;
 	calls: string[];
 	calledBy: string[];
-	image: string;
-	// The default variant's tag: the build the release pins and its e2e ran.
-	tag: string;
-	variants: string[];
+	images: AppImage[];
 	snapshot: string[];
 	links: AppLink[];
 	icon: ImageMetadata;
 	lightIcon: boolean;
 };
+
+// One image the app's pod runs: its default build (the one the release pins and its e2e ran)
+// and the names of the other builds a values file may choose.
+export type AppImage = { label: string; image: string; tag: string; others: string[] };
+
+function image(name: string): AppImage {
+	const v = variants[name] ?? {};
+	return {
+		label: displayNames[name] ?? companionNames[name] ?? name,
+		image: v.default?.repository ?? '',
+		tag: v.default?.tag ?? '',
+		others: Object.keys(v).filter((k) => k !== 'default'),
+	};
+}
+
+function upstream(l: Links, prefix: string): AppLink[] {
+	return (
+		[
+			{ kind: 'home', label: `${prefix}Home`, href: l.home ?? '' },
+			{ kind: 'source', label: `${prefix}${sourceLabel(l.github ?? '')}`, href: l.github ?? '' },
+			{ kind: 'docs', label: `${prefix}Docs`, href: l.docs ?? '' },
+		] as AppLink[]
+	).filter((x) => x.href !== '');
+}
 
 // One upstream link: what it is, for the icon, and what it says.
 export type AppLink = { kind: 'home' | 'source' | 'docs'; label: string; href: string };
@@ -146,7 +189,6 @@ export function app(name: string): AppFacts {
 	if (c.login === 'own') signIn = 'own accounts';
 	else if (c.oidc) signIn = 'OIDC (Authelia)';
 	const l = links[name] ?? {};
-	const appVariants = variants[name] ?? {};
 	return {
 		name,
 		displayName: displayNames[name] ?? name,
@@ -157,17 +199,13 @@ export function app(name: string): AppFacts {
 		signIn,
 		calls: c.calls ?? [],
 		calledBy: Object.keys(catalog).filter((other) => (catalog[other].calls ?? []).includes(name)),
-		image: appVariants.default?.repository ?? '',
-		tag: appVariants.default?.tag ?? '',
-		variants: Object.keys(appVariants),
+		images: [name, ...(companions[name] ?? [])].map(image),
 		snapshot: c.snapshot ?? [],
-		links: (
-			[
-				{ kind: 'home', label: 'Home', href: l.home ?? '' },
-				{ kind: 'source', label: sourceLabel(l.github ?? ''), href: l.github ?? '' },
-				{ kind: 'docs', label: 'Docs', href: l.docs ?? '' },
-			] as AppLink[]
-		).filter((x) => x.href !== ''),
+		// A companion's links follow the app's, each named for the project it belongs to.
+		links: [
+			...upstream(l, ''),
+			...(companions[name] ?? []).flatMap((c) => upstream(l.with?.[c] ?? {}, `${companionNames[c] ?? c} `)),
+		],
 		icon: icons[name],
 		lightIcon: l.lightIcon === true,
 	};
