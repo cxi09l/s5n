@@ -9,13 +9,6 @@
 # resolves called workflows before evaluating any `if:`, so a workflow that called itself
 # would recurse to the depth limit.
 #
-# overlay-ref is how an image-bump pull request is tested by the tree it lands on:
-# ci.yaml checks out develop here and merges the pull request's own two files into
-# it, as a back-merge would. The file list is hack/internal/releasefiles' (`release
-# overlay`, the same set `decide` releases on), so a file added to it is merged
-# without a second list here. Every job that reads the chart, its images or its pins
-# runs the overlay; `changes` does not, because it reads no file the overlay touches.
-#
 # Actions are pinned by commit; the comment names the tag the commit belongs to.
 name: test
 
@@ -24,11 +17,6 @@ on:
     inputs:
       ref:
         description: "the ref to test; empty tests the commit that triggered the caller"
-        required: false
-        type: string
-        default: ""
-      overlay-ref:
-        description: "a commit whose release files are laid over the ref before testing (an image-bump pull request, tested against develop)"
         required: false
         type: string
         default: ""
@@ -100,9 +88,6 @@ jobs:
           path: ~/.cache/go-build
           key: go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # A requirement nobody chose: `-diff` prints what tidy would change and
       # exits non-zero, writing nothing. Renovate edits go.mod without the
       # imports a new module path needs, so this is where such a pull request fails.
@@ -148,9 +133,6 @@ jobs:
           path: ~/.cache/go-build
           key: go-lint-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-lint-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
@@ -217,9 +199,6 @@ jobs:
           echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
           mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tgz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tgz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       - run: hack/validate-chart.sh "${{ matrix.kubernetes }}"
       # The same checks after Renovate's next patch of every image: a check that restates
       # a shipped tag or digest fails here, on the pull request that adds it, rather than
@@ -268,9 +247,6 @@ jobs:
           echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
           mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tgz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tgz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       - run: hack/release-rehearsal.sh
 
   # ---- whether an e2e is worth a runner, and which apps it proves -------------
@@ -387,7 +363,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.sha }}
           REF_INPUT: ${{ inputs.ref }}
-          OVERLAY_REF: ${{ inputs.overlay-ref }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -556,9 +531,6 @@ jobs:
           echo "${KIND_SHA256}  $HOME/.local/bin/kind" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kind"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
@@ -641,9 +613,6 @@ jobs:
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: nft is on the runner
         run: command -v nft >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables; }
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # box runs as root and builds itself first; the caches are the runner user's, so root
       # is given them instead of compiling client-go and the Helm SDK from zero.
       - run: sudo env GITHUB_ACTIONS=true PATH="$PATH" GOCACHE="$HOME/.cache/go-build" GOMODCACHE="$HOME/go/pkg/mod" hack/e2e-k0s.sh
@@ -771,9 +740,6 @@ jobs:
           echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kubectl"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
@@ -911,9 +877,6 @@ jobs:
           echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kubectl"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # The same runner's AppArmor profile e2e-box unloads: the transmission cell's
       # daemon is the one /usr/bin/transmission-daemon profile denies.
       - name: unload the runner's own transmission-daemon AppArmor profile
@@ -1038,9 +1001,6 @@ jobs:
           echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kubectl"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # The same runner's AppArmor profile e2e-box unloads: the torrent group runs the
       # daemon, and /usr/bin/transmission-daemon's profile denies it /config.
       - name: unload the runner's own transmission-daemon AppArmor profile
