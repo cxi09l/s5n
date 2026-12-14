@@ -717,8 +717,8 @@ tls:
   issuer: letsencrypt
 
 dashboard:
-  # The API bento reads, proved below behind the login. The page itself has no
-  # published image, so only the API's Deployment renders.
+  # One pod serves the page at / and the API whose status it shows, proved below
+  # behind the login.
   enabled: true
 EOF
 fi
@@ -2119,11 +2119,11 @@ PYNAVREST
   fi
 }
 
-# ---- the dashboard: the API bento reads -------------------------------------
-# The page itself is bento's, and its image is not published yet; the API it reads is
-# this box's and answers from memory. Every enabled app is in the list, the Service each
-# status comes from is not, and the whole thing is behind the box's login like every app
-# path: a viewer with no session gets the portal.
+# ---- the dashboard: one pod serving the page and the API ----------------------
+# The page is bento's build, baked into the s5n image; the API it reads is this
+# box's and answers from memory. Every enabled app is in the list, the Service each
+# status comes from is not, and the page and the API are behind the box's login like
+# every app path: a viewer with no session gets the portal.
 #
 # assert_dashboard <address> <ca-file|->.
 assert_dashboard() {
@@ -2132,7 +2132,7 @@ assert_dashboard() {
   [ "$ca" = - ] && ca_args=(-k)
   local jar="$WORK/dashboard-jar.txt"
   local hdrs="$WORK/dashboard-headers.txt"
-  local code location etag
+  local code location etag cache asset
   rm -f "$jar"
 
   : >"$hdrs"
@@ -2148,10 +2148,75 @@ assert_dashboard() {
     *) echo "the dashboard's API sent the browser to ${location}, not the portal"; fail=1 ;;
   esac
 
+  # The page is the box's front door, and the login is in front of it too.
+  : >"$hdrs"
+  code=$(curl -sS -o /dev/null -D "$hdrs" -w '%{http_code}' -H 'Accept: text/html' \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" "https://${DOMAIN}/" \
+    2>"$WORK/dashboard.err" || true)
+  location=$(sed -n 's/^[Ll]ocation: *//p' "$hdrs" | tr -d '\r' | head -1)
+  echo "  dashboard: / with no cookie: ${code} -> ${location%%\?*}"
+  [ "$code" = 302 ] ||
+    { echo "the dashboard's page answered ${code} with no session: it is not behind the login"; fail=1; }
+  case "$location" in
+    "https://${DOMAIN}/auth/"*) : ;;
+    *) echo "the dashboard's page sent the browser to ${location}, not the portal"; fail=1 ;;
+  esac
+
   portal_login "$jar" "$LOGIN" "$AUTHELIA_PASSWORD" "https://${DOMAIN}/api/box/v1/apps" "$addr" "$ca"
   echo "  dashboard: POST /auth/api/firstfactor: ${PORTAL_CODE}"
   [ "$PORTAL_CODE" = 200 ] ||
     { echo "the portal refused the box's own account (${PORTAL_CODE})"; fail=1; }
+
+  # The page is the API pod's own files: the shell at /, a client route the build
+  # has no file for falling back to it, and a hashed asset the browser may keep for
+  # a year. Its cache headers are what prove the pod served it.
+  code=$(curl -sS -D "$hdrs" -o "$WORK/dashboard-index.html" -w '%{http_code}' -b "$jar" \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" -H 'Accept: text/html' \
+    "https://${DOMAIN}/" 2>"$WORK/dashboard.err" || true)
+  echo "  dashboard: GET / with that session: ${code}"
+  [ "$code" = 200 ] ||
+    { echo "the dashboard's page answered ${code} to a signed-in request"; fail=1; }
+  grep -q '<title>s5n' "$WORK/dashboard-index.html" ||
+    { echo "the dashboard's page is not the box's shell: $(head -c 120 "$WORK/dashboard-index.html")"; fail=1; }
+  cache=$(sed -n 's/^[Cc]ache-[Cc]ontrol: *//p' "$hdrs" | tr -d '\r' | head -1)
+  case "$cache" in
+    no-cache*) : ;;
+    *) echo "the shell's Cache-Control is '${cache}': a deploy would not be picked up"; fail=1 ;;
+  esac
+
+  code=$(curl -sS -o "$WORK/dashboard-client-route.html" -w '%{http_code}' -b "$jar" \
+    --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" -H 'Accept: text/html' \
+    "https://${DOMAIN}/apps/no-such-page" 2>"$WORK/dashboard.err" || true)
+  echo "  dashboard: GET a client route with that session: ${code}"
+  [ "$code" = 200 ] || { echo "the dashboard answered ${code} to a client route"; fail=1; }
+  grep -q '<title>s5n' "$WORK/dashboard-client-route.html" ||
+    { echo "a path the build has no file for did not fall back to the shell"; fail=1; }
+
+  asset=$(python3 - "$WORK/dashboard-index.html" <<'PY'
+import re
+import sys
+
+html = open(sys.argv[1], encoding="utf-8").read()
+found = re.search(r"/_app/immutable/[^\"']+", html)
+print(found.group(0) if found else "")
+PY
+)
+  if [ -z "$asset" ]; then
+    echo "the dashboard's shell names no hashed asset, so nothing proves its caching"
+    fail=1
+  else
+    : >"$hdrs"
+    code=$(curl -sS -D "$hdrs" -o /dev/null -w '%{http_code}' -b "$jar" \
+      --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" "https://${DOMAIN}${asset}" \
+      2>"$WORK/dashboard.err" || true)
+    cache=$(sed -n 's/^[Cc]ache-[Cc]ontrol: *//p' "$hdrs" | tr -d '\r' | head -1)
+    echo "  dashboard: ${asset}: ${code} with Cache-Control '${cache}'"
+    [ "$code" = 200 ] || { echo "the shell's hashed asset answered ${code}"; fail=1; }
+    case "$cache" in
+      *immutable*max-age=31536000*) : ;;
+      *) echo "a hashed asset's Cache-Control is '${cache}', not immutable for a year"; fail=1 ;;
+    esac
+  fi
 
   : >"$hdrs"
   code=$(curl -sS -D "$hdrs" -o "$WORK/dashboard-apps.json" -w '%{http_code}' -b "$jar" \
@@ -3899,8 +3964,8 @@ PY
   # credential.
   log "the front door: signed in, an app under its prefix, and a header the edge ignores"
   assert_front_door "$gw_addr" "$WORK/pebble-root.pem"
-  # ---- the dashboard: the API the page reads --------------------------------
-  log "the dashboard: its app list and its status behind the login"
+  # ---- the dashboard: the page and the API it reads -------------------------
+  log "the dashboard: the page and its app list behind the login"
   assert_dashboard "$gw_addr" "$WORK/pebble-root.pem"
   # ---- the one public page ---------------------------------------------------
   log "jfa-go: its admin page behind the login, its invite links public"
