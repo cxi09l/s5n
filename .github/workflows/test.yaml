@@ -268,10 +268,19 @@ jobs:
   # A change that names the apps it touches runs those apps' cells and the groups
   # that wire them, and skips the platform scenarios unless a path outside that
   # allowlist changed too. `apps` is the selection the two matrix jobs filter by,
-  # `platform` is whether e2e-box and e2e-k0s run, and `cells` is whether the app
-  # cells and groups run at all; an empty `apps` is every app. hack/changes owns the
-  # allowlist and prints its reasoning, one line per changed path, so a review reads
-  # why a run was scoped.
+  # `platform` is whether e2e-box and e2e-k0s run, `scenarios` is which of e2e-box's
+  # scenarios run and `cells` is whether the app cells and groups run at all; an
+  # empty `apps` is every app and an empty `scenarios` is every scenario.
+  # hack/changes owns the allowlist and prints its reasoning, one line per changed
+  # path, so a review reads why a run was scoped.
+  #
+  # The dashboard API's own paths are the one surface that names its scenario: its
+  # package, `cmd/s5n/api.go` and that command's test, one version of its contract,
+  # and the chart's dashboard template and values. Only e2e-box's fresh scenario
+  # signs in and reads the page's API, so a diff of those alone runs fresh and no app
+  # cell. e2e-kind still runs, as it does for every e2e: it is the all-apps smoke and
+  # never calls the API. e2e-k0s does not, because it installs a host and no one
+  # scenario speaks for that.
   #
   # An image bump's pull request into main is scoped by the bump: this run, on
   # main's merge ref (the tree the merge pushes and the release ships), runs a moved
@@ -342,6 +351,7 @@ jobs:
       e2e: ${{ steps.changes.outputs.e2e }}
       apps: ${{ steps.changes.outputs.apps }}
       platform: ${{ steps.changes.outputs.platform }}
+      scenarios: ${{ steps.changes.outputs.scenarios }}
       cells: ${{ steps.changes.outputs.cells }}
       go: ${{ steps.changes.outputs.go }}
       lint: ${{ steps.changes.outputs.lint }}
@@ -372,7 +382,7 @@ jobs:
           set -euo pipefail
           # Every way of not knowing answers "every app": one KEY=VALUE line per output.
           everything() {
-            printf 'e2e=true\napps=\nplatform=true\ncells=true\n' >> "$GITHUB_OUTPUT"
+            printf 'e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n' >> "$GITHUB_OUTPUT"
             printf 'go=true\nlint=true\nshellcheck=true\nchart=true\nrehearsal=true\n' >> "$GITHUB_OUTPUT"
           }
           # The base for develop: the newest push to develop whose whole ci run passed.
@@ -430,7 +440,7 @@ jobs:
               # Since the last tag main took only files that ship nothing and that no
               # e2e asserts: there is nothing to scope, and the release job refuses too.
               echo "only inert files changed since the last tag: nothing a test reads moved" >&2
-              printf 'e2e=false\napps=\nplatform=false\ncells=false\n' >> "$GITHUB_OUTPUT"
+              printf 'e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n' >> "$GITHUB_OUTPUT"
               printf 'go=false\nlint=false\nshellcheck=false\nchart=false\nrehearsal=false\n' >> "$GITHUB_OUTPUT"
               exit 0
             elif [ "$released" = true ]; then
@@ -562,9 +572,13 @@ jobs:
   # Each timeout is twice the slowest green job time with both hop legs, rounded up to five
   # minutes, and covers the checkout, the tool installs, the cold k0s boot, the s5n image
   # build and the hops: amd64 4.6 min + 2 for the image -> 15, arm64 4.2 + 2 -> 15.
+  #
+  # A selection that names its e2e-box scenarios leaves this job out: a scenario is an
+  # e2e-box word, and the rule that named one has said what the change needs, which is no
+  # host install. `scenarios` is empty unless a rule named one, and that is the condition.
   e2e-k0s:
     needs: [changes]
-    if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true'
+    if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true' && needs.changes.outputs.scenarios == ''
     name: e2e-k0s (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -642,6 +656,11 @@ jobs:
   # on the cluster before box runs, and a maintainer wants every verdict
   # from one push.
   #
+  # A run scoped to one surface names its scenarios, and the rows below are filtered by
+  # that selection before this job starts: `strategy.matrix` cannot run a program and a
+  # job's `if:` is answered before the matrix expands, so the filter is the small job
+  # above, as the app cells' is. An empty `scenarios` is every scenario.
+  #
   # Each timeout is twice the scenario's observed time rounded up, and covers
   # the checkout, the tool installs and the cluster it builds before asserting:
   # fresh 10.3 min -> 25, jellyfin 3.2 -> 20 (six apps: the platform layer, the
@@ -663,32 +682,56 @@ jobs:
   # platform layer and one install, then the steps a published box's update takes:
   # the whole stack moving under it, after the charts are mirrored and the
   # published binary downloaded).
-  e2e-box:
+  e2e-scenarios:
     needs: [changes]
+    if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.scenarios.outputs.matrix }}
+    steps:
+      - id: scenarios
+        name: the scenarios, and their timeouts
+        env:
+          SCENARIOS: ${{ needs.changes.outputs.scenarios }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > scenarios.json
+          import json, os, sys
+          rows = [
+              ("fresh", 25),
+              ("jellyfin", 20),
+              ("preinstalled", 25),
+              ("foreign-gateway", 15),
+              ("update", 25),
+              ("upgrade", 15),
+              ("migrate", 30),
+              ("migrate-keep", 30),
+              ("migrate-home", 25),
+          ]
+          named = set(os.environ["SCENARIOS"].split())
+          unknown = named - {name for name, _ in rows}
+          if unknown:
+              sys.exit("no such scenario: " + " ".join(sorted(unknown)))
+          chosen = [{"scenario": n, "timeout": t} for n, t in rows if not named or n in named]
+          if not chosen:
+              sys.exit("the selection named no scenario")
+          print(json.dumps({"include": chosen}))
+          PY
+          {
+            echo 'matrix<<EOF'
+            cat scenarios.json
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+          python3 -c 'import json; s=json.load(open("scenarios.json"))["include"]; print(len(s), "scenarios:", "; ".join(e["scenario"] for e in s))'
+
+  e2e-box:
+    needs: [changes, e2e-scenarios]
     if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true'
     name: e2e-box (${{ matrix.scenario }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - scenario: fresh
-            timeout: 25
-          - scenario: jellyfin
-            timeout: 20
-          - scenario: preinstalled
-            timeout: 25
-          - scenario: foreign-gateway
-            timeout: 15
-          - scenario: update
-            timeout: 25
-          - scenario: upgrade
-            timeout: 15
-          - scenario: migrate
-            timeout: 30
-          - scenario: migrate-keep
-            timeout: 30
-          - scenario: migrate-home
-            timeout: 25
+      matrix: ${{ fromJSON(needs.e2e-scenarios.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
     steps:

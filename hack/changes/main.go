@@ -114,15 +114,17 @@ func verdictCmd(args []string, mode func(base, head string) (Verdict, error)) er
 }
 
 // verdictLine is the line, or lines, the workflow appends to $GITHUB_OUTPUT. An empty
-// `apps` is every app: it is what the matrices read as "no filter", and `cells` is what
-// says whether they run at all. A job's own line is false only when this change cannot
-// reach it, and an absent line runs the job.
+// `apps` is every app and an empty `scenarios` is every scenario: that is what the
+// matrices read as "no filter", and `cells` is what says whether the app cells run at
+// all. A job's own line is false only when this change cannot reach it, and an absent
+// line runs the job.
 func verdictLine(v Verdict) string {
 	apps := ""
 	if v.Run && !v.All {
 		apps = strings.Join(v.Apps, " ")
 	}
-	return fmt.Sprintf("e2e=%t\napps=%s\nplatform=%t\ncells=%t\n", v.Run, apps, v.Platform, v.Cells) + jobsLine(v.Jobs)
+	return fmt.Sprintf("e2e=%t\napps=%s\nplatform=%t\nscenarios=%s\ncells=%t\n",
+		v.Run, apps, v.Platform, strings.Join(v.Scenarios, " "), v.Cells) + jobsLine(v.Jobs)
 }
 
 // jobsLine is the five cheap jobs' lines, which `changes jobs` prints alone for the two
