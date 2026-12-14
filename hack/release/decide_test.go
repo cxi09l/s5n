@@ -144,6 +144,16 @@ func TestDecideRange(t *testing.T) {
 			reasonIn: []string{"passed over", "hack/validate-chart.sh", ".github/workflows/ci.yaml", "internal/box/box_test.go"},
 		},
 		{
+			// The website deploys from main, so a page fixed between cuts lands there
+			// on its own; no artifact a release publishes is built from site/.
+			name:    "a page of the website beside a digest bump still releases",
+			changed: []string{"site/src/data/app-links.yaml", variantsFile},
+			oldV:    variants, newV: variantsYAML("5.0.0.2907", hex64("b")),
+			oldP: platform, newP: platform,
+			prev: "0.2.0", release: true, version: "0.2.1",
+			reasonIn: []string{"passed over", "site/src/data/app-links.yaml"},
+		},
+		{
 			name:    "a CI fix alone moves nothing a release ships, and is not inert",
 			changed: []string{"hack/validate-chart.sh"},
 			oldV:    variants, newV: variants,
