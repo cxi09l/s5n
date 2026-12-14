@@ -267,9 +267,7 @@ func TestWatchReloadsAndLogsOneLinePerBadFile(t *testing.T) {
 		})
 		close(done)
 	}()
-	if err := os.WriteFile(path, []byte(strings.Replace(goodConfig, `"Plex"`, `"Plex 2"`, 1)), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	swapFile(t, path, strings.Replace(goodConfig, `"Plex"`, `"Plex 2"`, 1))
 	select {
 	case ev := <-seen:
 		if ev.apps != 3 {
@@ -278,15 +276,7 @@ func TestWatchReloadsAndLogsOneLinePerBadFile(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a changed config reached no reload")
 	}
-	// Swapped in one step, as a ConfigMap's symlink is: a reader that catches a truncating
-	// write sees two changes, an empty file and then the bytes.
-	bad := path + ".bad"
-	if err := os.WriteFile(bad, []byte("not json"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if err := os.Rename(bad, path); err != nil {
-		t.Fatalf("swap: %v", err)
-	}
+	swapFile(t, path, "not json")
 	deadline := time.After(5 * time.Second)
 	for len(log.all()) == 0 {
 		select {
@@ -327,5 +317,18 @@ func TestSnapshotIDsAreTheConfigsOrder(t *testing.T) {
 	got := strings.Join(snap.IDs(), ",")
 	if got != "sonarr,sonarr-4k,plex" {
 		t.Fatalf("ids = %s, want the config's order", got)
+	}
+}
+
+// swapFile replaces path's bytes in one step, as the kubelet swaps a ConfigMap's symlink: a
+// watcher that ticks during a truncating write would read an empty file first and log it.
+func swapFile(t *testing.T, path, data string) {
+	t.Helper()
+	next := path + ".next"
+	if err := os.WriteFile(next, []byte(data), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatalf("swap: %v", err)
 	}
 }
