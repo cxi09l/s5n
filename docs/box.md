@@ -2662,10 +2662,10 @@ locked, and box never pretends a hand edit stuck.
 
 A box has a front page: a launcher for the apps it runs, served at `/` behind the
 box's one login. The page is bento (`github.com/swizzin/bento`); the data it shows comes
-from a read-only API the release runs beside it, under `/api/box/v1/`.
+from the read-only API under `/api/box/v1/`, and the same pod serves both.
 
-The API is fast because there is nothing to do: every answer is memory the process
-already holds.
+The API is fast because there is next to nothing to do: every answer is memory the
+process already holds, and the page is files in the image.
 
 - `apps` writes the app list as bytes serialised once, when the config file was read,
   with its gzip copy and an ETag: a viewer that has the bytes asks with
@@ -2723,10 +2723,17 @@ types from it. The API's ServiceAccount has a Role that grants `get`, `list` and
 egress is the API server's own addresses on 443 and 6443 -- no DNS, because Kubernetes
 names the server to it by address, and no app's port.
 
-The block is `dashboard:` in the chart's values: `enabled`, `api.resources`, and
-`bento.image`, whose tag is empty until an image is published -- a release with
-`dashboard.enabled` on and no tag serves the API alone. nginx serving the page is one
-pod, read-only, with only `/tmp` writable.
+The page's built files are part of the s5n image: the Dockerfile copies them from the
+bento release it pins, so a bento release ships with the next s5n release and a box runs
+one pod for its dashboard. `s5n api` serves every path outside `/api/box/` from them,
+with the caching a hashed build needs: a file under `/_app/immutable/` is cached for a
+year because its name is its hash, and a missing one is a `404`; everything else is
+re-checked on every load, the manifest with its own type; and a path the build has no
+file for falls back to the shell the client router renders from. No directory is ever
+listed, and no path reaches outside the page's directory.
+
+The block is `dashboard:` in the chart's values: `enabled` and `api.resources`. Nothing
+names the page's image, because it is not its own workload.
 
 ## status and doctor (proposed; doctor planned)
 
