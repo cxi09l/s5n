@@ -1419,21 +1419,15 @@ switch in the repo: disabling the workflow in GitHub is the kill switch. Nothing
 released without a previous `s5n-v*` tag to build on, and nothing is published from a
 push to `develop`.
 
-A pull request that only bumps those files is tested by the tree it lands on. Renovate
-opens them against `main`, and a pull request otherwise runs the tests of the branch it
-targets: `main`'s, which lag `develop`'s between releases -- Tautulli 2.19.1 passed
-`main`'s suite and broke on `develop`'s that way. So a pull request into `main` whose
-whole change is `variants.yaml`, `platform.yaml` or Renovate's config also runs
-`develop`'s suite with its own change to those two files merged into `develop`'s (a
-three-way merge, as a back-merge would make it), and a failure there fails the pull
-request. Renovate's config is inert: beside a bump it is passed over, and alone it leaves
-the scoped run nothing to prove, so that call runs the rest of the suite and no e2e.
-`main`'s own suite runs it and no e2e in either case. The
-set is `release images`, which reads the same files `decide` releases on, never a second
-list in the workflow; `release overlay` merges them, and refuses a bump that would
-conflict with `develop`. Any other pull request runs what
-it always ran. The check is a job like the rest, so a run cancelled by hand or a
-branch protection rule that does not require it leaves the bump as untested as before.
+A pull request that only bumps those files is tested by the tree it lands on: Renovate
+opens them against `main`, and the run scopes itself by the bump's diff on `main`'s merge
+ref (a moved image runs that app's shard and groups, a moved pin the platform scenarios).
+That is the tree the merge pushes and the release publishes, so a bump that needs code
+`main` lacks fails before it merges. A bump `develop`'s tree would break (Tautulli 2.19.1)
+is caught after it ships: the back-merge's `test-develop` call and `develop`'s next push
+run it, and the next release is cut from `develop`. A back-merge that conflicts pushes
+nothing and opens a "Back-merge failed" issue naming the files (or comments on the open
+one); a maintainer merges by hand, and the next back-merge that pushes closes the issue.
 
 What makes this safe is the e2e first: a bump that breaks on a clean box never becomes
 a release. What the e2e can't see is one box's own data meeting a new image, and that
