@@ -5,6 +5,8 @@
 #   home:   the project's own site
 #   github: its source repository
 #   docs:   its documentation
+#   with:   an image the app's pod runs beside its own (companions in src/lib/apps.ts),
+#           by its variants.yaml key, with its own home, github and docs
 #   lightIcon: true when the app's icon (src/assets/apps) is drawn in light colours, so the
 #              light theme sets it on an ink tile
 
@@ -22,6 +24,10 @@ rtorrent:
   home: "https://rakshasa.github.io/rtorrent/"
   github: "https://github.com/rakshasa/rtorrent"
   docs: "https://github.com/rakshasa/rtorrent/wiki"
+  with:
+    rutorrent:
+      github: "https://github.com/Novik/ruTorrent"
+      docs: "https://github.com/Novik/ruTorrent/wiki"
 
 deluge:
   home: "https://deluge-torrent.org/"

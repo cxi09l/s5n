@@ -59,10 +59,21 @@ const files = a.snapshot.map((f) => f.slice(prefix.length)).join('\n');
 			</td>
 		</tr>
 		<tr>
-			<th scope="row">Image</th>
+			<th scope="row">{a.images.length > 1 ? 'Images' : 'Image'}</th>
 			<td>
-				<code>{a.tag ? `${a.image}:${a.tag}` : a.image}</code>
-				{a.variants.length > 1 && <> + {a.variants.length - 1} variants</>}
+				{
+					a.images.map((i) => (
+						<div class="image">
+							{a.images.length > 1 && <span class="image-label">{i.label}</span>}
+							<code>{i.tag ? `${i.image}:${i.tag}` : i.image}</code>
+							{i.others.length > 0 && (
+								<span class="others">
+									{' '}also {i.others.map((o, n) => <>{n > 0 && ', '}<code>{o}</code></>)}
+								</span>
+							)}
+						</div>
+					))
+				}
 			</td>
 		</tr>
 		<tr class="files-head">
@@ -113,6 +124,17 @@ const files = a.snapshot.map((f) => f.slice(prefix.length)).join('\n');
 	}
 	.app-facts tr.files td {
 		overflow: hidden;
+	}
+	.app-facts .image + .image {
+		margin-top: 0.35rem;
+	}
+	.app-facts .image-label {
+		display: block;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-sm);
+	}
+	.app-facts .others {
+		color: var(--sl-color-gray-3);
 	}
 	.app-facts .yes {
 		color: var(--sl-color-text-accent);
