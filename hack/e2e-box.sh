@@ -3495,12 +3495,23 @@ if cfg.get("username") or cfg.get("password"):
 sys.exit(0 if ok else 1)
 PYPBH
 
-  # The old path is gone: no route, so the box's own host answers 404 there.
-  old_path=$(curl -sS -o /dev/null -w '%{http_code}' \
-    --resolve "${DOMAIN}:443:${gw_addr}" --cacert "$WORK/pebble-root.pem" \
-    "https://${DOMAIN}/seerr/" 2>/dev/null || true)
-  echo "  GET https://${DOMAIN}/seerr/ (the old path): ${old_path}"
-  [ "$old_path" = 404 ] || { echo "/seerr still answers ${old_path}: a path route was left behind"; fail=1; }
+  # The old path is gone: no route matches it. Its status code cannot say so, because the
+  # dashboard's page takes what no app's route claims, so /seerr/ reaches the login like
+  # any other path of the page.
+  $K -n "$NS" get httproute -o json | python3 -c '
+import json, sys
+left = []
+for r in json.load(sys.stdin).get("items", []):
+    for rule in r["spec"].get("rules") or []:
+        for m in rule.get("matches") or []:
+            v = (m.get("path") or {}).get("value", "")
+            if v == "/seerr" or v.startswith("/seerr/"):
+                left.append("%s %s" % (r["metadata"]["name"], v))
+if left:
+    print("/seerr still has a path route: " + ", ".join(left))
+    sys.exit(1)
+print("  the old path /seerr: no HTTPRoute matches it")
+' || { echo "a /seerr path route was left behind"; fail=1; }
   # The card says nothing about missing records: every name answered here.
   if grep -qE "add a DNS record for" "$WORK/bootstrap1.txt"; then
     echo "configure printed the no-DNS card row on a host whose names all resolve"

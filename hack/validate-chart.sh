@@ -1438,27 +1438,43 @@ PY
 echo "== apps.<app>.route: wiring.json carries the printed apps' state, false only where the Gateway publishes none"
 
 # The dashboard is off by default, so the default render carries none of it. On, it is one
-# ConfigMap, the API's Deployment and Service under its own ServiceAccount, a route whose
-# API rule has no request timeout (the status stream is one connection) and the API's own
-# policy. The API reads each app's status from its Service's EndpointSlices, so its Role is
-# endpointslices get/list/watch and nothing else, no app's policy admits it, and its only
-# egress is the API server. Its list is the box's own apps, each naming its Service and the
-# tag the chart deploys; bento renders only with a tag.
+# ConfigMap, one Deployment and Service under the API's own ServiceAccount, a route whose
+# API rule has no request timeout (the status stream is one connection) and whose page rule
+# goes to the same Service, and the API's own policy. The API reads each app's status from
+# its Service's EndpointSlices, so its Role is endpointslices get/list/watch and nothing
+# else, no app's policy admits it, and its only egress is the API server. The page's files
+# are in the s5n image, so the one pod serves them.
 if grep -qi dashboard <<<"$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml)"; then
   echo "the default render carries the dashboard: it is off by default"; exit 1
 fi
 dash=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
   --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32')
 for want in 'name: t-dashboard-api' 'value: /api/box/' 'request: 0s' \
-            's5n.io/role: dashboard-api' 's5n.io/role: dashboard-bento' \
+            's5n.io/role: dashboard-api' \
             'automountServiceAccountToken: true' 'serviceAccountName: t-dashboard-api' \
             'apiGroups: ["discovery.k8s.io"]' '"theme": "s5n"'; do
   grep -qF -- "$want" <<<"$dash" || { echo "the dashboard render has no ${want}"; exit 1; }
 done
-if grep -q 's5n.io/role: dashboard-bento' <<<"$(helm template t charts/s5n -n seedbox \
-     -f charts/s5n/ci/dashboard-values.yaml --set dashboard.bento.image.tag=)"; then
-  echo "bento renders with no image tag"; exit 1
-fi
+printf '%s' "$dash" | python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+problems = []
+route = next((d for d in docs if d["kind"] == "HTTPRoute"
+              and d["metadata"]["name"] == "t-dashboard"), None)
+if route is None:
+    problems.append("no dashboard route")
+else:
+    rules = route["spec"]["rules"]
+    got = [((r["matches"][0]["path"])["value"], r["backendRefs"][0]["name"]) for r in rules]
+    want = [("/api/box/", "t-dashboard-api"), ("/", "t-dashboard-api")]
+    if got != want:
+        problems.append("the route sends %r, want %r" % (got, want))
+for d in docs:
+    if d["kind"] in ("Deployment", "Service", "NetworkPolicy") and d["metadata"]["name"] == "t-dashboard":
+        problems.append("the page has its own %s: one pod serves it" % d["kind"])
+if problems:
+    print("; ".join(problems)); sys.exit(1)
+' || exit 1
 dashboard_check() { # dashboard_check <label> [helm args...]: the list and the policies agree
   helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
     --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32' "${@:2}" | LABEL="$1" python3 -c '
@@ -1564,4 +1580,4 @@ docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
 print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
 [ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
-echo "== dashboard: off by default; on, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, the attention record is an optional read-only mount, and bento renders only with a tag"
+echo "== dashboard: off by default; on, one pod serves the page and the API, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, and the attention record is an optional read-only mount"

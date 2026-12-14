@@ -258,7 +258,7 @@
     "dashboard": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The page bento serves at / and the read-only API it reads. Off by default: bento's image is not published yet, and a release with this on serves the API alone until its tag names one. The API reads each app's status from its Service's EndpointSlices, so nothing in the release dials an app.",
+      "description": "The box's front page at / and the read-only API it reads its data from: one pod, because the page's files are in the s5n image. The API reads each app's status from its Service's EndpointSlices, so nothing in the release dials an app.",
       "required": [
         "enabled"
       ],
@@ -277,40 +277,8 @@
         },
         "bento": {
           "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "image": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "repository",
-                "tag"
-              ],
-              "description": "The page's own image, from the repository the project publishes it at. Its Deployment renders only when tag is set.",
-              "properties": {
-                "repository": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+$",
-                  "minLength": 1
-                },
-                "tag": {
-                  "type": "string",
-                  "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$",
-                  "not": {
-                    "enum": [
-                      "latest",
-                      "rolling",
-                      "main",
-                      "master"
-                    ]
-                  }
-                },
-                "digest": {
-                  "$ref": "#/definitions/digest"
-                }
-              }
-            }
-          }
+          "description": "Ignored: the page's files are in the s5n image, so there is nothing to point at. It stays accepted so a values file written while the page was its own Deployment still validates.",
+          "additionalProperties": true
         }
       }
     },
