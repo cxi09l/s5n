@@ -1,6 +1,7 @@
-// api.go is `s5n api`: the read-only HTTP API the box's dashboard reads. It serves the app
-// list and the person the edge signed in from memory, and each app's status as
-// Server-Sent Events from the endpoints Kubernetes reports (internal/boxapi).
+// api.go is `s5n api`: the read-only HTTP API the box's dashboard reads, and the page it
+// serves. It answers the app list and the person the edge signed in from memory, each
+// app's status as Server-Sent Events from the endpoints Kubernetes reports, and every
+// other path from the built page in the image (internal/boxapi).
 package main
 
 import (
@@ -32,6 +33,7 @@ func runAPI(args []string) error {
 	listen := fs.String("listen", ":8080", "address to serve on")
 	path := fs.String("config", "/etc/s5n/dashboard/apps.json", "the dashboard config the chart renders")
 	notices := fs.String("notices", "/etc/s5n/dashboard/attention/notices.json", "the record box writes of what needs a person")
+	pageDir := fs.String("page", "/usr/share/bento", "the built dashboard page the image carries, served outside /api/box/")
 	grace := fs.Duration("grace", 10*time.Second, "how long an app must be not ready before it reads as down")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -42,6 +44,16 @@ func runAPI(args []string) error {
 	store, err := boxapi.Open(*path, logger)
 	if err != nil {
 		return err
+	}
+	var opts []boxapi.Option
+	// The release's image carries the page, so a directory that is not there is a binary
+	// run outside it: the API still answers, and every page path is a miss.
+	page, err := boxapi.OpenPage(*pageDir)
+	if err != nil {
+		logger.Printf("serving no page: %v", err)
+	} else {
+		defer page.Close()
+		opts = append(opts, boxapi.WithPage(page))
 	}
 	hub := boxapi.NewHub()
 	record, err := noticesFor(*notices, hub, logger)
@@ -68,7 +80,7 @@ func runAPI(args []string) error {
 		return err
 	}
 	logger.Printf("serving %d apps on %s", len(store.Snapshot().Config.Apps), ln.Addr())
-	return serveAPI(ctx, ln, boxapi.NewServer(store, hub).Handler(), shutdownGrace)
+	return serveAPI(ctx, ln, boxapi.NewServer(store, hub, opts...).Handler(), shutdownGrace)
 }
 
 // noticesFor opens the attention record box writes and gives the hub what it holds

@@ -26,24 +26,46 @@ const (
 	retryMillis = 5000
 )
 
-// Server answers the three endpoints from memory: the store's bytes and the hub's status.
+// Server answers the three endpoints from memory: the store's bytes and the hub's status,
+// and every path outside them from the page when it has one.
 type Server struct {
 	store *Store
 	hub   *Hub
+	page  *Page
 	ping  time.Duration
 }
 
-// NewServer is the API over one store and hub.
-func NewServer(store *Store, hub *Hub) *Server {
-	return &Server{store: store, hub: hub, ping: pingEvery}
+// Option is one choice a Server makes beyond the store and the hub.
+type Option func(*Server)
+
+// WithPage serves the dashboard's page from p: every path outside /api/box/ is one of
+// its files, or the shell the client router falls back to.
+func WithPage(p *Page) Option {
+	return func(s *Server) { s.page = p }
 }
 
-// Handler routes /api/box/v1/ to the three endpoints.
+// NewServer is the API over one store and hub.
+func NewServer(store *Store, hub *Hub, opts ...Option) *Server {
+	s := &Server{store: store, hub: hub, ping: pingEvery}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+// Handler routes /api/box/v1/ to the three endpoints and, when the server has one, every
+// other path to the page.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(appsPath, s.apps)
 	mux.HandleFunc(mePath, s.me)
 	mux.HandleFunc(statusPath, s.status)
+	// An unknown path under the API is a miss and never the page: the edge sends every
+	// /api/box/ request here, and a JSON client that reads HTML has no answer.
+	mux.HandleFunc("/api/box/", http.NotFound)
+	if s.page != nil {
+		mux.Handle("/", s.page)
+	}
 	return mux
 }
 

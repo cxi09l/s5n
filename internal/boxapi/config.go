@@ -1,10 +1,12 @@
 // Package boxapi is the read-only API the box's dashboard reads: the app list, the person
-// the edge signed in, and each app's status as Server-Sent Events. The contract it serves
-// is contract/box-api-v1.schema.json, which bento generates its types from.
+// the edge signed in, each app's status as Server-Sent Events, and the page itself. The
+// contract it serves is contract/box-api-v1.schema.json, which bento generates its types
+// from.
 //
-// Nothing a request does touches the network, the disk or the cluster. The config is read
-// once and re-read by a watcher, both answers are bytes a request writes, and one watcher
-// follows every app's endpoints however many viewers subscribe.
+// The API's answers are memory: the config is read once and re-read by a watcher, both
+// answers are bytes a request writes, and one watcher follows every app's endpoints
+// however many viewers subscribe. The page is the files one release bakes into the image,
+// read from the disk and never listed.
 package boxapi
 
 import (
