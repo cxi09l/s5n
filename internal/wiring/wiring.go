@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/swizzin/s5n/internal/apps"
-	"github.com/swizzin/s5n/internal/delconf"
 )
 
 // The two Arrs a Bazarr instance reads, named as the app names its sections.
@@ -457,280 +456,27 @@ func (r *Runner) work(ctx context.Context, res *Result) error {
 	// and an init container that writes it at every start; the Job opens a session
 	// with it. A rejected login is the one state an operator must fix by hand.
 	if c.Qui != nil {
-		password, err := ReadSecret(c.Qui.PasswordFile)
-		if err != nil {
-			return r.ensure(res, "qui/credentials", apps.Unchanged, err)
-		}
-		q := apps.NewQui(c.Qui.URL, c.Qui.URLBase, c.Qui.Username, password)
-		r.logf("waiting for qui at %s%s", c.Qui.URL, c.Qui.URLBase)
-		// qui exits instead of serving when its OIDC issuer is unreachable, so a
-		// timeout here is a configuration error.
-		if err := q.WaitReady(ctx, timeout); err != nil {
-			return r.ensure(res, "qui/ready", apps.Unchanged, err)
-		}
-		r.okStep(res, "qui/ready", c.Qui.URL+c.Qui.URLBase)
-		if err := q.Login(ctx); err != nil {
-			return r.ensure(res, "qui/login", apps.Unchanged, loginFailed(err, "qui"))
-		}
-		r.okStep(res, "qui/login", c.Qui.Username)
-		if c.Qbittorrent == nil {
-			// An instance needs a qBittorrent to point at; saying so beats a step that
-			// never runs.
-			if err := r.ensure(res, "qui/instance", apps.Skipped, nil); err != nil {
-				return err
-			}
-		} else {
-			result, err := q.EnsureInstance(ctx, apps.QuiInstanceSpec{
-				Name: qbitClientName,
-				Host: strings.TrimRight(c.Qbittorrent.URL, "/"),
-				// Owned as empty: qBittorrent skips its login for the release's
-				// addresses, so qui's instance holds no credential either.
-				Username: "",
-				Password: "",
-				// /data is the same path in every app and qBittorrent saves under
-				// /data/downloads/<category>, so no second path mapping is needed.
-				HasLocalFilesystemAccess: true,
-			}, owned.QuiInstanceID())
-			if err == nil && result.ID != 0 {
-				owned.SetQuiInstanceID(result.ID)
-			}
-			if err := r.ensureResult(res, "qui/instance", result, err); err != nil {
-				return err
-			}
-		}
-		// One Arr instance per Sonarr and Radarr: qui's integration resolves a title
-		// to the ID it searches for, made from qui's pod, so a row that cannot reach
-		// its Arr is qui's own test failing -- the receipt's proof that the catalog's
-		// `calls` and the callee's ingress agree.
-		//
-		// The address carries the Arr's URL base, as autobrr's does. Lidarr has no
-		// instance type in qui (internal/models/arr_instance.go at v1.36.1), so it is
-		// reported skipped.
-		for _, inst := range c.Instances {
-			var kind string
-			switch apps.Kind(inst.Kind) {
-			case apps.Sonarr:
-				// qui's instance types are the app names themselves
-				// (internal/models/arr_instance.go at v1.36.1).
-				kind = string(apps.Sonarr)
-			case apps.Radarr:
-				kind = string(apps.Radarr)
-			default:
-				name := "qui/arr/" + inst.Name
-				res.Steps = append(res.Steps, Step{Name: name, Result: "skipped",
-					Detail: fmt.Sprintf("qui has no %s instance type", inst.Kind)})
-				r.stepLog(name, "skipped")
-				continue
-			}
-			result, err := q.EnsureArrInstance(ctx, apps.QuiArrSpec{
-				Name:    inst.Name,
-				Type:    kind,
-				BaseURL: strings.TrimRight(inst.URL, "/") + inst.URLBase,
-				APIKey:  st.arrKeys[inst.Name],
-			}, owned.QuiArrInstanceID(inst.Name), owned.QuiArrInstanceFingerprint(inst.Name))
-			if err == nil && result.ID != 0 {
-				owned.SetQuiArrInstanceID(inst.Name, result.ID)
-				// Only after qui's own test proved the row: a fingerprint recorded for
-				// a write nothing accepted would hide a rotation.
-				owned.SetQuiArrInstanceFingerprint(inst.Name, apps.SecretFingerprint(st.arrKeys[inst.Name]))
-			}
-			if err := r.ensureResult(res, "qui/arr/"+inst.Name, result, err); err != nil {
-				return err
-			}
+		if err := r.wireQui(ctx, res, st); err != nil {
+			return err
 		}
 	}
-
 	if c.Autobrr != nil {
-		password, err := ReadSecret(c.Autobrr.PasswordFile)
-		if err != nil {
-			return r.ensure(res, "autobrr/credentials", apps.Unchanged, err)
-		}
-		a := apps.NewAutobrr(c.Autobrr.URL, c.Autobrr.URLBase, c.Autobrr.Username, password)
-		r.logf("waiting for autobrr at %s%s", c.Autobrr.URL, c.Autobrr.URLBase)
-		// autobrr starts with an unreachable OIDC issuer and retries in the
-		// background, so readiness is only the HTTP API's.
-		if err := a.WaitReady(ctx, timeout); err != nil {
-			return r.ensure(res, "autobrr/ready", apps.Unchanged, err)
-		}
-		r.okStep(res, "autobrr/ready", c.Autobrr.URL+c.Autobrr.URLBase)
-		if err := a.Login(ctx); err != nil {
-			return r.ensure(res, "autobrr/login", apps.Unchanged, loginFailed(err, "autobrr"))
-		}
-		r.okStep(res, "autobrr/login", c.Autobrr.Username)
-		if c.Qbittorrent != nil {
-			result, err := a.EnsureDownloader(ctx, apps.DownloaderSpec{
-				Name: qbitClientName,
-				Type: "QBITTORRENT",
-				Host: strings.TrimRight(c.Qbittorrent.URL, "/"),
-				// Owned as empty; autobrr holds no qBittorrent credential.
-				Username: "",
-				Password: "",
-			}, owned.AutobrrClientID(qbitClientName), owned.AutobrrClientFingerprint(qbitClientName))
-			if err == nil && result.ID != 0 {
-				owned.SetAutobrrClientID(qbitClientName, result.ID)
-			}
-			if err := r.ensureResult(res, "autobrr/downloader/qbittorrent", result, err); err != nil {
-				return err
-			}
-		}
-		if c.Transmission != nil {
-			// autobrr appends /rpc to the host it is given, so the address carries the
-			// route's prefix and not the daemon's endpoint
-			// (internal/domain/downloader.go at v1.91.1: transmissionBuildLegacyHost).
-			result, err := a.EnsureDownloader(ctx, apps.DownloaderSpec{
-				Name: trClientName,
-				Type: "TRANSMISSION",
-				Host: strings.TrimRight(c.Transmission.URL, "/") + c.Transmission.URLBase,
-			}, owned.AutobrrClientID(trClientName), owned.AutobrrClientFingerprint(trClientName))
-			if err == nil && result.ID != 0 {
-				owned.SetAutobrrClientID(trClientName, result.ID)
-			}
-			if err := r.ensureResult(res, "autobrr/downloader/transmission", result, err); err != nil {
-				return err
-			}
-		}
-		if c.Rtorrent != nil {
-			// autobrr's rTorrent host is the whole XML-RPC URL, filter listener and
-			// path included: its client posts it verbatim
-			// (internal/downloader/service.go:395-427 at v1.92.0, rtorrent.Config.Addr).
-			result, err := a.EnsureDownloader(ctx, apps.DownloaderSpec{
-				Name: rtClientName,
-				Type: "RTORRENT",
-				Host: strings.TrimRight(c.Rtorrent.URL, "/") + "/RPC2",
-			}, owned.AutobrrClientID(rtClientName), owned.AutobrrClientFingerprint(rtClientName))
-			if err == nil && result.ID != 0 {
-				owned.SetAutobrrClientID(rtClientName, result.ID)
-			}
-			if err := r.ensureResult(res, "autobrr/downloader/rtorrent", result, err); err != nil {
-				return err
-			}
-		}
-		if c.Deluge != nil && c.Deluge.AutobrrPasswordFile != "" {
-			// Deluge's client is the daemon's protocol, not the web API: host and port
-			// stay apart (internal/downloader/service.go at v1.92.0), and go-deluge
-			// always skips the daemon's self-signed certificate (delugeclient.go:219-224
-			// at v1.4.0).
-			password, err := ReadSecret(c.Deluge.AutobrrPasswordFile)
-			if err != nil {
-				return r.ensure(res, "autobrr/downloader/deluge", apps.Unchanged, err)
-			}
-			result, err := a.EnsureDownloader(ctx, apps.DownloaderSpec{
-				Name:     dlClientName,
-				Type:     "DELUGE_V2",
-				Host:     c.Deluge.DaemonHost,
-				Port:     c.Deluge.DaemonPort,
-				Username: delconf.AutobrrUser,
-				Password: password,
-			}, owned.AutobrrClientID(dlClientName), owned.AutobrrClientFingerprint(dlClientName))
-			if err == nil && result.ID != 0 {
-				owned.SetAutobrrClientID(dlClientName, result.ID)
-				owned.SetAutobrrClientFingerprint(dlClientName, apps.SecretFingerprint(password))
-			}
-			if err := r.ensureResult(res, "autobrr/downloader/deluge", result, err); err != nil {
-				return err
-			}
-		}
-		// One client per Arr instance, HD and 4K alike. The host carries the Arr's
-		// base path, which autobrr uses verbatim, and the key is the Arr's own from
-		// the release Secret. Filters and actions are the operator's.
-		for _, inst := range c.Instances {
-			var kind string
-			switch apps.Kind(inst.Kind) {
-			case apps.Sonarr:
-				kind = "SONARR"
-			case apps.Radarr:
-				kind = "RADARR"
-			case apps.Lidarr:
-				// autobrr's Arr clients are one type per app, and LIDARR is its own
-				// (internal/domain/downloader.go at v1.91.1: DownloaderTypeLidarr).
-				kind = "LIDARR"
-			default:
-				return r.ensure(res, "autobrr/downloader/"+inst.Name, apps.Unchanged,
-					fmt.Errorf("instance %q: unknown Arr kind %q has no autobrr download client type", inst.Name, inst.Kind))
-			}
-			result, err := a.EnsureDownloader(ctx, apps.DownloaderSpec{
-				Name:   inst.Name,
-				Type:   kind,
-				Host:   strings.TrimRight(inst.URL, "/") + inst.URLBase,
-				APIKey: st.arrKeys[inst.Name],
-			}, owned.AutobrrClientID(inst.Name), owned.AutobrrClientFingerprint(inst.Name))
-			if err == nil && result.ID != 0 {
-				owned.SetAutobrrClientID(inst.Name, result.ID)
-				owned.SetAutobrrClientFingerprint(inst.Name, apps.SecretFingerprint(st.arrKeys[inst.Name]))
-			}
-			if err := r.ensureResult(res, "autobrr/downloader/"+inst.Name, result, err); err != nil {
-				return err
-			}
+		if err := r.wireAutobrr(ctx, res, st); err != nil {
+			return err
 		}
 	}
 
-	// PeerBanHelper reads qBittorrent's Web API for peers to ban, so that is the one
-	// downloader it gets: the chart wires it to no other client, and the Transmission
-	// one an earlier run recorded is removed below. Its id is a key in its own config,
-	// and PBH answers HEALTHY only once the downloader's own login works.
 	if c.Pbh != nil {
-		token, err := ReadSecret(c.Pbh.TokenFile)
-		if err != nil {
-			return r.ensure(res, "pbh/credentials", apps.Unchanged, err)
-		}
-		p := apps.NewPbh(c.Pbh.URL, token)
-		r.logf("waiting for PeerBanHelper at %s", c.Pbh.URL)
-		if err := p.WaitReady(ctx, timeout); err != nil {
-			return r.ensure(res, "pbh/ready", apps.Unchanged, pbhReady(err))
-		}
-		detail := c.Pbh.URL
-		if version, verr := p.Version(ctx); verr == nil && version != "" {
-			detail = fmt.Sprintf("%s (version=%s)", detail, version)
-		}
-		r.okStep(res, "pbh/ready", detail)
-
-		// PBH v9.7 dropped its Transmission module, so a downloader this Job recorded
-		// there is the Job's to take away; one it never created is the person's and is
-		// left alone (AGENTS.md invariant 11).
-		if id := owned.PbhTransmissionID(); id != "" {
-			if err := r.removePbhTransmission(ctx, res, p, id, owned); err != nil {
-				return err
-			}
-		}
-		if c.Qbittorrent == nil {
-			// Nothing to point it at: saying so beats a step that never runs.
-			if err := r.ensure(res, "pbh/downloader", apps.Skipped, nil); err != nil {
-				return err
-			}
-		} else {
-			err := r.ensurePbhDownloader(ctx, res, p, apps.PbhDownloaderSpec{
-				ID:   "qbittorrent",
-				Type: apps.PbhQbittorrent,
-				Name: qbitClientName,
-				// Owned as empty: PBH reads qBittorrent's API without a login.
-				Endpoint: strings.TrimRight(c.Qbittorrent.URL, "/"),
-				Username: "",
-				Password: "",
-			}, "pbh/downloader/qbittorrent", timeout, owned.PbhDownloaderID(), owned.SetPbhDownloaderID)
-			if err != nil {
-				return err
-			}
+		if err := r.wirePbh(ctx, res, st); err != nil {
+			return err
 		}
 	}
 
 	// Prove every distinct download/library pair: one claim is not one filesystem,
 	// and a disk mounted inside it passes a tv check while turning every 4K import
 	// into a copy.
-	proven := map[[2]string]bool{}
-	for _, inst := range c.Instances {
-		pair := [2]string{inst.SavePath, inst.RootFolder}
-		if proven[pair] {
-			continue
-		}
-		proven[pair] = true
-		name := "data/hardlink/" + inst.Category
-		check := r.hardlink()(inst.SavePath, inst.RootFolder)
-		res.Hardlinks = append(res.Hardlinks, *check)
-		if !check.OK {
-			return r.ensure(res, name, apps.Unchanged,
-				fmt.Errorf("hardlink proof failed between %s and %s: %s", inst.SavePath, inst.RootFolder, check.Error))
-		}
-		r.okStep(res, name, fmt.Sprintf("nlink=%d sameDevice=%v", check.Nlink, check.SameDevice))
+	if err := r.wireHardlinkProof(res); err != nil {
+		return err
 	}
 
 	// Jellyfin, before Plex: both are media servers, and this one's account is
