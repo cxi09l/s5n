@@ -1754,7 +1754,7 @@ func TestThePlanIsTheCallers(t *testing.T) {
 	f := newFixture()
 	PrintPlan(f.d.Say, plan)
 	printed := strings.Join(strings.Split(f.log.String(), "\n"), "\n")
-	items := plan.Items()
+	items := planItems(plan)
 	if len(items) == 0 {
 		t.Fatal("the plan has no items")
 	}

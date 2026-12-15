@@ -234,9 +234,6 @@ func detailLines(plan Plan) []string {
 	return lines
 }
 
-// Items is the detailed plan, for a flow that shows it inside its own confirm.
-func (p Plan) Items() []say.Item { return planItems(p) }
-
 // Summary is the plan as bootstrap prints it after its confirm, and as a migration's
 // confirm shows it, so the one question reads like the run that follows.
 func (p Plan) Summary() []say.Item { return summaryItems(p) }

@@ -33,7 +33,7 @@ func TestPreviewIsBuildPlanWithTheFirewallLine(t *testing.T) {
 	if !strings.Contains(plan.Steps[0].What, "10.244.0.0/16 and 10.96.0.0/12") {
 		t.Errorf("the firewall step is %q, want the two networks", plan.Steps[0].What)
 	}
-	items := plan.Items()
+	items := planItems(plan)
 	if len(items) == 0 {
 		t.Fatal("the previewed plan renders nothing")
 	}
