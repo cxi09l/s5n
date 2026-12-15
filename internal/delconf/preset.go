@@ -142,17 +142,6 @@ func SeedPreset(existing []byte, name, libtorrent string) ([]byte, bool, error) 
 	return append(out, '\n'), true, nil
 }
 
-// PresetValue spells a setting as the file holds it, for a caller that prints what the
-// seed wrote.
-func PresetValue(name, libtorrent, key string) (any, bool) {
-	p := findPreset(name)
-	if p == nil {
-		return nil, false
-	}
-	v, ok := presetValues(p, libtorrent)[key]
-	return v, ok
-}
-
 // presetValues is one preset's settings on one libtorrent line: 1.2's queue waits inside
 // its cache, so the 2.x size would drain it and a quarter of it is what both take.
 func presetValues(p *preset, libtorrent string) map[string]any {
@@ -171,16 +160,21 @@ func presetValues(p *preset, libtorrent string) map[string]any {
 	return settings
 }
 
-// Keys lists a preset's settings for one libtorrent line, sorted: what a test or a
-// receipt reads without inventing a second table.
+// Keys lists a preset's settings for one libtorrent line, sorted: what a test reads
+// without inventing a second table.
 func Keys(name, libtorrent string) []string {
 	keys := []string{}
+	p := findPreset(name)
+	if p == nil {
+		return keys
+	}
+	settings := presetValues(p, libtorrent)
 	for _, key := range []string{
 		keySendBufferWatermark, keySendBufferLowWatermark, keySendBufferWatermarkFactor,
 		keyMaxQueuedDiskBytes, keyCacheSize, keyConnectionsLimit, keyFilePoolSize,
 		keyAioThreads, keyPeerTurnoverInterval, keyPieceExtentAffinity,
 	} {
-		if _, ok := PresetValue(name, libtorrent, key); ok {
+		if _, ok := settings[key]; ok {
 			keys = append(keys, key)
 		}
 	}
