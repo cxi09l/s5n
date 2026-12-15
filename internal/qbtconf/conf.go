@@ -526,9 +526,6 @@ func Seal(existing []byte, username, password string, port int, authBypass []str
 	return doc.Render(), true, nil
 }
 
-// FormatIterations exists so callers can log the cost; it is not configurable.
-func FormatIterations() string { return strconv.Itoa(Iterations) }
-
 // Seed writes the tuning a variant was measured with into qBittorrent.conf, only where
 // the file has no value of its own: one there is the person's, or an earlier seed's, so it
 // stays and a later variant change keeps it (docs/box.md, "qBittorrent's own builds").
