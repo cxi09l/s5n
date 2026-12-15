@@ -16,6 +16,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/swizzin/s5n/internal/apps"
 )
 
 // The field names the component blocks share: both the JSON key the chart writes
@@ -312,15 +314,15 @@ type BazarrSide struct {
 // fresh box; a migrated one keeps the source's download category, because box never
 // moves torrents.
 type Instance struct {
-	Name             string `json:"name"`
-	Kind             string `json:"kind"`
-	URL              string `json:"url"`
-	URLBase          string `json:"urlBase"`
-	APIKeyFile       string `json:"apiKeyFile"`
-	Category         string `json:"category"`
-	DownloadCategory string `json:"downloadCategory"`
-	SavePath         string `json:"savePath"`
-	RootFolder       string `json:"rootFolder"`
+	Name             string    `json:"name"`
+	Kind             apps.Kind `json:"kind"`
+	URL              string    `json:"url"`
+	URLBase          string    `json:"urlBase"`
+	APIKeyFile       string    `json:"apiKeyFile"`
+	Category         string    `json:"category"`
+	DownloadCategory string    `json:"downloadCategory"`
+	SavePath         string    `json:"savePath"`
+	RootFolder       string    `json:"rootFolder"`
 	// Is4K is the instance's library in the chart's 4K suffix, which Seerr needs to
 	// tell a 4K server from the HD one it sits beside.
 	Is4K bool `json:"is4k,omitempty"`
@@ -555,9 +557,7 @@ func validateSeerr(index int, s SeerrConfig, jellyfin *JellyfinConfig) error {
 // validateInstance checks one Arr instance: a kind the Job can register, and every
 // field it registers set.
 func validateInstance(index int, inst Instance) error {
-	switch inst.Kind {
-	case "sonarr", "radarr", "lidarr":
-	default:
+	if !inst.Kind.Valid() {
 		return fmt.Errorf("instance %d: unknown kind %q", index, inst.Kind)
 	}
 	return requireFields(fmt.Sprintf("instance %q", inst.Name), map[string]string{

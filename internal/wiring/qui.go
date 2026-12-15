@@ -59,40 +59,26 @@ func (r *Runner) wireQui(ctx context.Context, res *Result, st *wiringState) erro
 	// its Arr is qui's own test failing -- the receipt's proof that the catalog's
 	// `calls` and the callee's ingress agree.
 	//
-	// The address carries the Arr's URL base, as autobrr's does. Lidarr has no
-	// instance type in qui (internal/models/arr_instance.go at v1.36.1), so it is
-	// reported skipped.
-	for _, inst := range c.Instances {
-		var kind string
-		switch apps.Kind(inst.Kind) {
-		case apps.Sonarr:
-			// qui's instance types are the app names themselves
-			// (internal/models/arr_instance.go at v1.36.1).
-			kind = string(apps.Sonarr)
-		case apps.Radarr:
-			kind = string(apps.Radarr)
-		default:
-			name := "qui/arr/" + inst.Name
-			res.Steps = append(res.Steps, Step{Name: name, Result: "skipped",
-				Detail: fmt.Sprintf("qui has no %s instance type", inst.Kind)})
-			r.stepLog(name, "skipped")
-			continue
-		}
-		result, err := q.EnsureArrInstance(ctx, apps.QuiArrSpec{
+	// qui's instance types are the app names themselves, and Lidarr has none
+	// (internal/models/arr_instance.go at v1.36.1), so it is reported skipped.
+	return r.linkArrs(res, st, arrLink{
+		step:           "qui/arr/",
+		id:             owned.QuiArrInstanceID,
+		fingerprint:    owned.QuiArrInstanceFingerprint,
+		setID:          owned.SetQuiArrInstanceID,
+		setFingerprint: owned.SetQuiArrInstanceFingerprint,
+		skip: func(inst Instance) string {
+			if inst.Kind == apps.Lidarr {
+				return fmt.Sprintf("qui has no %s instance type", inst.Kind)
+			}
+			return ""
+		},
+	}, func(inst Instance, id int, fingerprint string) (apps.EnsureResult, error) {
+		return q.EnsureArrInstance(ctx, apps.QuiArrSpec{
 			Name:    inst.Name,
-			Type:    kind,
-			BaseURL: strings.TrimRight(inst.URL, "/") + inst.URLBase,
+			Type:    string(inst.Kind),
+			BaseURL: arrAddress(inst),
 			APIKey:  st.arrKeys[inst.Name],
-		}, owned.QuiArrInstanceID(inst.Name), owned.QuiArrInstanceFingerprint(inst.Name))
-		if err == nil && result.ID != 0 {
-			owned.SetQuiArrInstanceID(inst.Name, result.ID)
-			// Only after qui's own test proved the row: a fingerprint recorded for
-			// a write nothing accepted would hide a rotation.
-			owned.SetQuiArrInstanceFingerprint(inst.Name, apps.SecretFingerprint(st.arrKeys[inst.Name]))
-		}
-		if err := r.ensureResult(res, "qui/arr/"+inst.Name, result, err); err != nil {
-			return err
-		}
-	}
-	return nil
+		}, id, fingerprint)
+	})
 }

@@ -48,7 +48,7 @@ func addSeerrArr(t *testing.T, r *Runner, f *fakeSeerr, name, kind, category str
 		t.Fatal(err)
 	}
 	r.Config.Instances = append(r.Config.Instances, Instance{
-		Name: name, Kind: kind, URL: srv.URL, URLBase: "/" + name,
+		Name: name, Kind: apps.Kind(kind), URL: srv.URL, URLBase: "/" + name,
 		APIKeyFile: keyFile, Category: category, DownloadCategory: category,
 		SavePath: filepath.Join(dir, "downloads", category), RootFolder: root, Is4K: is4k,
 	})

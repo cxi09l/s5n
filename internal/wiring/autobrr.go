@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/swizzin/s5n/internal/apps"
@@ -105,38 +104,21 @@ func (r *Runner) wireAutobrr(ctx context.Context, res *Result, st *wiringState) 
 			return err
 		}
 	}
-	// One client per Arr instance, HD and 4K alike. The host carries the Arr's
-	// base path, which autobrr uses verbatim, and the key is the Arr's own from
-	// the release Secret. Filters and actions are the operator's.
-	//nolint:dupl // each indexer names the Arrs in its own vocabulary, so the rows are not shared
-	for _, inst := range c.Instances {
-		var kind string
-		switch apps.Kind(inst.Kind) {
-		case apps.Sonarr:
-			kind = "SONARR"
-		case apps.Radarr:
-			kind = "RADARR"
-		case apps.Lidarr:
-			// autobrr's Arr clients are one type per app, and LIDARR is its own
-			// (internal/domain/downloader.go at v1.91.1: DownloaderTypeLidarr).
-			kind = "LIDARR"
-		default:
-			return r.ensure(res, "autobrr/downloader/"+inst.Name, apps.Unchanged,
-				fmt.Errorf("instance %q: unknown Arr kind %q has no autobrr download client type", inst.Name, inst.Kind))
-		}
-		result, err := a.EnsureDownloader(ctx, apps.DownloaderSpec{
+	// One client per Arr instance, HD and 4K alike; filters and actions are the
+	// operator's. autobrr's Arr client types are the app names in upper case, Lidarr
+	// included (internal/domain/downloader.go at v1.91.1: DownloaderTypeLidarr).
+	return r.linkArrs(res, st, arrLink{
+		step:           "autobrr/downloader/",
+		id:             owned.AutobrrClientID,
+		fingerprint:    owned.AutobrrClientFingerprint,
+		setID:          owned.SetAutobrrClientID,
+		setFingerprint: owned.SetAutobrrClientFingerprint,
+	}, func(inst Instance, id int, fingerprint string) (apps.EnsureResult, error) {
+		return a.EnsureDownloader(ctx, apps.DownloaderSpec{
 			Name:   inst.Name,
-			Type:   kind,
-			Host:   strings.TrimRight(inst.URL, "/") + inst.URLBase,
+			Type:   strings.ToUpper(string(inst.Kind)),
+			Host:   arrAddress(inst),
 			APIKey: st.arrKeys[inst.Name],
-		}, owned.AutobrrClientID(inst.Name), owned.AutobrrClientFingerprint(inst.Name))
-		if err == nil && result.ID != 0 {
-			owned.SetAutobrrClientID(inst.Name, result.ID)
-			owned.SetAutobrrClientFingerprint(inst.Name, apps.SecretFingerprint(st.arrKeys[inst.Name]))
-		}
-		if err := r.ensureResult(res, "autobrr/downloader/"+inst.Name, result, err); err != nil {
-			return err
-		}
-	}
-	return nil
+		}, id, fingerprint)
+	})
 }

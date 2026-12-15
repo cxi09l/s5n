@@ -1392,21 +1392,6 @@ func TestWiringRecreatesDeletedOwnedDownloadClient(t *testing.T) {
 	}
 }
 
-// An unknown Arr kind has no Prowlarr implementation and must fail loudly; Readarr
-// is the example because it is not a catalog app at all.
-func TestWiringUnknownProwlarrKindErrors(t *testing.T) {
-	h := newHarness(t)
-	h.runner.Config.Instances[0].Kind = "readarr"
-
-	res, err := h.runner.Run(context.Background())
-	if err == nil {
-		t.Fatalf("run succeeded with an unknown Arr kind\n%s", Summary(res))
-	}
-	if !strings.Contains(err.Error(), "unknown Arr kind") {
-		t.Fatalf("error does not name the problem: %v", err)
-	}
-}
-
 func TestConfigValidation(t *testing.T) {
 	base := Config{
 		Qbittorrent: &QbitConfig{URL: "http://qbittorrent:8080"},
@@ -1421,6 +1406,14 @@ func TestConfigValidation(t *testing.T) {
 		APIKeyFile: "/k3", Category: "tv", SavePath: "/data/downloads/tv-4k", RootFolder: "/data/media/tv-4k"})
 	if err := bad.validate(); err == nil {
 		t.Fatal("two save paths for one category accepted")
+	}
+	// An Arr the Job cannot name to Prowlarr, autobrr or qui is refused before it
+	// runs; Readarr is the example because it is not a catalog app at all.
+	unknown := base
+	unknown.Instances = []Instance{base.Instances[0]}
+	unknown.Instances[0].Kind = "readarr"
+	if err := unknown.validate(); err == nil || !strings.Contains(err.Error(), "unknown kind") {
+		t.Fatalf("an unknown Arr kind was not refused: %v", err)
 	}
 }
 
