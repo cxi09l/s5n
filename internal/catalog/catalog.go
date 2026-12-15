@@ -609,18 +609,6 @@ func validateExposure(app *App) []string {
 	}
 }
 
-// Hosted returns the apps the chart serves at a host of their own, in manifest
-// order. It is box's list of names to resolve and certify.
-func (c *Catalog) Hosted() []string {
-	var out []string
-	for _, a := range c.apps {
-		if a.Exposure == ExposureHost {
-			out = append(out, a.Name)
-		}
-	}
-	return out
-}
-
 // AppGroups maps every app to its catalog group: what a grant's `allow` list is
 // expanded against, so a grant names groups and box knows which apps they hold.
 func (c *Catalog) AppGroups() seedbox.AppGroups {
