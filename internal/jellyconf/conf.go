@@ -123,11 +123,6 @@ func escape(s string) string {
 	return r.Replace(s)
 }
 
-// ProxiesBlock renders the element for a list of addresses or subnets.
-func ProxiesBlock(proxies []string) string {
-	return knownProxies.block(proxies)
-}
-
 // set returns text with this element set to block, and whether that changed it.
 // A file with no such element gets one beside the other settings, which the app
 // deserialises as a fresh NetworkConfiguration with that one value stated.
