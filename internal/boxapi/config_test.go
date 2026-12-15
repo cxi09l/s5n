@@ -124,12 +124,3 @@ func TestValidateReportsEveryProblemInOrder(t *testing.T) {
 		t.Fatalf("problems are out of order:\n%s", err)
 	}
 }
-
-// A file the disk no longer holds is the loader's own error, not a validation problem: the
-// caller decides whether the last good config stays.
-func TestLoadNamesTheFileItCannotRead(t *testing.T) {
-	_, err := Load("testdata/absent.json")
-	if err == nil || !strings.Contains(err.Error(), "absent.json") {
-		t.Fatalf("load of a missing file: %v", err)
-	}
-}

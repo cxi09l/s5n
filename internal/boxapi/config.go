@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -50,15 +49,6 @@ var groups = []string{"torrent", "usenet", "indexers", "library", "media", "tool
 // dnsLabel is the contract's pattern for an app and an instance: a name a Service can
 // carry.
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
-
-// Load reads and validates one config file.
-func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return Parse(data, path)
-}
 
 // Parse decodes and validates one config. It is strict: a key the contract does not have
 // is a typo, and a Service the API cannot select would be an app that never answers.
