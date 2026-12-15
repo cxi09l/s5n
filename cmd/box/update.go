@@ -59,11 +59,6 @@ func addUpdateFlags(fs *flag.FlagSet) *updateFlags {
 // exists: a non-default record must not fail the update on its own bookkeeping.
 func (o *updateFlags) statePath() string { return update.FilePath(*o.record) }
 
-// options is what the Updater runs every step's apply with.
-func (o *updateFlags) options() update.Options {
-	return update.Options{Apply: o.applyFlags.options(), Check: *o.check, Retry: *o.retry}
-}
-
 // stepOptions adds the cluster-derived values: claims, per-host TLS and holds.
 func (o *updateFlags) stepOptions(kc string, out say.Reporter, resolver setup.Resolver, holds *boxHolds) release.Options {
 	opts := o.applyFlags.options()
