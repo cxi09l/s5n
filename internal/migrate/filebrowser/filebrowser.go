@@ -345,9 +345,9 @@ func readTables(ctx context.Context, db *sql.DB) (dbTables, error) {
 		{"quotas", "id", true, &out.quotas},
 	}
 	for _, t := range tables {
-		ok, err := hasTable(ctx, db, t.name)
+		ok, err := sqlitedb.HasTable(ctx, db, t.name)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("filebrowser: read the schema: %w", err)
 		}
 		if !ok {
 			continue
@@ -382,15 +382,6 @@ func readTables(ctx context.Context, db *sql.DB) (dbTables, error) {
 		rows.Close()
 	}
 	return out, nil
-}
-
-func hasTable(ctx context.Context, db *sql.DB, name string) (bool, error) {
-	var n int
-	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil {
-		return false, fmt.Errorf("filebrowser: read the schema: %w", err)
-	}
-	return n > 0, nil
 }
 
 // userPathMaps are the document's fields whose keys are a source's path.

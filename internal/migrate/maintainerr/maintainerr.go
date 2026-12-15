@@ -162,9 +162,9 @@ type settingsRow struct {
 // readSettings is the row with the columns the file actually has: assuming the
 // newest schema would refuse an older install.
 func readSettings(ctx context.Context, db *sql.DB, t rewrite.Tally) (*settingsRow, error) {
-	columns, err := columnsOf(ctx, db, "settings")
+	columns, err := sqlitedb.Columns(ctx, db, "settings")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("maintainerr: read %s schema: %w", "settings", err)
 	}
 	if len(columns) == 0 {
 		return nil, nil
@@ -281,9 +281,9 @@ func (r *settingsRow) urls(in rewrite.Input, rep *rewrite.Report) error {
 func arrEdits(ctx context.Context, db *sql.DB, in rewrite.Input, rep *rewrite.Report, t rewrite.Tally) ([]edit, error) {
 	var edits []edit
 	for _, table := range arrTables {
-		columns, err := columnsOf(ctx, db, table)
+		columns, err := sqlitedb.Columns(ctx, db, table)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("maintainerr: read %s schema: %w", table, err)
 		}
 		if !columns["url"] {
 			continue
@@ -393,23 +393,4 @@ func parseURL(raw string) (*url.URL, error) {
 // matches any.
 func portOf(u *url.URL) int {
 	return rewrite.URLPort(u)
-}
-
-// columnsOf is a table's columns, or nothing when it does not exist: a migrated
-// install can predate a column.
-func columnsOf(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return nil, fmt.Errorf("maintainerr: read %s schema: %w", table, err)
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("maintainerr: read %s schema: %w", table, err)
-		}
-		out[name] = true
-	}
-	return out, rows.Err()
 }

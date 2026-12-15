@@ -974,7 +974,7 @@ func queryRootFolders(ctx context.Context, db *sql.DB) ([]string, error) {
 // downloads into: the one enabled qBittorrent client's category, because that
 // is the directory the app's torrents are in and a migrated box never moves
 func queryDownloadCategory(ctx context.Context, db *sql.DB, app string) (string, error) {
-	found, err := hasTable(ctx, db, "DownloadClients")
+	found, err := sqlitedb.HasTable(ctx, db, "DownloadClients")
 	if err != nil || !found {
 		return "", err
 	}
@@ -1035,17 +1035,6 @@ func settingsCategory(settings, app string) string {
 		return strings.TrimSpace(s)
 	}
 	return ""
-}
-
-// hasTable reports whether a database has a table of that name. A schema is the
-// app's, not this package's: a synthetic one, and an app before it wrote its
-func hasTable(ctx context.Context, db *sql.DB, name string) (bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, name)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	return rows.Next(), rows.Err()
 }
 
 // copyDatabase copies a SQLite database and the two companion files a WAL-mode

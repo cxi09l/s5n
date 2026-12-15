@@ -68,9 +68,9 @@ func run(ctx context.Context, in rewrite.Input, write bool) (rep rewrite.Report,
 	}
 	defer db.Close()
 
-	columns, err := columnsOf(ctx, db, "settings")
+	columns, err := sqlitedb.Columns(ctx, db, "settings")
 	if err != nil {
-		return rep, err
+		return rep, fmt.Errorf("calibre-web: read %s: %w", "settings", err)
 	}
 	if len(columns) == 0 {
 		rep.Notes = append(rep.Notes, dbName+" has no settings table; nothing to rewrite in it")
@@ -271,29 +271,4 @@ func readSettings(ctx context.Context, db *sql.DB, columns map[string]bool) (*se
 		row.values[c] = values[i]
 	}
 	return row, nil
-}
-
-// columnsOf is the table's own columns, so an older schema is read as it is.
-func columnsOf(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
-	if err != nil {
-		return nil, fmt.Errorf("calibre-web: read %s: %w", table, err)
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			ctype   string
-			notnull int
-			dflt    sql.NullString
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return nil, fmt.Errorf("calibre-web: read %s: %w", table, err)
-		}
-		out[name] = true
-	}
-	return out, rows.Err()
 }

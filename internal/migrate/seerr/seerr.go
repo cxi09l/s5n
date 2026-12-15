@@ -349,19 +349,22 @@ func planDB(ctx context.Context, in rewrite.Input, d *decision, rep *rewrite.Rep
 // names.
 func (d *decision) overrideRules(ctx context.Context, db *sql.DB, in rewrite.Input, rep *rewrite.Report) error {
 	const table = "override_rule"
-	ok, err := hasColumn(ctx, db, table, colRootFolder)
-	if err != nil || !ok {
-		return err
+	ok, err := sqlitedb.HasColumn(ctx, db, table, colRootFolder)
+	if err != nil {
+		return fmt.Errorf("seerr: read %s schema: %w", table, err)
+	}
+	if !ok {
+		return nil
 	}
 	// A service id column is read only when the schema has it: a schema without
 	// one cannot say whose folder it is, and guessing is not an option.
-	radarrCol, err := hasColumn(ctx, db, table, "radarrServiceId")
+	radarrCol, err := sqlitedb.HasColumn(ctx, db, table, "radarrServiceId")
 	if err != nil {
-		return err
+		return fmt.Errorf("seerr: read %s schema: %w", table, err)
 	}
-	sonarrCol, err := hasColumn(ctx, db, table, "sonarrServiceId")
+	sonarrCol, err := sqlitedb.HasColumn(ctx, db, table, "sonarrServiceId")
 	if err != nil {
-		return err
+		return fmt.Errorf("seerr: read %s schema: %w", table, err)
 	}
 	columns := "id, rootFolder"
 	if radarrCol {
@@ -485,9 +488,9 @@ func (d *decision) overrideRule(in rewrite.Input, id int64, folder string, named
 func (d *decision) requests(ctx context.Context, db *sql.DB, in rewrite.Input, rep *rewrite.Report) error {
 	const table = "media_request"
 	for _, c := range []string{"type", "serverId", colRootFolder} {
-		ok, err := hasColumn(ctx, db, table, c)
+		ok, err := sqlitedb.HasColumn(ctx, db, table, c)
 		if err != nil {
-			return err
+			return fmt.Errorf("seerr: read %s schema: %w", table, err)
 		}
 		if !ok {
 			// A schema without these cannot be mapped, and the column is history:
@@ -570,14 +573,4 @@ func pastRequests(n int) string {
 func (d *decision) left(rep *rewrite.Report, l rewrite.Left) {
 	l.File = dbName
 	rep.Left = append(rep.Left, l)
-}
-
-// hasColumn reports whether a table exists with a column of that name.
-func hasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT 1 FROM pragma_table_info(?) WHERE name = ?`, table, column)
-	if err != nil {
-		return false, fmt.Errorf("seerr: read %s schema: %w", table, err)
-	}
-	defer rows.Close()
-	return rows.Next(), rows.Err()
 }

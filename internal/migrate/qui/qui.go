@@ -183,9 +183,9 @@ func decide(ctx context.Context, in rewrite.Input, end rewrite.Endpoint, t rewri
 // understands, so the run stops naming the count.
 func planAccounts(ctx context.Context, db *sql.DB, rep *rewrite.Report, w *work) error {
 	// A database from before the table existed gets the account from the init.
-	ok, err := hasColumn(ctx, db, tableUser, keyUsername)
+	ok, err := sqlitedb.HasColumn(ctx, db, tableUser, keyUsername)
 	if err != nil {
-		return err
+		return fmt.Errorf("qui: read %s schema: %w", tableUser, err)
 	}
 	if !ok {
 		return nil
@@ -408,9 +408,9 @@ func planConfigColumns(ctx context.Context, db *sql.DB, in rewrite.Input, t rewr
 		{"instances", "hardlink_base_dir", "id", false, false},
 	}
 	for _, c := range columns {
-		exists, err := hasColumn(ctx, db, c.table, c.column)
+		exists, err := sqlitedb.HasColumn(ctx, db, c.table, c.column)
 		if err != nil {
-			return err
+			return fmt.Errorf("qui: read %s schema: %w", c.table, err)
 		}
 		if !exists {
 			continue
@@ -543,9 +543,9 @@ func planInterned(ctx context.Context, db *sql.DB, in rewrite.Input, t rewrite.T
 		// 010 recreates these tables without the plain column, so the reference
 		// column says whether the table is there at all.
 		poolColumn := c.column + "_id"
-		ok, err := hasColumn(ctx, db, c.table, poolColumn)
+		ok, err := sqlitedb.HasColumn(ctx, db, c.table, poolColumn)
 		if err != nil {
-			return err
+			return fmt.Errorf("qui: read %s schema: %w", c.table, err)
 		}
 		if !ok {
 			continue
@@ -639,22 +639,14 @@ func planIntern(in rewrite.Input, t rewrite.Tally, rep *rewrite.Report, w *work,
 // planCaches empties the scan and backup-run tables, counted per table.
 func planCaches(ctx context.Context, db *sql.DB, t rewrite.Tally, w *work) error {
 	for _, table := range scanCaches {
-		rows, err := db.QueryContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table)
+		exists, err := sqlitedb.HasTable(ctx, db, table)
 		if err != nil {
 			return fmt.Errorf("qui: %w", err)
 		}
-		var n int
-		if rows.Next() {
-			if err := rows.Scan(&n); err != nil {
-				rows.Close()
-				return fmt.Errorf("qui: %w", err)
-			}
-		}
-		rows.Close()
-		if n == 0 {
+		if !exists {
 			continue
 		}
-		rows, err = db.QueryContext(ctx, `SELECT count(*) FROM `+table)
+		rows, err := db.QueryContext(ctx, `SELECT count(*) FROM `+table)
 		if err != nil {
 			return fmt.Errorf("qui: read %s: %w", table, err)
 		}
@@ -673,16 +665,6 @@ func planCaches(ctx context.Context, db *sql.DB, t rewrite.Tally, w *work) error
 		t.AddN(dbName, table, "dropped", count)
 	}
 	return nil
-}
-
-// hasColumn reports whether a table exists with a column of that name.
-func hasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT 1 FROM pragma_table_info(?) WHERE name = ?`, table, column)
-	if err != nil {
-		return false, fmt.Errorf("qui: read %s schema: %w", table, err)
-	}
-	defer rows.Close()
-	return rows.Next(), rows.Err()
 }
 
 // parseURL is a stored URL; qui writes these from its UI's URL field, so one with

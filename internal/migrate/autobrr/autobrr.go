@@ -294,20 +294,14 @@ func planAccounts(ctx context.Context, db *sql.DB, rep *rewrite.Report) ([]dbEdi
 // tableEmpty reports whether a table exists and holds no row: migrations run at
 // the app's next start, so an older source simply has no table yet.
 func tableEmpty(ctx context.Context, db *sql.DB, table string) (bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, table)
+	exists, err := sqlitedb.HasTable(ctx, db, table)
 	if err != nil {
 		return false, fmt.Errorf("autobrr: read %s schema: %w", table, err)
 	}
-	exists := rows.Next()
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, fmt.Errorf("autobrr: read %s schema: %w", table, err)
-	}
-	rows.Close()
 	if !exists {
 		return true, nil
 	}
-	rows, err = db.QueryContext(ctx, `SELECT 1 FROM `+table+` LIMIT 1`)
+	rows, err := db.QueryContext(ctx, `SELECT 1 FROM `+table+` LIMIT 1`)
 	if err != nil {
 		return false, fmt.Errorf("autobrr: read %s: %w", table, err)
 	}
