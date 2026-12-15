@@ -11,6 +11,8 @@ import (
 
 // wireProwlarr waits for Prowlarr, registers every Arr instance as an application and
 // registers every download client the release runs.
+//
+//nolint:gocognit // every application and client the release runs, in the order the run takes them
 func (r *Runner) wireProwlarr(ctx context.Context, res *Result, st *wiringState) error {
 	c, timeout := r.Config, st.timeout
 	owned := st.owned
@@ -24,6 +26,7 @@ func (r *Runner) wireProwlarr(ctx context.Context, res *Result, st *wiringState)
 		return r.ensure(res, "prowlarr/ready", apps.Unchanged, err)
 	}
 	r.okStep(res, "prowlarr/ready", c.Prowlarr.URL+c.Prowlarr.URLBase)
+	//nolint:dupl // each indexer names the Arrs in its own vocabulary, so the rows are not shared
 	for _, inst := range c.Instances {
 		var impl string
 		switch apps.Kind(inst.Kind) {
@@ -83,7 +86,7 @@ func (r *Runner) wireProwlarr(ctx context.Context, res *Result, st *wiringState)
 		// SAB folds every category name, so the client carries the folded one.
 		result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 			Implementation: "Sabnzbd",
-			Protocol:       "usenet",
+			Protocol:       protocolUsenet,
 			Name:           sabClientName,
 			Category:       strings.ToLower(prowlarrCategory),
 			Host:           st.sabHost,
@@ -104,7 +107,7 @@ func (r *Runner) wireProwlarr(ctx context.Context, res *Result, st *wiringState)
 		// control login empty, so the API needs none.
 		result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 			Implementation: "Nzbget",
-			Protocol:       "usenet",
+			Protocol:       protocolUsenet,
 			Name:           nzbClientName,
 			Category:       prowlarrCategory,
 			Host:           st.nzbHost,
@@ -123,7 +126,7 @@ func (r *Runner) wireProwlarr(ctx context.Context, res *Result, st *wiringState)
 		// at v3.2.0.5840): the client carries the directory alone.
 		result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 			Implementation: "Transmission",
-			Protocol:       "torrent",
+			Protocol:       protocolTorrent,
 			Name:           trClientName,
 			Directory:      prowlarrDownloads,
 			Host:           st.trHost,
@@ -145,7 +148,7 @@ func (r *Runner) wireProwlarr(ctx context.Context, res *Result, st *wiringState)
 		// default "RPC2", the path the filter answers.
 		result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 			Implementation: "RTorrent",
-			Protocol:       "torrent",
+			Protocol:       protocolTorrent,
 			Name:           rtClientName,
 			Category:       prowlarrCategory,
 			Directory:      prowlarrDownloads,
@@ -172,7 +175,7 @@ func (r *Runner) wireProwlarr(ctx context.Context, res *Result, st *wiringState)
 		}
 		result, err := p.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 			Implementation: "Deluge",
-			Protocol:       "torrent",
+			Protocol:       protocolTorrent,
 			Name:           dlClientName,
 			Category:       prowlarrCategory,
 			Host:           st.dlHost,

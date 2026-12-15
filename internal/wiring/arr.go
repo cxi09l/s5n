@@ -10,6 +10,8 @@ import (
 
 // wireArrs waits for every Arr instance, writes its download clients, root folder and
 // hardlink setting, and collects the Arr API keys Prowlarr and the indexers copy.
+//
+//nolint:gocognit // one client and one root-folder check per app, in the order the run takes them
 func (r *Runner) wireArrs(ctx context.Context, res *Result, st *wiringState) error {
 	c, timeout := r.Config, st.timeout
 	owned := st.owned
@@ -60,7 +62,7 @@ func (r *Runner) wireArrs(ctx context.Context, res *Result, st *wiringState) err
 			// and only the data-contract fields are overlaid.
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Sabnzbd",
-				Protocol:       "usenet",
+				Protocol:       protocolUsenet,
 				Name:           sabClientName,
 				// SABnzbd folds every category name and the Arr refuses one the app
 				// does not list, so the client carries the folded name; the directory
@@ -84,7 +86,7 @@ func (r *Runner) wireArrs(ctx context.Context, res *Result, st *wiringState) err
 			// control login empty, so the API needs none.
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Nzbget",
-				Protocol:       "usenet",
+				Protocol:       protocolUsenet,
 				Name:           nzbClientName,
 				// NZBGet matches a category without case, but the Arr's own test
 				// compares the name exactly (Nzbget.cs:303-317 at v5.0.0.3041), so
@@ -113,7 +115,7 @@ func (r *Runner) wireArrs(ctx context.Context, res *Result, st *wiringState) err
 			// v4.0.0.5292; OsPath.Contains), so no label is needed.
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Transmission",
-				Protocol:       "torrent",
+				Protocol:       protocolTorrent,
 				Name:           trClientName,
 				Directory:      inst.SavePath,
 				Host:           st.trHost,
@@ -135,7 +137,7 @@ func (r *Runner) wireArrs(ctx context.Context, res *Result, st *wiringState) err
 			// urlBase is the Arr's default "RPC2", the path the filter answers.
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "RTorrent",
-				Protocol:       "torrent",
+				Protocol:       protocolTorrent,
 				Name:           rtClientName,
 				Category:       downloadCategory(inst),
 				Directory:      inst.SavePath,
@@ -169,7 +171,7 @@ func (r *Runner) wireArrs(ctx context.Context, res *Result, st *wiringState) err
 			r.okStep(res, inst.Name+"/deluge/labels", detail)
 			result, err := arr.EnsureDownloadClient(ctx, apps.DownloadClientSpec{
 				Implementation: "Deluge",
-				Protocol:       "torrent",
+				Protocol:       protocolTorrent,
 				Name:           dlClientName,
 				Category:       label,
 				Directory:      inst.SavePath,

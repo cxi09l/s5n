@@ -1,3 +1,4 @@
+//nolint:dupl // nzbget, rtorrent and transmission wait the same way, each with its own type and row
 package wiring
 
 import (

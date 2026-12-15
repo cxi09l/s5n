@@ -36,6 +36,12 @@ const qbitClientName = "qBittorrent"
 // qBittorrent's: two clients of different protocols.
 const sabClientName = "SABnzbd"
 
+// The protocol names an Arr's and Prowlarr's download client spec carries.
+const (
+	protocolUsenet  = "usenet"
+	protocolTorrent = "torrent"
+)
+
 // nzbClientName is what NZBGet is called in an Arr's download client list, as
 // Sonarr, Radarr and Lidarr name it.
 const nzbClientName = "NZBGet"

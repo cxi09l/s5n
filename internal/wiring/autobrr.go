@@ -11,6 +11,8 @@ import (
 
 // wireAutobrr waits for autobrr, opens a session with the release Secret's password
 // and registers every downloader the release can point it at.
+//
+//nolint:gocognit // every downloader the release runs, in the order the run takes them
 func (r *Runner) wireAutobrr(ctx context.Context, res *Result, st *wiringState) error {
 	c, timeout := r.Config, st.timeout
 	owned := st.owned
@@ -106,6 +108,7 @@ func (r *Runner) wireAutobrr(ctx context.Context, res *Result, st *wiringState) 
 	// One client per Arr instance, HD and 4K alike. The host carries the Arr's
 	// base path, which autobrr uses verbatim, and the key is the Arr's own from
 	// the release Secret. Filters and actions are the operator's.
+	//nolint:dupl // each indexer names the Arrs in its own vocabulary, so the rows are not shared
 	for _, inst := range c.Instances {
 		var kind string
 		switch apps.Kind(inst.Kind) {

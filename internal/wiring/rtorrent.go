@@ -1,3 +1,4 @@
+//nolint:dupl // nzbget, rtorrent and transmission wait the same way, each with its own type and row
 package wiring
 
 import (
@@ -8,8 +9,6 @@ import (
 
 // wireRtorrent waits for rTorrent behind the chart's method filter: the Arrs dial
 // its arrs listener, which is also what proves the daemon answers.
-//
-//nolint:dupl // a torrent client's wait has its own type and receipt row; the shape is the same on purpose
 func (r *Runner) wireRtorrent(ctx context.Context, res *Result, st *wiringState) error {
 	c, timeout := r.Config, st.timeout
 	rt := apps.NewRtorrent(c.Rtorrent.URL)
