@@ -137,16 +137,6 @@ func resolveHost(ctx context.Context, resolver Resolver, host string) hostAnswer
 	return hostAnswer{addrs: addrs, err: err}
 }
 
-// ChooseIssuer is init's answer for one host name: tls.issuer when forced, else what
-// the resolution says, with the sentence init prints so the operator sees why.
-//
-// Exported for root's host-CA step, which is not init but must agree with it: the
-// anchor a self-signed box carries into its namespace is the certificate of the
-// issuer this returns, and a second implementation would be a second answer.
-func ChooseIssuer(ctx context.Context, resolver Resolver, host, forced string) (issuer, line string) {
-	return issuerFor(host, resolveHost(ctx, resolver, host), forced)
-}
-
 // issuerFor is the decision over an answer already taken, so init resolves a name
 // once for both the certificate and the app-host check.
 func issuerFor(host string, ans hostAnswer, forced string) (issuer, line string) {
