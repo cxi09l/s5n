@@ -47,26 +47,16 @@ func TestAnUnchangedOpenIsNotAWrite(t *testing.T) {
 	}
 }
 
-func TestCloseAndCloseWhere(t *testing.T) {
+func TestCloseRemovesOnlyItsNotice(t *testing.T) {
 	r := New(
 		Notice{ID: "unhealthy:radarr", Event: "unhealthy", Text: "radarr", Since: at(0)},
 		Notice{ID: "unhealthy:sonarr", Event: "unhealthy", Text: "sonarr", Since: at(1)},
 		Notice{ID: "stopped", Event: "stopped", Text: "s5n stopped", Since: at(2)},
 	)
 	r.Close("unhealthy:radarr")
-	if r.Has("unhealthy:radarr") || !r.Has("unhealthy:sonarr") || !r.Has("stopped") {
-		t.Fatalf("Close removed the wrong notices: %+v", r.Notices())
-	}
-	r.CloseWhere("unhealthy:")
-	if r.Has("unhealthy:sonarr") || !r.Has("stopped") {
-		t.Fatalf("CloseWhere removed the wrong notices: %+v", r.Notices())
-	}
-	// The whole prefix is the match: an id that merely starts with its letters
-	// stays.
-	r.Open(Notice{ID: "stopped:radarr", Event: "stopped", Text: "radarr", Since: at(3)}, at(3))
-	r.CloseWhere("stopped:")
-	if !r.Has("stopped") || r.Has("stopped:radarr") {
-		t.Fatalf("CloseWhere matched by letters, not by the whole prefix: %+v", r.Notices())
+	got := r.Notices()
+	if len(got) != 2 || got[0].ID != "unhealthy:sonarr" || got[1].ID != "stopped" {
+		t.Fatalf("Close removed the wrong notices: %+v", got)
 	}
 }
 

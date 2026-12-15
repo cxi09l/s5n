@@ -10,7 +10,6 @@ package attention
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -102,29 +101,6 @@ func (r *Record) Close(id string) {
 		r.dirty = true
 		return
 	}
-}
-
-// CloseWhere removes every notice whose id starts with prefix.
-func (r *Record) CloseWhere(prefix string) {
-	kept := r.notices[:0]
-	for _, n := range r.notices {
-		if strings.HasPrefix(n.ID, prefix) {
-			r.dirty = true
-			continue
-		}
-		kept = append(kept, n)
-	}
-	r.notices = kept
-}
-
-// Has reports whether one id is open.
-func (r *Record) Has(id string) bool {
-	for _, n := range r.notices {
-		if n.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 // dropOldest keeps the newest MaxNotices: a condition older than all of them is
