@@ -272,15 +272,23 @@ type ownedField struct {
 	secret bool
 }
 
+// findByID is the row with that id: how every locate* honours a recorded id.
+func findByID(list []Item, id int) (Item, bool) {
+	for _, e := range list {
+		if e.Int("id") == id {
+			return e, true
+		}
+	}
+	return nil, false
+}
+
 // locateOwned finds the object the Job owns: a recorded id is authoritative (a rename
 // is the user's, and a missing id means recreate), and with nothing recorded an object
 // with the expected name is adopted, as a first run always has.
 func locateOwned(list []Item, ownedID int, name string) (cur Item, found, recreated bool, previousID int) {
 	if ownedID != 0 {
-		for _, item := range list {
-			if item.Int("id") == ownedID {
-				return item, true, false, 0
-			}
+		if item, ok := findByID(list, ownedID); ok {
+			return item, true, false, 0
 		}
 		return nil, false, true, ownedID
 	}
@@ -301,14 +309,10 @@ func locateOwned(list []Item, ownedID int, name string) (cur Item, found, recrea
 //
 // Two enabled clients of that implementation at that host are a refusal rather than a
 // pick: nothing says which the operator means.
-//
-//nolint:dupl // qui's instance and an Arr's client are different types with the same rules; sharing the body would mean sharing their specs too.
 func locateArrClient(list []Item, spec DownloadClientSpec, ownedID int) (cur Item, found, recreated bool, previousID int, err error) {
 	if ownedID != 0 {
-		for _, item := range list {
-			if item.Int("id") == ownedID {
-				return item, true, false, 0, nil
-			}
+		if item, ok := findByID(list, ownedID); ok {
+			return item, true, false, 0, nil
 		}
 		return nil, false, true, ownedID, nil
 	}

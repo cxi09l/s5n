@@ -117,19 +117,12 @@ type DownloaderSpec struct {
 // adopted and the receipt says so.
 func locateAutobrrClient(list []Item, spec DownloaderSpec, ownedID int) (cur Item, found, recreated bool, previousID int, note string) {
 	if ownedID != 0 {
-		for _, item := range list {
-			if item.Int("id") == ownedID {
-				return item, true, false, 0, ""
-			}
+		if item, ok := findByID(list, ownedID); ok {
+			return item, true, false, 0, ""
 		}
 	}
 	if same := autobrrHostMatches(list, spec); len(same) > 0 {
-		best := same[0]
-		for _, item := range same[1:] {
-			if item.Int("id") < best.Int("id") {
-				best = item
-			}
-		}
+		best := lowestID(same)
 		return best, true, false, 0, adoptionNote(best, same, ownedID)
 	}
 	if ownedID != 0 {
@@ -139,6 +132,18 @@ func locateAutobrrClient(list []Item, spec DownloaderSpec, ownedID int) (cur Ite
 		return item, true, false, 0, ""
 	}
 	return nil, false, false, 0, ""
+}
+
+// lowestID is the candidate with the lowest id: the row box adopts when several sit
+// at its address.
+func lowestID(same []Item) Item {
+	best := same[0]
+	for _, item := range same[1:] {
+		if item.Int("id") < best.Int("id") {
+			best = item
+		}
+	}
+	return best
 }
 
 // adoptionNote is the receipt's line for a client found by its address rather

@@ -259,10 +259,8 @@ func newSeerrArr(kind Kind) Item {
 // spec's name. Two at that address are a refusal: nothing says which one box means.
 func locateSeerrArr(list []Item, spec SeerrArrSpec, ownedID int, recorded bool) (Item, bool, bool, int, error) {
 	if recorded {
-		for _, item := range list {
-			if item.Int("id") == ownedID {
-				return item, true, false, 0, nil
-			}
+		if item, ok := findByID(list, ownedID); ok {
+			return item, true, false, 0, nil
 		}
 		return nil, false, true, ownedID, nil
 	}

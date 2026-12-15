@@ -187,10 +187,8 @@ func (q *Qui) EnsureInstance(ctx context.Context, spec QuiInstanceSpec, ownedID 
 // are a refusal, because nothing says which history to keep.
 func locateQui(list []Item, spec QuiInstanceSpec, ownedID int) (cur Item, found, recreated bool, previousID int, err error) {
 	if ownedID != 0 {
-		for _, item := range list {
-			if item.Int("id") == ownedID {
-				return item, true, false, 0, nil
-			}
+		if item, ok := findByID(list, ownedID); ok {
+			return item, true, false, 0, nil
 		}
 		return nil, false, true, ownedID, nil
 	}
@@ -395,19 +393,12 @@ func (q *Qui) EnsureArrInstance(ctx context.Context, spec QuiArrSpec, ownedID in
 // another Arr, and adopting it would leave the remote one holding this release's key.
 func locateQuiArr(list []Item, spec QuiArrSpec, ownedID int) (cur Item, found, recreated bool, previousID int, note string) {
 	if ownedID != 0 {
-		for _, item := range list {
-			if item.Int("id") == ownedID {
-				return item, true, false, 0, ""
-			}
+		if item, ok := findByID(list, ownedID); ok {
+			return item, true, false, 0, ""
 		}
 	}
 	if same := quiArrURLMatches(list, spec); len(same) > 0 {
-		best := same[0]
-		for _, item := range same[1:] {
-			if item.Int("id") < best.Int("id") {
-				best = item
-			}
-		}
+		best := lowestID(same)
 		return best, true, false, 0, adoptionNote(best, same, ownedID)
 	}
 	if ownedID != 0 {
