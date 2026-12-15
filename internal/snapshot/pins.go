@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
@@ -57,9 +56,7 @@ func LoadPins(configRoot string) ([]Pin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pins %s: %w", PinsPath(configRoot), err)
 	}
-	for i := range pins {
-		pins[i].Resolved = pins[i].Resolved.UTC()
-	}
+	normalizePins(pins)
 	return pins, nil
 }
 
@@ -71,31 +68,26 @@ func SavePins(configRoot string, pins []Pin) error {
 	if err != nil {
 		return fmt.Errorf("pins %s: %w", PinsPath(configRoot), err)
 	}
-	for i := range checked {
-		checked[i].Resolved = checked[i].Resolved.UTC()
-	}
+	normalizePins(checked)
 	return saveBoxFile(configRoot, pinsFileRecord, pinsFile{Pins: checked}, len(checked) == 0)
+}
+
+func normalizePins(pins []Pin) {
+	for i := range pins {
+		pins[i].Resolved = pins[i].Resolved.UTC()
+	}
 }
 
 // WithPin puts one app's resolution in place of any it had, in app order: a tag
 // followed from one digest to another leaves one record, not two.
 func WithPin(pins []Pin, p Pin) []Pin {
-	out := WithoutPin(pins, p.App)
-	out = append(out, p)
-	sortPins(out)
-	return out
+	return withRecord(pins, p)
 }
 
 // WithoutPin drops one app's resolution and keeps the rest in order. Removing one
 // an app does not have is not a change.
 func WithoutPin(pins []Pin, app string) []Pin {
-	out := make([]Pin, 0, len(pins))
-	for _, p := range pins {
-		if p.App != app {
-			out = append(out, p)
-		}
-	}
-	return out
+	return withoutRecord(pins, app)
 }
 
 // PinFor is one app's record, if the box keeps one.
@@ -112,18 +104,9 @@ func PinFor(pins []Pin, app string) (Pin, bool) {
 // render: a name that is not an instance name, a reference missing a part, a
 // digest that is not one, two records for one app.
 func checkedPins(pins []Pin) ([]Pin, error) {
-	out := make([]Pin, len(pins))
-	copy(out, pins)
-	sortPins(out)
-	for i, p := range out {
-		if err := checkPin(p); err != nil {
-			return nil, err
-		}
-		if i > 0 && out[i-1].App == p.App {
-			return nil, fmt.Errorf("%s is pinned twice; a box keeps one record per app", p.App)
-		}
-	}
-	return out, nil
+	return checkRecords(pins, checkPin, func(p Pin) error {
+		return fmt.Errorf("%s is pinned twice; a box keeps one record per app", p.App)
+	})
 }
 
 // checkPin refuses one record box could not render, or could render against the
@@ -166,8 +149,4 @@ func CheckDigest(digest string) error {
 	return nil
 }
 
-// sortPins orders pins by app, so two runs that follow the same apps write the
-// same bytes.
-func sortPins(pins []Pin) {
-	sort.Slice(pins, func(i, j int) bool { return pins[i].App < pins[j].App })
-}
+func (p Pin) app() string { return p.App }

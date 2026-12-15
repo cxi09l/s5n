@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
@@ -70,9 +69,7 @@ func LoadHolds(configRoot string) ([]Hold, error) {
 	if err != nil {
 		return nil, fmt.Errorf("holds %s: %w", HoldsPath(configRoot), err)
 	}
-	for i := range holds {
-		holds[i].Since = holds[i].Since.UTC()
-	}
+	normalizeHolds(holds)
 	return holds, nil
 }
 
@@ -84,50 +81,36 @@ func SaveHolds(configRoot string, holds []Hold) error {
 	if err != nil {
 		return fmt.Errorf("holds %s: %w", HoldsPath(configRoot), err)
 	}
-	for i := range checked {
-		checked[i].Since = checked[i].Since.UTC()
-	}
+	normalizeHolds(checked)
 	return saveBoxFile(configRoot, holdsFileRecord, holdsFile{Holds: checked}, len(checked) == 0)
+}
+
+func normalizeHolds(holds []Hold) {
+	for i := range holds {
+		holds[i].Since = holds[i].Since.UTC()
+	}
 }
 
 // WithHold puts one app's hold in place of any it had, in app order: a hold is never
 // added beside the one it replaces, or two of them would leave box whichever it read
 // first.
 func WithHold(holds []Hold, h Hold) []Hold {
-	out := WithoutHold(holds, h.App)
-	out = append(out, h)
-	sortHolds(out)
-	return out
+	return withRecord(holds, h)
 }
 
 // WithoutHold drops one app's hold and keeps the rest in order. Removing a hold an
 // app does not have is not a change.
 func WithoutHold(holds []Hold, app string) []Hold {
-	out := make([]Hold, 0, len(holds))
-	for _, h := range holds {
-		if h.App != app {
-			out = append(out, h)
-		}
-	}
-	return out
+	return withoutRecord(holds, app)
 }
 
 // checkedHolds copies a list, sorts it by app and refuses anything box could not act
 // on: a name that is not an instance name, half an image reference, a step that is
 // not a name, an unknown writer, two holds for one app.
 func checkedHolds(holds []Hold) ([]Hold, error) {
-	out := make([]Hold, len(holds))
-	copy(out, holds)
-	sortHolds(out)
-	for i, h := range out {
-		if err := checkHold(h); err != nil {
-			return nil, err
-		}
-		if i > 0 && out[i-1].App == h.App {
-			return nil, fmt.Errorf("%s is held twice; a box keeps one hold per app", h.App)
-		}
-	}
-	return out, nil
+	return checkRecords(holds, checkHold, func(h Hold) error {
+		return fmt.Errorf("%s is held twice; a box keeps one hold per app", h.App)
+	})
 }
 
 // checkHold refuses one hold box could not apply, or could apply to the wrong app.
@@ -173,8 +156,4 @@ func checkApp(app string) error {
 	return nil
 }
 
-// sortHolds orders holds by app, so two runs that hold the same apps write the same
-// bytes.
-func sortHolds(holds []Hold) {
-	sort.Slice(holds, func(i, j int) bool { return holds[i].App < holds[j].App })
-}
+func (h Hold) app() string { return h.App }
