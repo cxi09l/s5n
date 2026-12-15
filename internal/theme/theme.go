@@ -324,16 +324,6 @@ func Parse(name string) (Selection, error) {
 	return Selection{Theme: Default()}, &UnknownError{Name: want}
 }
 
-// Resolve is Parse and Pick in one step: the variant to draw with on a terminal
-// that is dark or not.
-func Resolve(name string, dark bool) (Variant, error) {
-	s, err := Parse(name)
-	if err != nil {
-		return Default().Dark, err
-	}
-	return s.Pick(dark), nil
-}
-
 // Names is every name Parse accepts, pairs and variants, in registry order.
 func Names() []string {
 	names := make([]string, 0, len(themes)*3)
