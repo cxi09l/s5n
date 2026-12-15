@@ -264,7 +264,7 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 	yes, _ := o.unattended()
 
 	// Reuse bootstrap's cluster, as apply does.
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: *o.record})
+	kc, err := resolveKubeconfig(*o.kubeconfig, *o.record)
 	if err != nil {
 		return err
 	}

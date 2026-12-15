@@ -45,11 +45,7 @@ func NewCluster(kubeconfig string, namespaces []string) (*Cluster, error) {
 	if kubeconfig == "" {
 		return nil, fmt.Errorf("no kubeconfig: discovery reads a source cluster through one")
 	}
-	cfg, err := kube.Config(kubeconfig)
-	if err != nil {
-		return nil, fmt.Errorf("kubeconfig %s: %w", kubeconfig, err)
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
+	cs, err := kube.Clientset(kubeconfig)
 	if err != nil {
 		return nil, fmt.Errorf("cluster client: %w", err)
 	}

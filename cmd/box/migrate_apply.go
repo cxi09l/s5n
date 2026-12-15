@@ -25,7 +25,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/swizzin/s5n/internal/archive"
-	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/catalog"
 	"github.com/swizzin/s5n/internal/kube"
 	"github.com/swizzin/s5n/internal/migrate/apply"
@@ -383,7 +382,7 @@ func adoptPrepare(ctx context.Context, o *migrateApplyFlags, opened *bundle.Open
 	if err != nil {
 		return in, err
 	}
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: *o.install.record})
+	kc, err := resolveKubeconfig(*o.kubeconfig, *o.install.record)
 	if err != nil {
 		return in, err
 	}
@@ -610,11 +609,7 @@ func migrateEnv(p *plan.Plan, opened *bundle.Opened, o *migrateApplyFlags, sb *s
 	}
 	env.Enabled = func(instance string) bool { return apply.EnabledIn(values, instance) }
 
-	cfg, err := kube.Config(kc)
-	if err != nil {
-		return env, nil, fmt.Errorf("kubeconfig %s: %w", kc, err)
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
+	cs, err := kube.Clientset(kc)
 	if err != nil {
 		return env, nil, fmt.Errorf("cluster client: %w", err)
 	}
@@ -1365,15 +1360,11 @@ func enabledApps(sb *seedbox.Seedbox) []string {
 
 // rehearsalGateAddress is the DNS metrics port the lock denies.
 func rehearsalGateAddress(ctx context.Context, o *migrateApplyFlags) (netproof.Target, error) {
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: *o.install.record})
+	kc, err := resolveKubeconfig(*o.kubeconfig, *o.install.record)
 	if err != nil {
 		return netproof.Target{}, err
 	}
-	cfg, err := kube.Config(kc)
-	if err != nil {
-		return netproof.Target{}, fmt.Errorf("kubeconfig %s: %w", kc, err)
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
+	cs, err := kube.Clientset(kc)
 	if err != nil {
 		return netproof.Target{}, fmt.Errorf("cluster client: %w", err)
 	}

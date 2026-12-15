@@ -100,6 +100,42 @@ func TestFlagsWrapHelmsConfigs(t *testing.T) {
 	}
 }
 
+func TestClientset(t *testing.T) {
+	valid := writeKubeconfig(t)
+	missing := filepath.Join(t.TempDir(), "gone")
+	// An empty file loads as an empty config, whose error names no file.
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "valid", path: valid},
+		{name: "empty", path: "", want: "no kubeconfig"},
+		{name: "missing", path: missing, want: missing},
+		{name: "names the file", path: empty, want: "kubeconfig " + empty},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cs, err := Clientset(tc.path)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("Clientset(%q) error = %v, want %q", tc.path, err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Clientset(%q): %v", tc.path, err)
+			}
+			if cs == nil || cs.CoreV1() == nil {
+				t.Fatal("Clientset returned no client")
+			}
+		})
+	}
+}
+
 // An empty path would let client-go fall back to KUBECONFIG or ~/.kube/config, a
 // cluster box was never told to touch.
 func TestConfigRefusesAnEmptyPath(t *testing.T) {

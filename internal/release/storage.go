@@ -149,11 +149,7 @@ func NewStorage(kubeconfig, namespace string) (*KubeStorage, error) {
 	if namespace == "" {
 		return nil, fmt.Errorf("no namespace: the grant names the release namespace")
 	}
-	cfg, err := kube.Config(kubeconfig)
-	if err != nil {
-		return nil, fmt.Errorf("kubeconfig %s: %w", kubeconfig, err)
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
+	cs, err := kube.Clientset(kubeconfig)
 	if err != nil {
 		return nil, fmt.Errorf("storage client for %s: %w", namespace, err)
 	}

@@ -3,15 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
-	"k8s.io/client-go/kubernetes"
-
 	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/attention/configmap"
-	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/kube"
 	"github.com/swizzin/s5n/internal/notice"
@@ -194,7 +190,7 @@ func readings(in map[string]update.AppHealth) map[string]notice.Reading {
 // healthOnly is a not-due wake's read: no registry, no self-update. It resolves
 // the cluster and files itself, because the chart half does not run.
 func healthOnly(ctx context.Context, o *updateFlags, out say.Reporter, conf hostconf.Config) {
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: *o.record})
+	kc, err := resolveKubeconfig(*o.kubeconfig, *o.record)
 	if err != nil {
 		out.Warn(fmt.Sprintf("not checking on the apps: %v", err))
 		return
@@ -240,19 +236,16 @@ func boxHealth(kc, namespace, configRoot string, out say.Reporter, conf hostconf
 // cannot be built is one line: the webhook still says what happened, and the
 // banner is the half that is missing.
 func recorderFor(kc, namespace string, out say.Reporter) attention.Recorder {
-	cfg, err := kube.Config(kc)
-	if err == nil {
-		var cs *kubernetes.Clientset
-		if cs, err = kubernetes.NewForConfig(cfg); err == nil {
-			return attention.Recorder{Writer: configmap.Writer{
-				Client:    cs,
-				Namespace: namespace,
-				Name:      release.ReleaseName + "-attention",
-			}}
-		}
+	cs, err := kube.Clientset(kc)
+	if err != nil {
+		say.Or(out, nil).Warn("not recording what the dashboard shows: " + err.Error())
+		return attention.Recorder{}
 	}
-	say.Or(out, nil).Warn("not recording what the dashboard shows: " + err.Error())
-	return attention.Recorder{}
+	return attention.Recorder{Writer: configmap.Writer{
+		Client:    cs,
+		Namespace: namespace,
+		Name:      release.ReleaseName + "-attention",
+	}}
 }
 
 // noticeFrom is update's report of an event as the body box posts.

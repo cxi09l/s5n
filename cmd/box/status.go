@@ -945,7 +945,7 @@ type statusRead func(ctx context.Context, namespace string) (clusterFacts, error
 // workloads and the receipt, so all three share the caller's deadline.
 func clusterReader(o *statusFlags) statusRead {
 	return func(ctx context.Context, namespace string) (clusterFacts, error) {
-		kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: *o.record})
+		kc, err := resolveKubeconfig(*o.kubeconfig, *o.record)
 		if err != nil {
 			return clusterFacts{}, err
 		}
@@ -961,11 +961,7 @@ func clusterReader(o *statusFlags) statusRead {
 		} else if err != nil {
 			return clusterFacts{}, err
 		}
-		cfg, err := kube.Config(kc)
-		if err != nil {
-			return clusterFacts{}, err
-		}
-		cs, err := kubernetes.NewForConfig(cfg)
+		cs, err := kube.Clientset(kc)
 		if err != nil {
 			return clusterFacts{}, fmt.Errorf("cluster client for %s: %w", namespace, err)
 		}

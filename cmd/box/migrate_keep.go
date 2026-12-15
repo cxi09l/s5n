@@ -14,7 +14,6 @@ import (
 
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/migrate/discover"
-	"github.com/swizzin/s5n/internal/release"
 )
 
 // keepBlockers is in reading order: the cluster first, then its objects.
@@ -25,7 +24,7 @@ func keepBlockers(ctx context.Context, o cutoverOptions, read migrationRead) ([]
 	if !ok {
 		return nil, errors.New("the keep path checks the source's own cluster, and this read is not of one")
 	}
-	kc, err := release.ResolveKubeconfig(o.Kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+	kc, err := resolveKubeconfig(o.Kubeconfig, bootstrap.RecordPath)
 	if err != nil {
 		return nil, err
 	}

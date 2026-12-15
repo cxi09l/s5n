@@ -12,8 +12,6 @@ import (
 	"fmt"
 	"time"
 
-	"k8s.io/client-go/kubernetes"
-
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/kube"
 	migrateapply "github.com/swizzin/s5n/internal/migrate/apply"
@@ -88,11 +86,7 @@ func proveNetworkPolicy(ctx context.Context, kc, namespace string, chart release
 	if err != nil {
 		return err
 	}
-	cfg, err := kube.Config(kc)
-	if err != nil {
-		return fmt.Errorf("kubeconfig %s: %w", kc, err)
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
+	cs, err := kube.Clientset(kc)
 	if err != nil {
 		return fmt.Errorf("cluster client: %w", err)
 	}

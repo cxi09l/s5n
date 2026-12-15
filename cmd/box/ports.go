@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/kube"
-	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/setup"
 )
 
@@ -18,7 +16,7 @@ import (
 // user's run never lists anything. The kubeconfig resolves inside the closure.
 func nodePorts(kubeconfig string) func(context.Context) ([]setup.NodePort, error) {
 	return func(ctx context.Context) ([]setup.NodePort, error) {
-		kc, err := release.ResolveKubeconfig(kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+		kc, err := resolveKubeconfig(kubeconfig, bootstrap.RecordPath)
 		if err != nil {
 			return nil, err
 		}
