@@ -222,7 +222,9 @@ func randomString(n int) (string, error) {
 	return randomFrom(OIDCAlphabet, n)
 }
 
-// randomFrom is randomString for a caller that names its alphabet.
+// randomFrom draws n characters from alphabet with rejection sampling, so every
+// character is equally likely: 256 is not a multiple of most alphabet sizes, and
+// folding an out-of-range byte with a modulo would bias some characters.
 func randomFrom(alphabet string, n int) (string, error) {
 	out := make([]byte, 0, n)
 	buf := make([]byte, 64)

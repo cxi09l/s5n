@@ -1,7 +1,6 @@
 package authelia
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -203,24 +202,5 @@ const passwordAlphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456
 // GeneratePassword returns a random password from crypto/rand only; a failure is
 // an error rather than a fallback, because a predictable password is the login.
 func GeneratePassword() (string, error) {
-	out := make([]byte, 0, GeneratedPasswordLength)
-	buf := make([]byte, 64)
-	// 58 is not a divisor of 256, so a byte outside the largest multiple is
-	// rejected rather than folded in: a modulo would bias some characters.
-	limit := 256 - (256 % len(passwordAlphabet))
-	for len(out) < GeneratedPasswordLength {
-		if _, err := rand.Read(buf); err != nil {
-			return "", fmt.Errorf("generate password: %w", err)
-		}
-		for _, b := range buf {
-			if int(b) >= limit {
-				continue
-			}
-			out = append(out, passwordAlphabet[int(b)%len(passwordAlphabet)])
-			if len(out) == GeneratedPasswordLength {
-				break
-			}
-		}
-	}
-	return string(out), nil
+	return randomFrom(passwordAlphabet, GeneratedPasswordLength)
 }
