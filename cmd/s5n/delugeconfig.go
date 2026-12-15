@@ -47,6 +47,11 @@ func runDelugeConfig(args []string) error {
 	if *peerPort <= 0 {
 		return fmt.Errorf("--peer-port is required")
 	}
+	if *preset != "" {
+		if err := delconf.ValidatePreset(*preset); err != nil {
+			return err
+		}
+	}
 	if *webPasswordFile == "" || *daemonPasswordFile == "" {
 		return fmt.Errorf("--web-password-file and --daemon-password-file are required")
 	}
