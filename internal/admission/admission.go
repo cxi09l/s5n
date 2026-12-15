@@ -1,4 +1,4 @@
-// Package admission is the platform layer's admission contract: Render turns one
+// Package admission is the platform layer's admission contract: RenderChart turns one
 // user's grant into the params ConfigMap and the bindings that attach the platform
 // policies to that namespace, and UnblessedImages applies the image rule to pods that
 // already exist, which a binding never re-checks.
@@ -277,19 +277,8 @@ func grantedPorts(ports []NodePort, allowed []string) []int {
 	return out
 }
 
-// Render is the pure render: variants.yaml's bytes and one grant in, the objects
-// that carry it out. The caller writes them; this package never talks to a
-// cluster.
-func Render(variants []byte, g Grant) (Docs, error) {
-	if err := g.validate(); err != nil {
-		return Docs{}, err
-	}
-	return renderForValidGrant(variants, g)
-}
-
-// renderForValidGrant is Render without the grant validation, keeping the two
-// error sources distinguishable: a bad namespace is the caller's input, a file
-// this cannot read is the chart's.
+// renderForValidGrant renders a grant its caller already validated: variants.yaml's
+// bytes and one grant in, the objects that carry it out.
 func renderForValidGrant(variants []byte, g Grant) (Docs, error) {
 	repos, err := blessedRepositories(variants, g.Allowed)
 	if err != nil {
