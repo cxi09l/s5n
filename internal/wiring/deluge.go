@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/swizzin/s5n/internal/apps"
 )
@@ -17,12 +18,10 @@ func (r *Runner) wireDeluge(ctx context.Context, res *Result, st *wiringState) e
 		return r.ensure(res, "deluge/credentials", apps.Unchanged, err)
 	}
 	dl := apps.NewDeluge(c.Deluge.URL, c.Deluge.URLBase, dlPassword)
-	st.dl = dl
 	dlHost, dlPort, err := hostPort(c.Deluge.URL)
 	if err != nil {
 		return r.ensure(res, "deluge/url", apps.Unchanged, err)
 	}
-	st.dlHost, st.dlPort, st.dlPassword = dlHost, dlPort, dlPassword
 	r.logf("waiting for Deluge at %s", c.Deluge.URL)
 	if err := dl.WaitReady(ctx, timeout); err != nil {
 		return r.ensure(res, "deluge/ready", apps.Unchanged, err)
@@ -48,5 +47,53 @@ func (r *Runner) wireDeluge(ctx context.Context, res *Result, st *wiringState) e
 			return err
 		}
 	}
+
+	// Deluge's category is a label its settings restrict to letters, digits and
+	// hyphens (DelugeSettings.cs:14 at the pinned tags). An Arr's client carries the
+	// fold and the instance's own directory, so a download lands in
+	// /data/downloads/<category>; Prowlarr's settings have a category but no
+	// directory (DelugeSettings.cs:48-49 at v3.2.0.5840), so its client carries
+	// Prowlarr's own category and Deluge saves under its configured path.
+	spec := func(category, directory string) apps.DownloadClientSpec {
+		return apps.DownloadClientSpec{
+			Implementation: "Deluge",
+			Protocol:       protocolTorrent,
+			Name:           dlClientName,
+			Category:       category,
+			Directory:      directory,
+			Host:           dlHost,
+			Port:           dlPort,
+			URLBase:        c.Deluge.URLBase,
+			Password:       dlPassword,
+			Priority:       delClientPriority,
+		}
+	}
+	st.clients = append(st.clients, downloadClient{
+		step: prowlarrClientDeluge, key: prowlarrClientDeluge,
+		arrID: (*OwnedRecord).ArrDelugeClientID, setArrID: (*OwnedRecord).SetArrDelugeClientID,
+		forArr: func(inst Instance) apps.DownloadClientSpec {
+			return spec(labelValue(downloadCategory(inst)), inst.SavePath)
+		},
+		forProwlarr: func() apps.DownloadClientSpec { return spec(prowlarrCategory, "") },
+		// Existing torrents from before the label was set would drop out of the
+		// Arr's queue, which asks the plugin for the label alone.
+		prepareArr: func(ctx context.Context, res *Result, inst Instance) error {
+			count, err := dl.LabelTorrents(ctx, inst.SavePath, labelValue(downloadCategory(inst)))
+			if err != nil {
+				return r.ensure(res, inst.Name+"/deluge/labels", apps.Unchanged, err)
+			}
+			detail := "0 unlabeled"
+			if count > 0 {
+				detail = fmt.Sprintf("%d labeled", count)
+			}
+			r.okStep(res, inst.Name+"/deluge/labels", detail)
+			return nil
+		},
+		// The label must exist before a grab sets it; see EnsureLabel.
+		prepareProwlarr: func(ctx context.Context, res *Result) error {
+			change, err := dl.EnsureLabel(ctx, prowlarrCategory)
+			return r.ensure(res, "deluge/label/"+prowlarrCategory, change, err)
+		},
+	})
 	return nil
 }

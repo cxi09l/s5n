@@ -3,6 +3,7 @@ package wiring
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/swizzin/s5n/internal/apps"
 )
@@ -17,12 +18,10 @@ func (r *Runner) wireSabnzbd(ctx context.Context, res *Result, st *wiringState) 
 		return r.ensure(res, "sabnzbd/credentials", apps.Unchanged, err)
 	}
 	sab := apps.NewSabnzbd(c.Sabnzbd.URL, c.Sabnzbd.URLBase, sabKey)
-	st.sab = sab
 	sabHost, sabPort, err := hostPort(c.Sabnzbd.URL)
 	if err != nil {
 		return r.ensure(res, "sabnzbd/url", apps.Unchanged, err)
 	}
-	st.sabHost, st.sabPort, st.sabKey = sabHost, sabPort, sabKey
 	r.logf("waiting for SABnzbd at %s%s", c.Sabnzbd.URL, c.Sabnzbd.URLBase)
 	if err := sab.WaitReady(ctx, timeout); err != nil {
 		return r.ensure(res, "sabnzbd/ready", apps.Unchanged, err)
@@ -81,5 +80,28 @@ func (r *Runner) wireSabnzbd(ctx context.Context, res *Result, st *wiringState) 
 			return err
 		}
 	}
+
+	// The same rule as qBittorrent's client: the live object is the operator's, and
+	// only the data-contract fields are overlaid. SABnzbd folds every category name
+	// and the Arr refuses one the app does not list, so the client carries the folded
+	// name; the directory keeps the Arrs' spelling (4K/Movies under 4k/movies).
+	spec := func(category string) apps.DownloadClientSpec {
+		return apps.DownloadClientSpec{
+			Implementation: "Sabnzbd",
+			Protocol:       protocolUsenet,
+			Name:           sabClientName,
+			Category:       strings.ToLower(category),
+			Host:           sabHost,
+			Port:           sabPort,
+			URLBase:        c.Sabnzbd.URLBase,
+			APIKey:         sabKey,
+		}
+	}
+	st.clients = append(st.clients, downloadClient{
+		step: prowlarrClientSabnzbd, key: prowlarrClientSabnzbd,
+		arrID: (*OwnedRecord).ArrSabnzbdClientID, setArrID: (*OwnedRecord).SetArrSabnzbdClientID,
+		forArr:      func(inst Instance) apps.DownloadClientSpec { return spec(downloadCategory(inst)) },
+		forProwlarr: func() apps.DownloadClientSpec { return spec(prowlarrCategory) },
+	})
 	return nil
 }

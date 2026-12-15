@@ -25,11 +25,12 @@ func TestWiringWiresRtorrent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, Summary(res))
 	}
-	for _, name := range []string{"rtorrent/ready", "sonarr/rtorrent", "radarr/rtorrent"} {
+	for _, name := range []string{"rtorrent/ready", "sonarr/rtorrent", "radarr/rtorrent", "prowlarr/rtorrent"} {
 		if step := stepByName(t, res, name); step.Result != "ok" {
 			t.Errorf("%s = %+v, want ok", name, step)
 		}
 	}
+	assertProwlarrRtorrent(t, h.stack, portOf(t, srv.URL), h.config.Prowlarr.SavePath+"/prowlarr")
 	for _, c := range h.stack.clients["sonarr"] {
 		if c.Str("implementation") == "RTorrent" {
 			if got := c.Int("priority"); got != 40 {
@@ -180,5 +181,32 @@ func TestWiringWiresRtorrentIntoAutobrr(t *testing.T) {
 	}
 	if step := stepByName(t, again, "autobrr/downloader/rtorrent"); step.Detail != "unchanged" {
 		t.Fatalf("second autobrr/downloader/rtorrent = %+v, want unchanged", step)
+	}
+}
+
+// assertProwlarrRtorrent: Prowlarr's client takes both its own category and its own
+// downloads directory.
+func assertProwlarrRtorrent(t *testing.T, stack *fakeStack, port int, directory string) {
+	t.Helper()
+	var found apps.Item
+	for _, c := range stack.pClients {
+		if c.Str("implementation") == "RTorrent" {
+			found = c
+		}
+	}
+	if found == nil {
+		t.Fatalf("Prowlarr has no rTorrent client: %v", stack.pClients)
+	}
+	fields := map[string]any{}
+	for _, f := range found.Fields() {
+		fields[f.Str("name")] = f["value"]
+	}
+	if got, _ := fields["port"].(float64); int(got) != port {
+		t.Errorf("Prowlarr's rTorrent port = %v, want %d", fields["port"], port)
+	}
+	for name, want := range map[string]any{"urlBase": "RPC2", "category": "prowlarr", "directory": directory} {
+		if fields[name] != want {
+			t.Errorf("Prowlarr's rTorrent %s = %v, want %v", name, fields[name], want)
+		}
 	}
 }

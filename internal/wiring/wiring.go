@@ -148,32 +148,13 @@ type Runner struct {
 }
 
 // wiringState is what the ordered steps of one run share: the owned record, the
-// clients each later step dials and the Arr keys Prowlarr and the indexers copy.
+// download clients the Arrs and Prowlarr are given, the Arr keys Prowlarr and the
+// indexers copy, and the Plex server the apps that attach to it read.
 type wiringState struct {
 	owned   *OwnedRecord
 	timeout time.Duration
 	arrKeys map[string]string
-
-	qbit       *apps.Qbit
-	qbitHost   string
-	qbitPort   int
-	sab        *apps.Sabnzbd
-	sabHost    string
-	sabPort    int
-	sabKey     string
-	nzb        *apps.Nzbget
-	nzbHost    string
-	nzbPort    int
-	tr         *apps.Transmission
-	trHost     string
-	trPort     int
-	rt         *apps.Rtorrent
-	rtHost     string
-	rtPort     int
-	dl         *apps.Deluge
-	dlHost     string
-	dlPort     int
-	dlPassword string
+	clients []downloadClient
 
 	plexIdentity *apps.Identity
 	plex         *apps.Plex
