@@ -1,13 +1,11 @@
 package fastresume
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/swizzin/s5n/internal/migrate/bencode"
@@ -145,11 +143,9 @@ func snapshot(t *testing.T, dir string) map[string][]byte {
 	return out
 }
 
-func TestRewriteDirRewritesBothShapes(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "copy")
-	writeFiles(t, src, map[string][]byte{
+func TestRewriteRewritesBothShapes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "resume")
+	writeFiles(t, dir, map[string][]byte{
 		"h1.fastresume": lt12Resume("/downloads/Movies", "/downloads/Movies", "/downloads/Movies",
 			"a/relative.name.mkv", "/downloads/Movies/absolute.name.mkv"),
 		"h2.fastresume": lt12Resume("/downloads/Series", "", ""),
@@ -158,11 +154,13 @@ func TestRewriteDirRewritesBothShapes(t *testing.T) {
 		"h1.torrent": []byte(dict("info", dict("name", bstr("Some.Film.2024.1080p")))),
 		"queue":      []byte(list(bstr(infoHash))),
 	})
-	before := snapshot(t, src)
 
-	rep, err := RewriteDir(src, dst, "qbittorrent", testTable(t))
+	rep, gaps, err := Rewrite(dir, "qbittorrent", testTable(t))
 	if err != nil {
-		t.Fatalf("RewriteDir: %v", err)
+		t.Fatalf("Rewrite: %v", err)
+	}
+	if len(gaps) != 0 {
+		t.Errorf("gaps = %v, want none", gaps)
 	}
 
 	want := map[string][]byte{
@@ -174,14 +172,14 @@ func TestRewriteDirRewritesBothShapes(t *testing.T) {
 		"h1.torrent": []byte(dict("info", dict("name", bstr("Some.Film.2024.1080p")))),
 		"queue":      []byte(list(bstr(infoHash))),
 	}
-	got := snapshot(t, dst)
+	got := snapshot(t, dir)
 	if !reflect.DeepEqual(got, want) {
 		for name := range want {
 			if !reflect.DeepEqual(got[name], want[name]) {
 				t.Errorf("%s:\n got %q\nwant %q", name, got[name], want[name])
 			}
 		}
-		t.Fatalf("dst names = %v, want %v", namesOf(got), namesOf(want))
+		t.Fatalf("dir names = %v, want %v", namesOf(got), namesOf(want))
 	}
 
 	wantReport := Report{
@@ -196,125 +194,70 @@ func TestRewriteDirRewritesBothShapes(t *testing.T) {
 	if !reflect.DeepEqual(rep, wantReport) {
 		t.Errorf("report = %+v, want %+v", rep, wantReport)
 	}
-
-	if !reflect.DeepEqual(snapshot(t, src), before) {
-		t.Error("RewriteDir changed the source directory, which it only reads")
-	}
 }
 
-func TestRewriteDirDryRunWritesNothing(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "copy")
-	writeFiles(t, src, map[string][]byte{
+func TestScanReportsWhatRewriteDoes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "resume")
+	writeFiles(t, dir, map[string][]byte{
 		"h1.fastresume": lt12Resume("/downloads/Movies", "/downloads/Movies", "/downloads/Movies"),
 		"h1.torrent":    []byte("d4:infodee"),
 	})
+	before := snapshot(t, dir)
 
-	dry, err := RewriteDir(src, dst, "qbittorrent", testTable(t), DryRun())
+	scan, gaps, err := Scan(dir, "qbittorrent", testTable(t))
 	if err != nil {
-		t.Fatalf("RewriteDir: %v", err)
+		t.Fatalf("Scan: %v", err)
 	}
-	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("dst exists after a dry run: %v", err)
+	if len(gaps) != 0 {
+		t.Errorf("gaps = %v, want none", gaps)
+	}
+	if !reflect.DeepEqual(snapshot(t, dir), before) {
+		t.Error("Scan wrote into the directory it only reads")
 	}
 
-	real, err := RewriteDir(src, dst, "qbittorrent", testTable(t))
+	real, gaps, err := Rewrite(dir, "qbittorrent", testTable(t))
 	if err != nil {
-		t.Fatalf("RewriteDir: %v", err)
+		t.Fatalf("Rewrite: %v", err)
 	}
-	if !reflect.DeepEqual(dry, real) {
-		t.Errorf("dry run reported %+v, the real run %+v", dry, real)
+	if len(gaps) != 0 {
+		t.Errorf("gaps = %v, want none", gaps)
+	}
+	if !reflect.DeepEqual(scan, real) {
+		t.Errorf("Scan reported %+v, Rewrite %+v", scan, real)
 	}
 }
 
-func TestRewriteDirRefusesWithEveryGapListed(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "copy")
-	writeFiles(t, src, map[string][]byte{
+func TestRewriteRefusesWithEveryGapListed(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "resume")
+	writeFiles(t, dir, map[string][]byte{
 		"a.fastresume": lt12Resume("/mnt/outside/Movies", "/mnt/outside/Movies", "/mnt/outside/Movies"),
 		"b.fastresume": lt12Resume("/downloads/Movies", "", "",
 			"/mnt/elsewhere/x.mkv", "rel/ok.mkv", "/mnt/outside/y.mkv"),
 	})
-	before := snapshot(t, src)
+	before := snapshot(t, dir)
 
-	_, err := RewriteDir(src, dst, "qbittorrent", testTable(t))
-	if err == nil {
-		t.Fatal("RewriteDir accepted a directory with paths no rule covers")
+	_, gaps, err := Rewrite(dir, "qbittorrent", testTable(t))
+	if err != nil {
+		t.Fatalf("Rewrite: %v", err)
 	}
-	var uncovered *plan.UncoveredError
-	if !errors.As(err, &uncovered) {
-		t.Fatalf("error is %T, want *plan.UncoveredError: %v", err, err)
+	if len(gaps) != 5 {
+		t.Fatalf("gaps = %v, want all five", gaps)
 	}
+	errText := (&plan.UncoveredError{Paths: gaps}).Error()
 	for _, want := range []string{"/mnt/outside/Movies", "/mnt/elsewhere/x.mkv", "/mnt/outside/y.mkv", "mapped_files[2]"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error = %q, want it to name %q", err, want)
+		if !strings.Contains(errText, want) {
+			t.Errorf("error = %q, want it to name %q", errText, want)
 		}
 	}
-	if !strings.Contains(err.Error(), "5 paths no rule covers") {
-		t.Errorf("error = %q, want all five gaps in one refusal", err)
+	if !strings.Contains(errText, "5 paths no rule covers") {
+		t.Errorf("error = %q, want all five gaps in one refusal", errText)
 	}
-	if _, statErr := os.Stat(dst); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("dst exists after a refusal: %v", statErr)
-	}
-	if !reflect.DeepEqual(snapshot(t, src), before) {
-		t.Error("a refused run changed the source directory")
+	if !reflect.DeepEqual(snapshot(t, dir), before) {
+		t.Error("a refused rewrite changed the directory")
 	}
 }
 
-func TestRewriteDirRefusals(t *testing.T) {
-	resume := lt12Resume("/downloads/Movies", "/downloads/Movies", "/downloads/Movies")
-	tests := []struct {
-		name string
-		dst  func(t *testing.T, root string) string
-		want string
-	}{
-		{
-			name: "a destination that already holds something",
-			dst: func(t *testing.T, root string) string {
-				dst := filepath.Join(root, "copy")
-				writeFiles(t, dst, map[string][]byte{"old.fastresume": []byte("de")})
-				return dst
-			},
-			want: "it is not empty",
-		},
-		{
-			name: "a destination that is a file",
-			dst: func(t *testing.T, root string) string {
-				dst := filepath.Join(root, "copy")
-				if err := os.WriteFile(dst, []byte("x"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return dst
-			},
-			want: "it exists and is not a directory",
-		},
-		{
-			name: "a destination inside the source",
-			dst:  func(t *testing.T, root string) string { return filepath.Join(root, "resume", "copy") },
-			want: "it is inside the source",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			root := t.TempDir()
-			src := filepath.Join(root, "resume")
-			writeFiles(t, src, map[string][]byte{"h1.fastresume": resume})
-			before := snapshot(t, src)
-			dst := tt.dst(t, root)
-
-			if _, err := RewriteDir(src, dst, "qbittorrent", testTable(t)); err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("error = %v, want it to say %q", err, tt.want)
-			}
-			if !reflect.DeepEqual(snapshot(t, src), before) {
-				t.Error("a refused run changed the source directory")
-			}
-		})
-	}
-}
-
-func TestRewriteDirLeavesAFileThatIsAlreadyRight(t *testing.T) {
+func TestRewriteLeavesAFileThatIsAlreadyRight(t *testing.T) {
 	// An identity rule is a plan's only way to say "this tree stays": an absolute
 	// path no rule mentions is a gap.
 	identity, err := plan.Parse([]byte(`version: 2
@@ -331,18 +274,20 @@ apps:
 		t.Fatalf("parse the identity plan: %v", err)
 	}
 
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "copy")
+	dir := filepath.Join(t.TempDir(), "resume")
 	// Under the contract with automatic torrent management: no qBt-savePath, and
 	// the mapped name is relative to save_path.
-	writeFiles(t, src, map[string][]byte{
+	writeFiles(t, dir, map[string][]byte{
 		"h1.fastresume": lt12Resume("/data/downloads/Movies", "", "", "a/relative.name.mkv"),
 	})
+	before := snapshot(t, dir)
 
-	rep, err := RewriteDir(src, dst, "qbittorrent", identity)
+	rep, gaps, err := Rewrite(dir, "qbittorrent", identity)
 	if err != nil {
-		t.Fatalf("RewriteDir: %v", err)
+		t.Fatalf("Rewrite: %v", err)
+	}
+	if len(gaps) != 0 {
+		t.Errorf("gaps = %v, want none", gaps)
 	}
 	if rep.Rewritten != 0 || rep.Unchanged != 1 {
 		t.Errorf("report = %+v, want the one resume file unchanged", rep)
@@ -350,78 +295,69 @@ apps:
 	if len(rep.Rewrites) != 0 {
 		t.Errorf("rewrites = %v, want none", rep.Rewrites)
 	}
-	if got, want := snapshot(t, dst), snapshot(t, src); !reflect.DeepEqual(got, want) {
-		t.Errorf("copied %q, want the source bytes %q", got, want)
+	if got := snapshot(t, dir); !reflect.DeepEqual(got, before) {
+		t.Errorf("rewrote %q, want the source bytes %q", got, before)
 	}
 }
 
-func TestRewriteDirRefusesAFileItCannotRead(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "copy")
-	writeFiles(t, src, map[string][]byte{
+func TestRewriteRefusesAFileItCannotRead(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "resume")
+	writeFiles(t, dir, map[string][]byte{
 		"h1.fastresume": []byte("d8:save_path"),
-		// The .torrent is copied untouched, so a broken resume file alone stops the
-		// run.
+		// The .torrent is not decoded, so a broken resume file alone stops the run.
 		"h1.torrent": []byte("d4:infodee"),
 	})
+	before := snapshot(t, dir)
 
-	_, err := RewriteDir(src, dst, "qbittorrent", testTable(t))
+	_, _, err := Rewrite(dir, "qbittorrent", testTable(t))
 	if err == nil {
-		t.Fatal("RewriteDir accepted a truncated resume file")
+		t.Fatal("Rewrite accepted a truncated resume file")
 	}
 	for _, want := range []string{"h1.fastresume", "bencode"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %q, want it to name %q", err, want)
 		}
 	}
-	if _, statErr := os.Stat(dst); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("dst exists after a refusal: %v", statErr)
+	if !reflect.DeepEqual(snapshot(t, dir), before) {
+		t.Error("a refused rewrite changed the directory")
 	}
 }
 
-func TestRewriteDirRefusesASubdirectory(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	writeFiles(t, src, map[string][]byte{"h1.fastresume": lt12Resume("/downloads", "", "")})
-	if err := os.Mkdir(filepath.Join(src, "nested"), 0o755); err != nil {
+func TestScanRefusesASubdirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "resume")
+	writeFiles(t, dir, map[string][]byte{"h1.fastresume": lt12Resume("/downloads", "", "")})
+	if err := os.Mkdir(filepath.Join(dir, "nested"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := RewriteDir(src, filepath.Join(root, "copy"), "qbittorrent", testTable(t))
+	_, _, err := Scan(dir, "qbittorrent", testTable(t))
 	if err == nil || !strings.Contains(err.Error(), "is a directory") {
 		t.Fatalf("error = %v, want it to refuse the subdirectory", err)
 	}
 }
 
-func TestRewriteDirKeepsModesAndMakesTheDestination(t *testing.T) {
-	// The umask decides what survives of dirPerm, so pin the one a
-	// group-writable config root assumes.
-	defer syscall.Umask(syscall.Umask(0o002))
-
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "deep", "copy")
-	writeFiles(t, src, map[string][]byte{
+func TestRewriteKeepsFileMode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "resume")
+	writeFiles(t, dir, map[string][]byte{
 		"h1.fastresume": lt12Resume("/downloads/Movies", "", ""),
 		"h1.torrent":    []byte("d4:infodee"),
 	})
-	if err := os.Chmod(filepath.Join(src, "h1.torrent"), 0o600); err != nil {
+	if err := os.Chmod(filepath.Join(dir, "h1.torrent"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := RewriteDir(src, dst, "qbittorrent", testTable(t)); err != nil {
-		t.Fatalf("RewriteDir: %v", err)
-	}
-	info, err := os.Stat(dst)
+	rep, gaps, err := Rewrite(dir, "qbittorrent", testTable(t))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Rewrite: %v", err)
 	}
-	if got := info.Mode().Perm(); got != dirPerm {
-		t.Errorf("destination mode = %o, want %o", got, dirPerm)
+	if len(gaps) != 0 {
+		t.Errorf("gaps = %v, want none", gaps)
+	}
+	if rep.Rewritten != 1 {
+		t.Errorf("report = %+v, want the one resume file rewritten", rep)
 	}
 	for name, want := range map[string]os.FileMode{"h1.fastresume": 0o640, "h1.torrent": 0o600} {
-		info, err := os.Stat(filepath.Join(dst, name))
+		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -431,78 +367,27 @@ func TestRewriteDirKeepsModesAndMakesTheDestination(t *testing.T) {
 	}
 }
 
-func TestRewriteDirEmptySource(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "copy")
-	if err := os.Mkdir(src, 0o755); err != nil {
+func TestRewriteEmptySource(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "resume")
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	rep, err := RewriteDir(src, dst, "qbittorrent", testTable(t))
+	rep, gaps, err := Rewrite(dir, "qbittorrent", testTable(t))
 	if err != nil {
-		t.Fatalf("RewriteDir: %v", err)
+		t.Fatalf("Rewrite: %v", err)
 	}
-	if rep.Files != 0 || rep.Resume != 0 {
+	if len(gaps) != 0 {
+		t.Errorf("gaps = %v, want none", gaps)
+	}
+	if rep.Files != 0 || rep.Resume != 0 || rep.Rewritten != 0 {
 		t.Errorf("report = %+v, want nothing counted", rep)
 	}
-	entries, err := os.ReadDir(dst)
-	if err != nil {
-		t.Fatalf("read dst: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("dst holds %v, want an empty directory", namesOf(snapshot(t, dst)))
-	}
 }
 
-func TestRewriteDirMissingSource(t *testing.T) {
-	root := t.TempDir()
-	if _, err := RewriteDir(filepath.Join(root, "absent"), filepath.Join(root, "copy"), "qbittorrent", testTable(t)); err == nil {
-		t.Fatal("RewriteDir accepted a missing source directory")
-	}
-}
-
-func TestRewriteDirWritesIntoAnEmptyDestination(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "resume")
-	dst := filepath.Join(root, "copy")
-	writeFiles(t, src, map[string][]byte{"h1.fastresume": lt12Resume("/downloads/Movies", "", "")})
-	if err := os.Mkdir(dst, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	rep, err := RewriteDir(src, dst, "qbittorrent", testTable(t))
-	if err != nil {
-		t.Fatalf("RewriteDir into an empty destination: %v", err)
-	}
-	if rep.Rewritten != 1 {
-		t.Errorf("report = %+v, want the one resume file rewritten", rep)
-	}
-	if _, err := os.Stat(filepath.Join(dst, "h1.fastresume")); err != nil {
-		t.Errorf("dst is missing the copied resume file: %v", err)
-	}
-}
-
-func TestUndoRemovesOnlyWhatTheRunWrote(t *testing.T) {
-	root := t.TempDir()
-
-	// A destination this run created goes away entirely.
-	mine := filepath.Join(root, "mine")
-	writeFiles(t, mine, map[string][]byte{"a.fastresume": []byte("one")})
-	undo(mine, []string{"a.fastresume"}, true)
-	if _, err := os.Stat(mine); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("undo kept a destination this run created: %v", err)
-	}
-
-	// One that was already there stays, with the files undo was not told about.
-	theirs := filepath.Join(root, "theirs")
-	writeFiles(t, theirs, map[string][]byte{"a.fastresume": []byte("one"), "keep": []byte("x")})
-	undo(theirs, []string{"a.fastresume"}, false)
-	if _, err := os.Stat(filepath.Join(theirs, "a.fastresume")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("undo ignored the file it was told it wrote: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(theirs, "keep")); err != nil {
-		t.Errorf("undo removed a file it did not write: %v", err)
+func TestRewriteMissingSource(t *testing.T) {
+	if _, _, err := Rewrite(filepath.Join(t.TempDir(), "absent"), "qbittorrent", testTable(t)); err == nil {
+		t.Fatal("Rewrite accepted a missing source directory")
 	}
 }
 
@@ -727,8 +612,8 @@ apps:
 	}
 }
 
-// TestScanWithStopCountsAndWritesNothing: the summary's count comes from Check,
-// and must be what Write then changes without Check touching the staged copy.
+// TestScanWithStopCountsAndWritesNothing: Stop counts only the file not already
+// stopped, and Scan leaves the directory as it was.
 func TestScanWithStopCountsAndWritesNothing(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "resume")
 	stopped, changed, err := stopBytes("h2.fastresume", lt12Resume("/downloads/Series", "", ""))

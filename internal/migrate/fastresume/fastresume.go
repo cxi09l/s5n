@@ -10,7 +10,6 @@ package fastresume
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -25,10 +24,6 @@ import (
 // resumeExt is qBittorrent's resume suffix (bencoderesumedatastorage.cpp:483).
 const resumeExt = ".fastresume"
 
-// dirPerm is what a directory this package creates gets, the mode `box configure` gives
-// the config root; handing the tree to puid:pgid is the caller's job.
-const dirPerm fs.FileMode = 0o775
-
 // pathKeys are the resume keys libtorrent and qBittorrent read as an absolute
 // path; part_file_dir is libtorrent 2's, empty in qBittorrent's own files
 // (libtorrent@v2.1.2:src/write_resume_data.cpp:109, read_resume_data.cpp:288).
@@ -40,7 +35,7 @@ type Table interface {
 	Rewrite(app, stored string) (string, bool)
 }
 
-// Report is what a run did, or would do with DryRun.
+// Report is what a run did, or what Scan would do.
 type Report struct {
 	Files     int            // every file the source directory held
 	Resume    int            // the *.fastresume files among them
@@ -55,16 +50,9 @@ type Report struct {
 type Option func(*config)
 
 type config struct {
-	dryRun bool
 	// stop marks every torrent stopped as well as rewriting its paths: a
-	// rehearsal's copy must not seed, recheck or fetch metadata.
+	// rehearsal must not seed, recheck or fetch metadata.
 	stop bool
-}
-
-// DryRun computes the report and writes nothing, not even the destination
-// directory, which is ignored.
-func DryRun() Option {
-	return func(c *config) { c.dryRun = true }
 }
 
 // Stop marks every torrent stopped: paused=1 and auto_managed=0, which qBittorrent
@@ -74,43 +62,6 @@ func DryRun() Option {
 // decoded once and every key this package does not name comes back byte for byte.
 func Stop() Option {
 	return func(c *config) { c.stop = true }
-}
-
-// RewriteDir copies src into dst, rewriting every resume file's paths. src is
-// only ever read: it belongs to the source install, which stays the rollback. dst
-// must not exist or must be empty, or it could not be told from a finished copy.
-// Every file is read and decoded before the first write, so a gap refuses the run
-// and leaves dst as it found it, with every gap in one *plan.UncoveredError: a
-// resume directory is thousands of files.
-func RewriteDir(src, dst, app string, table Table, opts ...Option) (Report, error) {
-	var cfg config
-	for _, o := range opts {
-		o(&cfg)
-	}
-	rep := Report{Rewrites: make(map[string]int)}
-
-	if !cfg.dryRun {
-		if err := checkDst(src, dst); err != nil {
-			return rep, err
-		}
-	}
-	files, gaps, err := read(src, app, table, &rep, cfg)
-	if err != nil {
-		return rep, err
-	}
-	if len(gaps) > 0 {
-		return rep, &plan.UncoveredError{Paths: gaps}
-	}
-	if cfg.dryRun {
-		return rep, nil
-	}
-
-	written, created, err := writeAll(dst, files)
-	if err != nil {
-		undo(dst, written, created)
-		return rep, err
-	}
-	return rep, nil
 }
 
 // outFile is one file pass two writes, under the source's mode.
@@ -403,71 +354,4 @@ func (r *rewriter) value(key, label string, v *bencode.Value) {
 	}
 	v.Bytes = []byte(out)
 	r.rewrites[key]++
-}
-
-// checkDst refuses a destination this run must not write into, before anything is
-// read: a half copy looks exactly like a finished one.
-func checkDst(src, dst string) error {
-	srcAbs, err := filepath.Abs(src)
-	if err != nil {
-		return fmt.Errorf("resolve %s: %w", src, err)
-	}
-	dstAbs, err := filepath.Abs(dst)
-	if err != nil {
-		return fmt.Errorf("resolve %s: %w", dst, err)
-	}
-	if within(srcAbs, dstAbs) {
-		return fmt.Errorf("write %s: it is inside the source %s, which this run only reads", dst, src)
-	}
-	info, err := os.Stat(dstAbs)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	case err != nil:
-		return fmt.Errorf("stat %s: %w", dst, err)
-	case !info.IsDir():
-		return fmt.Errorf("write %s: it exists and is not a directory", dst)
-	}
-	entries, err := os.ReadDir(dstAbs)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", dst, err)
-	}
-	if len(entries) > 0 {
-		return fmt.Errorf("write %s: it is not empty; a copy goes to a directory this run creates", dst)
-	}
-	return nil
-}
-
-// within reports whether p is dir or sits below it.
-func within(dir, p string) bool {
-	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
-}
-
-// writeAll is pass two: the directory, then every file through atomicfile, so a
-// crash leaves complete files.
-func writeAll(dst string, files []outFile) (written []string, created bool, err error) {
-	if _, statErr := os.Stat(dst); errors.Is(statErr, fs.ErrNotExist) {
-		if err := os.MkdirAll(dst, dirPerm); err != nil { //nolint:forbidigo // the staged copy this run creates, and checkDst refuses it when it is not empty
-			return nil, false, fmt.Errorf("create %s: %w", dst, err)
-		}
-		created = true
-	}
-	for _, f := range files {
-		if err := atomicfile.Write(filepath.Join(dst, f.name), f.data, f.mode); err != nil {
-			return written, created, err
-		}
-		written = append(written, f.name)
-	}
-	return written, created, nil
-}
-
-// undo removes what this run wrote: its files, and a directory it created; an
-// already-present directory is left empty, which the next run accepts.
-func undo(dst string, written []string, created bool) {
-	for _, name := range written {
-		os.Remove(filepath.Join(dst, name)) //nolint:forbidigo // a name in the staged copy this run made
-	}
-	if created {
-		os.Remove(dst) //nolint:forbidigo // the staged copy, and only when this run made it
-	}
 }
