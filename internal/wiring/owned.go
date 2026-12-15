@@ -120,6 +120,44 @@ type ProwlarrOwned struct {
 	DownloadClients map[string]int    `json:"downloadClients,omitempty"`
 }
 
+// at is p's value, or T's zero value when p is nil.
+func at[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
+}
+
+// ensure returns *p, allocating a zero T when nil.
+func ensure[T any](p **T) *T {
+	if *p == nil {
+		*p = new(T)
+	}
+	return *p
+}
+
+// allocMap gives *m an empty map when it is nil.
+func allocMap[K comparable, V any](m *map[K]V) {
+	if *m == nil {
+		*m = map[K]V{}
+	}
+}
+
+// put stores v under k, allocating *m when nil.
+func put[K comparable, V any](m *map[K]V, k K, v V) {
+	allocMap(m)
+	(*m)[k] = v
+}
+
+// edit replaces m[k] with fn's result, allocating *m when nil.
+func edit[K comparable, V any](m *map[K]V, k K, fn func(*V)) {
+	allocMap(m)
+	v := (*m)[k]
+	fn(&v)
+	(*m)[k] = v
+}
+
 // NewOwnedRecord returns an empty record for a run with nothing to adopt yet.
 func NewOwnedRecord() *OwnedRecord {
 	return &OwnedRecord{
@@ -141,34 +179,16 @@ func ParseOwnedRecord(raw []byte) (*OwnedRecord, error) {
 	if err := json.Unmarshal(raw, rec); err != nil {
 		return nil, fmt.Errorf("parse owned.json: %w", err)
 	}
-	if rec.Arr == nil {
-		rec.Arr = map[string]ArrOwned{}
-	}
-	if rec.Prowlarr.Applications == nil {
-		rec.Prowlarr.Applications = map[string]int{}
-	}
-	if rec.Prowlarr.Fingerprints == nil {
-		rec.Prowlarr.Fingerprints = map[string]string{}
-	}
-	if rec.Prowlarr.DownloadClients == nil {
-		rec.Prowlarr.DownloadClients = map[string]int{}
-	}
-	if rec.Autobrr == nil {
-		rec.Autobrr = &AutobrrOwned{}
-	}
-	if rec.Autobrr.Clients == nil {
-		rec.Autobrr.Clients = map[string]int{}
-	}
-	if rec.Autobrr.Fingerprints == nil {
-		rec.Autobrr.Fingerprints = map[string]string{}
-	}
+	allocMap(&rec.Arr)
+	allocMap(&rec.Prowlarr.Applications)
+	allocMap(&rec.Prowlarr.Fingerprints)
+	allocMap(&rec.Prowlarr.DownloadClients)
+	ensure(&rec.Autobrr)
+	allocMap(&rec.Autobrr.Clients)
+	allocMap(&rec.Autobrr.Fingerprints)
 	if rec.Qui != nil {
-		if rec.Qui.ArrInstances == nil {
-			rec.Qui.ArrInstances = map[string]int{}
-		}
-		if rec.Qui.ArrFingerprints == nil {
-			rec.Qui.ArrFingerprints = map[string]string{}
-		}
+		allocMap(&rec.Qui.ArrInstances)
+		allocMap(&rec.Qui.ArrFingerprints)
 	}
 	return rec, nil
 }
@@ -182,12 +202,7 @@ func (o *OwnedRecord) ArrDownloadClientID(instance string) int {
 // SetArrDownloadClientID records the id of the download client the Job
 // created or adopted for an Arr instance.
 func (o *OwnedRecord) SetArrDownloadClientID(instance string, id int) {
-	if o.Arr == nil {
-		o.Arr = map[string]ArrOwned{}
-	}
-	rec := o.Arr[instance]
-	rec.DownloadClient = id
-	o.Arr[instance] = rec
+	edit(&o.Arr, instance, func(rec *ArrOwned) { rec.DownloadClient = id })
 }
 
 // ArrSabnzbdClientID returns the recorded id for an Arr instance's SABnzbd
@@ -199,12 +214,7 @@ func (o *OwnedRecord) ArrSabnzbdClientID(instance string) int {
 // SetArrSabnzbdClientID records the id of the SABnzbd client the Job created or
 // adopted for an Arr instance.
 func (o *OwnedRecord) SetArrSabnzbdClientID(instance string, id int) {
-	if o.Arr == nil {
-		o.Arr = map[string]ArrOwned{}
-	}
-	rec := o.Arr[instance]
-	rec.Sabnzbd = id
-	o.Arr[instance] = rec
+	edit(&o.Arr, instance, func(rec *ArrOwned) { rec.Sabnzbd = id })
 }
 
 // ArrNzbgetClientID returns the recorded id for an Arr instance's NZBGet
@@ -216,12 +226,7 @@ func (o *OwnedRecord) ArrNzbgetClientID(instance string) int {
 // SetArrNzbgetClientID records the id of the NZBGet client the Job created or
 // adopted for an Arr instance.
 func (o *OwnedRecord) SetArrNzbgetClientID(instance string, id int) {
-	if o.Arr == nil {
-		o.Arr = map[string]ArrOwned{}
-	}
-	rec := o.Arr[instance]
-	rec.Nzbget = id
-	o.Arr[instance] = rec
+	edit(&o.Arr, instance, func(rec *ArrOwned) { rec.Nzbget = id })
 }
 
 // ArrTransmissionClientID returns the recorded id for an Arr instance's
@@ -233,12 +238,7 @@ func (o *OwnedRecord) ArrTransmissionClientID(instance string) int {
 // SetArrTransmissionClientID records the id of the Transmission client the Job
 // created or adopted for an Arr instance.
 func (o *OwnedRecord) SetArrTransmissionClientID(instance string, id int) {
-	if o.Arr == nil {
-		o.Arr = map[string]ArrOwned{}
-	}
-	rec := o.Arr[instance]
-	rec.Transmission = id
-	o.Arr[instance] = rec
+	edit(&o.Arr, instance, func(rec *ArrOwned) { rec.Transmission = id })
 }
 
 // ArrRtorrentClientID returns the recorded id for an Arr instance's rTorrent
@@ -250,12 +250,7 @@ func (o *OwnedRecord) ArrRtorrentClientID(instance string) int {
 // SetArrRtorrentClientID records the id of the rTorrent client the Job created or
 // adopted for an Arr instance.
 func (o *OwnedRecord) SetArrRtorrentClientID(instance string, id int) {
-	if o.Arr == nil {
-		o.Arr = map[string]ArrOwned{}
-	}
-	rec := o.Arr[instance]
-	rec.Rtorrent = id
-	o.Arr[instance] = rec
+	edit(&o.Arr, instance, func(rec *ArrOwned) { rec.Rtorrent = id })
 }
 
 // ArrDelugeClientID returns the recorded id for an Arr instance's Deluge download
@@ -267,12 +262,7 @@ func (o *OwnedRecord) ArrDelugeClientID(instance string) int {
 // SetArrDelugeClientID records the id of the Deluge client the Job created or adopted
 // for an Arr instance.
 func (o *OwnedRecord) SetArrDelugeClientID(instance string, id int) {
-	if o.Arr == nil {
-		o.Arr = map[string]ArrOwned{}
-	}
-	rec := o.Arr[instance]
-	rec.Deluge = id
-	o.Arr[instance] = rec
+	edit(&o.Arr, instance, func(rec *ArrOwned) { rec.Deluge = id })
 }
 
 // ProwlarrApplicationID returns the recorded id for an Arr instance's
@@ -285,10 +275,7 @@ func (o *OwnedRecord) ProwlarrApplicationID(instance string) int {
 // created or adopted for an Arr instance, keeping the key fingerprint recorded
 // beside it.
 func (o *OwnedRecord) SetProwlarrApplicationID(instance string, id int) {
-	if o.Prowlarr.Applications == nil {
-		o.Prowlarr.Applications = map[string]int{}
-	}
-	o.Prowlarr.Applications[instance] = id
+	put(&o.Prowlarr.Applications, instance, id)
 }
 
 // ProwlarrApplicationFingerprint returns the fingerprint of the Arr API key the
@@ -302,10 +289,7 @@ func (o *OwnedRecord) ProwlarrApplicationFingerprint(instance string) string {
 // written and proved with Prowlarr's own test endpoint. Call it only after it
 // succeeded.
 func (o *OwnedRecord) SetProwlarrApplicationFingerprint(instance, fingerprint string) {
-	if o.Prowlarr.Fingerprints == nil {
-		o.Prowlarr.Fingerprints = map[string]string{}
-	}
-	o.Prowlarr.Fingerprints[instance] = fingerprint
+	put(&o.Prowlarr.Fingerprints, instance, fingerprint)
 }
 
 // ProwlarrDownloadClientID returns the recorded id for one of Prowlarr's download
@@ -317,193 +301,124 @@ func (o *OwnedRecord) ProwlarrDownloadClientID(name string) int {
 // SetProwlarrDownloadClientID records the id of the download client the Job created or
 // adopted in Prowlarr.
 func (o *OwnedRecord) SetProwlarrDownloadClientID(name string, id int) {
-	if o.Prowlarr.DownloadClients == nil {
-		o.Prowlarr.DownloadClients = map[string]int{}
-	}
-	o.Prowlarr.DownloadClients[name] = id
+	put(&o.Prowlarr.DownloadClients, name, id)
 }
 
 // TautulliPlexTokenFingerprint returns the fingerprint of the Plex server token
 // last written and proven into Tautulli's PMS link, or "" when no successful
 // write is on record (a first run, or an install predating this record).
 func (o *OwnedRecord) TautulliPlexTokenFingerprint() string {
-	if o.Tautulli == nil {
-		return ""
-	}
-	return o.Tautulli.PlexTokenFingerprint
+	return at(o.Tautulli).PlexTokenFingerprint
 }
 
 // SetTautulliPlexTokenFingerprint records the fingerprint of the token just written
 // and proved. Call it only after that succeeded: one stored for a write the app did
 // not accept would hide a rotation.
 func (o *OwnedRecord) SetTautulliPlexTokenFingerprint(fingerprint string) {
-	if o.Tautulli == nil {
-		o.Tautulli = &TautulliOwned{}
-	}
-	o.Tautulli.PlexTokenFingerprint = fingerprint
+	ensure(&o.Tautulli).PlexTokenFingerprint = fingerprint
 }
 
 // MaintainerrPlexTokenFingerprint returns the fingerprint of the Plex server token
 // last written and proven into Maintainerr's connection, or "" when no successful
 // write is on record.
 func (o *OwnedRecord) MaintainerrPlexTokenFingerprint() string {
-	if o.Maintainerr == nil {
-		return ""
-	}
-	return o.Maintainerr.PlexTokenFingerprint
+	return at(o.Maintainerr).PlexTokenFingerprint
 }
 
 // SetMaintainerrPlexTokenFingerprint records the fingerprint of the Plex server
 // token the Job just wrote and had Maintainerr prove. Call it only after that
 // succeeded.
 func (o *OwnedRecord) SetMaintainerrPlexTokenFingerprint(fingerprint string) {
-	if o.Maintainerr == nil {
-		o.Maintainerr = &MaintainerrOwned{}
-	}
-	o.Maintainerr.PlexTokenFingerprint = fingerprint
+	ensure(&o.Maintainerr).PlexTokenFingerprint = fingerprint
 }
 
 // QuiInstanceID returns the recorded qui instance id, or 0 when nothing is
 // recorded (a first run, or an install predating this record).
 func (o *OwnedRecord) QuiInstanceID() int {
-	if o.Qui == nil {
-		return 0
-	}
-	return o.Qui.Instance
+	return at(o.Qui).Instance
 }
 
 // SetQuiInstanceID records the id of the instance the Job created or adopted.
 func (o *OwnedRecord) SetQuiInstanceID(id int) {
-	if o.Qui == nil {
-		o.Qui = &QuiOwned{}
-	}
-	o.Qui.Instance = id
+	ensure(&o.Qui).Instance = id
 }
 
 // QuiArrInstanceID returns the recorded id for one Arr instance's row in qui, or
 // 0 when nothing is recorded.
 func (o *OwnedRecord) QuiArrInstanceID(instance string) int {
-	if o.Qui == nil {
-		return 0
-	}
-	return o.Qui.ArrInstances[instance]
+	return at(o.Qui).ArrInstances[instance]
 }
 
 // SetQuiArrInstanceID records the id of the Arr row the Job created or adopted
 // for one instance, keeping the key fingerprint recorded beside it.
 func (o *OwnedRecord) SetQuiArrInstanceID(instance string, id int) {
-	if o.Qui == nil {
-		o.Qui = &QuiOwned{}
-	}
-	if o.Qui.ArrInstances == nil {
-		o.Qui.ArrInstances = map[string]int{}
-	}
-	o.Qui.ArrInstances[instance] = id
+	q := ensure(&o.Qui)
+	put(&q.ArrInstances, instance, id)
 }
 
 // QuiArrInstanceFingerprint returns the fingerprint of the Arr API key one row
 // in qui was last written and proven with, or "" when no successful write is on
 // record.
 func (o *OwnedRecord) QuiArrInstanceFingerprint(instance string) string {
-	if o.Qui == nil {
-		return ""
-	}
-	return o.Qui.ArrFingerprints[instance]
+	return at(o.Qui).ArrFingerprints[instance]
 }
 
 // SetQuiArrInstanceFingerprint records the fingerprint of the Arr key just written
 // into a qui row and proved with qui's own test. Call it only after it succeeded.
 func (o *OwnedRecord) SetQuiArrInstanceFingerprint(instance, fingerprint string) {
-	if o.Qui == nil {
-		o.Qui = &QuiOwned{}
-	}
-	if o.Qui.ArrFingerprints == nil {
-		o.Qui.ArrFingerprints = map[string]string{}
-	}
-	o.Qui.ArrFingerprints[instance] = fingerprint
+	q := ensure(&o.Qui)
+	put(&q.ArrFingerprints, instance, fingerprint)
 }
 
 // AutobrrClientID returns the recorded id for one autobrr download client, or 0
 // when nothing is recorded.
 func (o *OwnedRecord) AutobrrClientID(name string) int {
-	if o.Autobrr == nil {
-		return 0
-	}
-	return o.Autobrr.Clients[name]
+	return at(o.Autobrr).Clients[name]
 }
 
 // SetAutobrrClientID records the id of the download client the Job created or
 // adopted under that name.
 func (o *OwnedRecord) SetAutobrrClientID(name string, id int) {
-	if o.Autobrr == nil {
-		o.Autobrr = &AutobrrOwned{}
-	}
-	if o.Autobrr.Clients == nil {
-		o.Autobrr.Clients = map[string]int{}
-	}
-	o.Autobrr.Clients[name] = id
+	a := ensure(&o.Autobrr)
+	put(&a.Clients, name, id)
 }
 
 // AutobrrClientFingerprint returns the fingerprint of the secret last written
 // and proven into one autobrr download client, or "" when no successful write
 // is on record.
 func (o *OwnedRecord) AutobrrClientFingerprint(name string) string {
-	if o.Autobrr == nil {
-		return ""
-	}
-	return o.Autobrr.Fingerprints[name]
+	return at(o.Autobrr).Fingerprints[name]
 }
 
 // SetAutobrrClientFingerprint records the fingerprint of the secret just written and
 // proved with autobrr's own test. Call it only after it succeeded.
 func (o *OwnedRecord) SetAutobrrClientFingerprint(name, fingerprint string) {
-	if o.Autobrr == nil {
-		o.Autobrr = &AutobrrOwned{}
-	}
-	if o.Autobrr.Fingerprints == nil {
-		o.Autobrr.Fingerprints = map[string]string{}
-	}
-	o.Autobrr.Fingerprints[name] = fingerprint
+	a := ensure(&o.Autobrr)
+	put(&a.Fingerprints, name, fingerprint)
 }
 
 // BazarrJellyfinKeyFingerprint returns the fingerprint of the Jellyfin key last written
 // into one Bazarr instance, or "" when none is recorded.
 func (o *OwnedRecord) BazarrJellyfinKeyFingerprint(instance string) string {
-	if o.Bazarr == nil {
-		return ""
-	}
 	return o.Bazarr[instance].JellyfinKeyFingerprint
 }
 
 // SetBazarrJellyfinKeyFingerprint records the fingerprint of the Jellyfin key just
 // written. Call it only after the app accepted the settings.
 func (o *OwnedRecord) SetBazarrJellyfinKeyFingerprint(instance, fingerprint string) {
-	if o.Bazarr == nil {
-		o.Bazarr = map[string]BazarrOwned{}
-	}
-	rec := o.Bazarr[instance]
-	rec.JellyfinKeyFingerprint = fingerprint
-	o.Bazarr[instance] = rec
+	edit(&o.Bazarr, instance, func(rec *BazarrOwned) { rec.JellyfinKeyFingerprint = fingerprint })
 }
 
 // BazarrPlexTokenFingerprint returns the fingerprint of the Plex token last written
 // into one Bazarr instance, or "" when none is recorded.
 func (o *OwnedRecord) BazarrPlexTokenFingerprint(instance string) string {
-	if o.Bazarr == nil {
-		return ""
-	}
 	return o.Bazarr[instance].PlexTokenFingerprint
 }
 
 // SetBazarrPlexTokenFingerprint records the fingerprint of the Plex token just written
 // and accepted. Call it only after that succeeded.
 func (o *OwnedRecord) SetBazarrPlexTokenFingerprint(instance, fingerprint string) {
-	if o.Bazarr == nil {
-		o.Bazarr = map[string]BazarrOwned{}
-	}
-	rec := o.Bazarr[instance]
-	rec.PlexTokenFingerprint = fingerprint
-	o.Bazarr[instance] = rec
+	edit(&o.Bazarr, instance, func(rec *BazarrOwned) { rec.PlexTokenFingerprint = fingerprint })
 }
 
 // SeerrInitialized reports whether an earlier run of this Job set one Seerr instance up,
@@ -515,12 +430,7 @@ func (o *OwnedRecord) SeerrInitialized(instance string) bool {
 // SetSeerrInitialized records that this run initialized one instance. Call it only after
 // the app answered the initialize call.
 func (o *OwnedRecord) SetSeerrInitialized(instance string) {
-	if o.Seerr == nil {
-		o.Seerr = map[string]SeerrOwned{}
-	}
-	rec := o.Seerr[instance]
-	rec.Initialized = true
-	o.Seerr[instance] = rec
+	edit(&o.Seerr, instance, func(rec *SeerrOwned) { rec.Initialized = true })
 }
 
 // SeerrServer returns the recorded Arr server entry for one Seerr instance, its id, its
@@ -533,48 +443,30 @@ func (o *OwnedRecord) SeerrServer(instance, arr string) (id int, fingerprint str
 // SetSeerrServer records the Arr server entry the Job created or adopted, with the
 // fingerprint of the key just proven. Call it only after the write succeeded.
 func (o *OwnedRecord) SetSeerrServer(instance, arr string, id int, fingerprint string) {
-	if o.Seerr == nil {
-		o.Seerr = map[string]SeerrOwned{}
-	}
-	rec := o.Seerr[instance]
-	if rec.Servers == nil {
-		rec.Servers = map[string]SeerrServerOwned{}
-	}
-	rec.Servers[arr] = SeerrServerOwned{ID: id, Fingerprint: fingerprint}
-	o.Seerr[instance] = rec
+	edit(&o.Seerr, instance, func(rec *SeerrOwned) {
+		put(&rec.Servers, arr, SeerrServerOwned{ID: id, Fingerprint: fingerprint})
+	})
 }
 
 // PbhDownloaderID returns the recorded downloader id, or "" when nothing is
 // recorded (a first run, or an install predating this record).
 func (o *OwnedRecord) PbhDownloaderID() string {
-	if o.Pbh == nil {
-		return ""
-	}
-	return o.Pbh.Downloader
+	return at(o.Pbh).Downloader
 }
 
 // SetPbhDownloaderID records the downloader the Job created or adopted.
 func (o *OwnedRecord) SetPbhDownloaderID(id string) {
-	if o.Pbh == nil {
-		o.Pbh = &PbhOwned{}
-	}
-	o.Pbh.Downloader = id
+	ensure(&o.Pbh).Downloader = id
 }
 
 // PbhTransmissionID returns the recorded Transmission downloader id, or "" when
 // nothing is recorded.
 func (o *OwnedRecord) PbhTransmissionID() string {
-	if o.Pbh == nil {
-		return ""
-	}
-	return o.Pbh.Transmission
+	return at(o.Pbh).Transmission
 }
 
 // SetPbhTransmissionID records the Transmission downloader the Job created or
 // adopted.
 func (o *OwnedRecord) SetPbhTransmissionID(id string) {
-	if o.Pbh == nil {
-		o.Pbh = &PbhOwned{}
-	}
-	o.Pbh.Transmission = id
+	ensure(&o.Pbh).Transmission = id
 }

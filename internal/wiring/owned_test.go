@@ -66,6 +66,86 @@ func TestOwnedRecordRoundTrip(t *testing.T) {
 	}
 }
 
+// TestOwnedHelpers pins the nil handling every accessor relies on.
+func TestOwnedHelpers(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{
+			name: "at returns the zero value for nil",
+			run: func(t *testing.T) {
+				var p *int
+				if got := at(p); got != 0 {
+					t.Fatalf("at(nil) = %d, want 0", got)
+				}
+				v := 7
+				if got := at(&v); got != 7 {
+					t.Fatalf("at(&v) = %d, want 7", got)
+				}
+			},
+		},
+		{
+			name: "ensure allocates only when nil",
+			run: func(t *testing.T) {
+				var p *int
+				first := ensure(&p)
+				if first == nil || *first != 0 {
+					t.Fatalf("ensure(&nil) = %v, want a zero pointer", first)
+				}
+				*first = 3
+				if second := ensure(&p); second != first {
+					t.Fatalf("ensure replaced the existing pointer %p with %p", first, second)
+				}
+			},
+		},
+		{
+			name: "allocMap allocates a nil map",
+			run: func(t *testing.T) {
+				var m map[string]int
+				allocMap(&m)
+				if m == nil {
+					t.Fatal("allocMap left a nil map")
+				}
+				allocMap(&m)
+				if m == nil {
+					t.Fatal("allocMap cleared an existing map")
+				}
+			},
+		},
+		{
+			name: "put allocates and keeps siblings",
+			run: func(t *testing.T) {
+				var m map[string]int
+				put(&m, "a", 1)
+				put(&m, "b", 2)
+				if m["a"] != 1 || m["b"] != 2 {
+					t.Fatalf("map = %v, want a=1 b=2", m)
+				}
+			},
+		},
+		{
+			name: "edit updates or inserts one entry",
+			run: func(t *testing.T) {
+				m := map[string]int{"a": 1}
+				edit(&m, "a", func(v *int) { *v += 10 })
+				edit(&m, "c", func(v *int) { *v = 5 })
+				if m["a"] != 11 || m["c"] != 5 {
+					t.Fatalf("map = %v, want a=11 c=5", m)
+				}
+				var nilMap map[string]int
+				edit(&nilMap, "x", func(v *int) { *v = 9 })
+				if nilMap["x"] != 9 {
+					t.Fatalf("map = %v, want x=9", nilMap)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, tc.run)
+	}
+}
+
 // TestParseOwnedRecordAllocatesDefaultMaps pins which maps a minimal owned.json
 // leaves usable without allocating Qui, whose absence means "not recorded".
 func TestParseOwnedRecordAllocatesDefaultMaps(t *testing.T) {
