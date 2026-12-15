@@ -24,7 +24,7 @@ import (
 // user's own namespace would be writable by them and enforce nothing.
 const ParamsNamespace = "s5n-system"
 
-// ServiceTypes are the grants Render accepts. ClusterIP is one: a box that
+// ServiceTypes are the grants RenderChart accepts. ClusterIP is one: a box that
 // exposes no peers port grants nothing, and a ClusterIP Service is still
 // admitted by the policy's first rule.
 var ServiceTypes = []string{"ClusterIP", "LoadBalancer", "NodePort"}
@@ -287,7 +287,7 @@ func renderForValidGrant(variants []byte, g Grant) (Docs, error) {
 	return grantDocs(repos, grantedPorts(g.NodePorts, g.Allowed), g), nil
 }
 
-// RenderChart is Render for a chart directory, reading <chart-dir>/variants.yaml
+// RenderChart renders one grant from a chart directory, reading its variants.yaml
 // so the params and the release cannot disagree about which repositories exist.
 func RenderChart(chartDir string, g Grant) (Docs, error) {
 	// The grant is checked before the chart is read: a bad namespace is about the
