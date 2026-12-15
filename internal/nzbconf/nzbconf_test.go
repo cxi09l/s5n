@@ -67,7 +67,7 @@ func TestSealOwnsItsKeysAndLeavesTheRest(t *testing.T) {
 		t.Errorf("Category1.DestDir = %q, want the template's Movies category repaired", got)
 	}
 	byName := map[string]string{}
-	for _, i := range f.CategoryIndexes() {
+	for i := 1; len(f.keysWithPrefix(fmt.Sprintf("Category%d.", i))) > 0; i++ {
 		name, _ := f.Get(CategoryKey(i, "Name"))
 		dir, _ := f.Get(CategoryKey(i, "DestDir"))
 		byName[strings.ToLower(name)] = dir
@@ -162,8 +162,13 @@ func TestCategoryScanStopsAtAGap(t *testing.T) {
 		t.Fatalf("Category2.Name = %q, want the category in the gap", got)
 	}
 	// The gap is filled, so the file is contiguous again and the app reads all three.
-	if idx := f.CategoryIndexes(); len(idx) != 3 || idx[0] != 1 || idx[2] != 3 {
-		t.Fatalf("the app's scan sees %v, want 1, 2 and 3", idx)
+	for i := 1; i <= 3; i++ {
+		if len(f.keysWithPrefix(fmt.Sprintf("Category%d.", i))) == 0 {
+			t.Fatalf("category %d is still a gap", i)
+		}
+	}
+	if len(f.keysWithPrefix("Category4.")) != 0 {
+		t.Fatal("a fourth category appeared past the three the file names")
 	}
 }
 
