@@ -83,19 +83,24 @@ func (d *Directory) Workloads(ctx context.Context) ([]Workload, error) {
 	return workloadsOf(deploys, stss, daemonsets, sets, barePods, claims), nil
 }
 
+// objectsOf keeps the saved objects of one typed kind, in the order read.
+func objectsOf[T any](objs []savedObject) []T {
+	var out []T
+	for _, o := range objs {
+		if obj, ok := o.obj.(T); ok {
+			out = append(out, obj)
+		}
+	}
+	return out
+}
+
 // Services is the saved Services.
 func (d *Directory) Services(ctx context.Context) ([]Service, error) {
 	objs, err := d.load(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var svcs []*corev1.Service
-	for _, o := range objs {
-		if svc, ok := o.obj.(*corev1.Service); ok {
-			svcs = append(svcs, svc)
-		}
-	}
-	return servicesOf(svcs), nil
+	return servicesOf(objectsOf[*corev1.Service](objs)), nil
 }
 
 // Ingresses is the saved Ingress rules.
@@ -104,13 +109,7 @@ func (d *Directory) Ingresses(ctx context.Context) ([]Ingress, error) {
 	if err != nil {
 		return nil, err
 	}
-	var ings []*networkingv1.Ingress
-	for _, o := range objs {
-		if ing, ok := o.obj.(*networkingv1.Ingress); ok {
-			ings = append(ings, ing)
-		}
-	}
-	return ingressesOf(ings), nil
+	return ingressesOf(objectsOf[*networkingv1.Ingress](objs)), nil
 }
 
 // Pods is every pod the saved source holds. A directory saved without pods
@@ -121,13 +120,7 @@ func (d *Directory) Pods(ctx context.Context) ([]Pod, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pods []*corev1.Pod
-	for _, o := range objs {
-		if pod, ok := o.obj.(*corev1.Pod); ok {
-			pods = append(pods, pod)
-		}
-	}
-	return podsOf(pods), nil
+	return podsOf(objectsOf[*corev1.Pod](objs)), nil
 }
 
 // Nodes is the saved Nodes: a directory exported without them names no source
@@ -138,13 +131,7 @@ func (d *Directory) Nodes(ctx context.Context) ([]Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	var nodes []*corev1.Node
-	for _, o := range objs {
-		if node, ok := o.obj.(*corev1.Node); ok {
-			nodes = append(nodes, node)
-		}
-	}
-	return nodesOf(nodes), nil
+	return nodesOf(objectsOf[*corev1.Node](objs)), nil
 }
 
 // Raw is every document read, as the plan directory keeps it.
