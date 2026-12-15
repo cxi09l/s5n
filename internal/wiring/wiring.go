@@ -363,6 +363,29 @@ func (r *Runner) okStep(res *Result, name, detail string) {
 	r.stepLog(name, "ok ("+detail+")")
 }
 
+// readyClient is a download client the run only has to see answering before the
+// Arrs dial it.
+type readyClient interface {
+	WaitReady(ctx context.Context, timeout time.Duration) error
+	Version(ctx context.Context) (string, error)
+}
+
+// waitClient waits for a readyClient at rawURL, recording <id>/url and <id>/ready,
+// and returns the host and port the Arrs dial.
+func (r *Runner) waitClient(ctx context.Context, res *Result, st *wiringState, id, name, rawURL string, cl readyClient) (string, int, error) {
+	host, port, err := hostPort(rawURL)
+	if err != nil {
+		return "", 0, r.ensure(res, id+"/url", apps.Unchanged, err)
+	}
+	r.logf("waiting for %s at %s", name, rawURL)
+	if err := cl.WaitReady(ctx, st.timeout); err != nil {
+		return "", 0, r.ensure(res, id+"/ready", apps.Unchanged, err)
+	}
+	version, _ := cl.Version(ctx)
+	r.okStep(res, id+"/ready", version)
+	return host, port, nil
+}
+
 func (r *Runner) work(ctx context.Context, res *Result) error {
 	c := r.Config
 	timeout := timeoutDuration(c.TimeoutSeconds)
