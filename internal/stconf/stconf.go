@@ -193,9 +193,6 @@ type Element struct {
 	el *element
 }
 
-// Name is the element's local name, without a namespace.
-func (e *Element) Name() string { return e.el.start.Name.Local }
-
 // Attr is an attribute's value as the file stores it.
 func (e *Element) Attr(name string) (string, bool) {
 	for _, a := range e.el.start.Attr {
