@@ -17,6 +17,14 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
 
+func rewriterFor(kind string) rewrite.Rewriter {
+	r, ok := rewrite.For(kind)
+	if !ok {
+		panic("no rewriter registered for " + kind)
+	}
+	return r
+}
+
 // sonarrPlan is the plan a discovery run would write for a Docker source: the
 // library and the downloads sit under /library, qBittorrent sees its downloads
 // at /downloads, and a Plex server answers on 32400. Every path in it is
@@ -345,7 +353,7 @@ func TestSonarrRewritesEveryPath(t *testing.T) {
 	in := input(t, dir, "sonarr", sonarrPlan)
 	before := dirBytes(t, dir)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -389,7 +397,7 @@ func TestSonarrRewritesEveryPath(t *testing.T) {
 		"config.xml UpdateScriptPath":                      1,
 	})
 
-	got, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in)
+	got, err := rewriterFor(kindSonarr).Write(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -401,7 +409,7 @@ func TestSonarrRewritesEveryPath(t *testing.T) {
 	assertSonarrConfig(t, dir)
 
 	// A second check finds no change.
-	rep2, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep2, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("second Check: %v", err)
 	}
@@ -539,7 +547,7 @@ func TestUncoveredLivePathBlocks(t *testing.T) {
 	in := input(t, dir, "sonarr", sonarrPlan)
 	before := dirBytes(t, dir)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -550,7 +558,7 @@ func TestUncoveredLivePathBlocks(t *testing.T) {
 	if !reflect.DeepEqual(rep.Uncovered, want) {
 		t.Errorf("uncovered = %v, want %v", rep.Uncovered, want)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err == nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err == nil {
 		t.Fatal("Write ran over a gap Check found")
 	}
 	if !reflect.DeepEqual(dirBytes(t, dir), before) {
@@ -567,7 +575,7 @@ func TestHistoryNeverBlocks(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -597,7 +605,7 @@ func TestUnclassifiedClientReported(t *testing.T) {
 	// The plan leaves 192.0.2.50 alone; this client is another unsettled address.
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -623,7 +631,7 @@ func TestAClientBoxDoesNotRunIsLeft(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -633,7 +641,7 @@ func TestAClientBoxDoesNotRunIsLeft(t *testing.T) {
 	if len(rep.Left) != 1 || rep.Left[0].Why != "UTorrent client: this box does not run one" {
 		t.Fatalf("Left = %+v, want one entry saying this box does not run a UTorrent client", rep.Left)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	if got := setting(t, filepath.Join(dir, "sonarr.db"), "SELECT Settings FROM DownloadClients WHERE Id = 1"); got["host"] != "192.0.2.77" {
@@ -652,7 +660,7 @@ func TestDisabledClientIsLeft(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -665,7 +673,7 @@ func TestDisabledClientIsLeft(t *testing.T) {
 	if !strings.Contains(rep.Left[0].Why, "switched off") {
 		t.Errorf("why = %q, want it to say the client is switched off", rep.Left[0].Why)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	if got := setting(t, filepath.Join(dir, "sonarr.db"), "SELECT Settings FROM DownloadClients WHERE Id = 1"); got["host"] != "192.0.2.77" {
@@ -686,7 +694,7 @@ func TestDisabledSyncIsLeft(t *testing.T) {
 		)...)
 		writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 		in := input(t, dir, "sonarr", sonarrPlan)
-		rep, err := (rewriter{kind: kindSonarr}).Check(ctx, in)
+		rep, err := rewriterFor(kindSonarr).Check(ctx, in)
 		if err != nil {
 			t.Fatalf("Check: %v", err)
 		}
@@ -707,7 +715,7 @@ func TestDisabledSyncIsLeft(t *testing.T) {
 		writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>9696</Port>\n</Config>")
 		in := input(t, dir, "prowlarr", prowlarrPlan)
 		in.Targets["prowlarr"] = rewrite.Endpoint{Host: "prowlarr", Port: 9696, URLBase: "/prowlarr"}
-		rep, err := (rewriter{kind: kindProwlarr}).Check(ctx, in)
+		rep, err := rewriterFor(kindProwlarr).Check(ctx, in)
 		if err != nil {
 			t.Fatalf("Check: %v", err)
 		}
@@ -735,7 +743,7 @@ func TestClientTypeBoxDoesNotRunExistsIsLeft(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(ctx, in)
+	rep, err := rewriterFor(kindSonarr).Check(ctx, in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -752,7 +760,7 @@ func TestClientTypeBoxDoesNotRunExistsIsLeft(t *testing.T) {
 	if len(rep.Owned) != 0 {
 		t.Errorf("owned = %v, want none: box does not adopt a client it does not run", rep.Owned)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(ctx, in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(ctx, in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	db := filepath.Join(dir, "sonarr.db")
@@ -780,14 +788,14 @@ func TestRemoteMappingUsesEachSideItsOwnTable(t *testing.T) {
 		"      - from: /downloads\n        to: /data/torrents", 1)
 	in := input(t, dir, "sonarr", doc)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
 	if rep.Blocked() {
 		t.Fatalf("Check blocked: %v", rep.Uncovered)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	rows := query(t, filepath.Join(dir, "sonarr.db"), "SELECT RemotePath, LocalPath FROM RemotePathMappings")
@@ -807,14 +815,14 @@ func TestRadarrTables(t *testing.T) {
 	in := input(t, dir, "radarr", strings.ReplaceAll(sonarrPlan, "sonarr", "radarr"))
 	in.Targets = map[string]rewrite.Endpoint{"radarr": {Host: "radarr", Port: 7878, URLBase: "/radarr"}}
 
-	rep, err := (rewriter{kind: kindRadarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindRadarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
 	if rep.Blocked() {
 		t.Fatalf("Check blocked: %v", rep.Uncovered)
 	}
-	if _, err := (rewriter{kind: kindRadarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindRadarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	db := filepath.Join(dir, "radarr.db")
@@ -918,7 +926,7 @@ func TestLidarrTables(t *testing.T) {
 		"sabnzbd":     {Host: "sabnzbd", Port: 8080, URLBase: "/sabnzbd"},
 	}
 
-	rep, err := (rewriter{kind: kindLidarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindLidarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -942,7 +950,7 @@ func TestLidarrTables(t *testing.T) {
 		"config.xml EnableSsl":                      1,
 		"config.xml UrlBase":                        1,
 	})
-	if _, err := (rewriter{kind: kindLidarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindLidarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	db := filepath.Join(dir, "lidarr.db")
@@ -987,7 +995,7 @@ func TestProwlarrApplications(t *testing.T) {
 		"sabnzbd":     {Host: "sabnzbd", Port: 8080, URLBase: "/sabnzbd"},
 	}
 
-	rep, err := (rewriter{kind: kindProwlarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindProwlarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -1001,7 +1009,7 @@ func TestProwlarrApplications(t *testing.T) {
 	if !reflect.DeepEqual(rep.Owned, wantOwned) {
 		t.Errorf("owned = %v, want %v", rep.Owned, wantOwned)
 	}
-	if _, err := (rewriter{kind: kindProwlarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindProwlarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	db := filepath.Join(dir, "prowlarr.db")
@@ -1027,10 +1035,10 @@ func TestConfigXMLAddsMissingElements(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <LogLevel>info</LogLevel>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	if _, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Check(context.Background(), in); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	conf := readFile(t, filepath.Join(dir, "config.xml"))
@@ -1050,7 +1058,7 @@ func TestConfigXMLTurnsTLSOff(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <EnableSsl>True</EnableSsl>\n  <SslPort>9898</SslPort>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Write(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -1078,7 +1086,7 @@ func TestTornDatabaseRefused(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	_, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	_, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err == nil || !strings.Contains(err.Error(), "sonarr.db") {
 		t.Fatalf("Check error = %v, want it to name the database", err)
 	}
@@ -1092,7 +1100,7 @@ func TestUnknownDownloadClientNoted(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -1172,14 +1180,14 @@ func TestEveryDownloadClientPathField(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
 	if rep.Blocked() {
 		t.Fatalf("Check blocked: %v", rep.Uncovered)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	db := filepath.Join(dir, "sonarr.db")
@@ -1226,7 +1234,7 @@ apps:
         to: /data/media
 `
 	in := input(t, dir, "sonarr", mapped)
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	if got := query(t, filepath.Join(dir, "sonarr.db"), `SELECT Path FROM RootFolders`)[0][0]; got != "/data/media/tv" {
@@ -1249,7 +1257,7 @@ func TestSabnzbdClientIsRewrittenToTheBox(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config.xml"), "<Config>\n  <Port>8989</Port>\n</Config>")
 	in := input(t, dir, "sonarr", sonarrPlan)
 
-	rep, err := (rewriter{kind: kindSonarr}).Check(context.Background(), in)
+	rep, err := rewriterFor(kindSonarr).Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -1259,7 +1267,7 @@ func TestSabnzbdClientIsRewrittenToTheBox(t *testing.T) {
 	if len(rep.Left) != 0 {
 		t.Fatalf("Left = %+v, want SABnzbd to be a client this box runs", rep.Left)
 	}
-	if _, err := (rewriter{kind: kindSonarr}).Write(context.Background(), in); err != nil {
+	if _, err := rewriterFor(kindSonarr).Write(context.Background(), in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	got := setting(t, filepath.Join(dir, "sonarr.db"), "SELECT Settings FROM DownloadClients WHERE Id = 1")
