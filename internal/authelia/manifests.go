@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"text/template"
 
@@ -225,6 +224,3 @@ func GeneratePassword() (string, error) {
 	}
 	return string(out), nil
 }
-
-// PortString is the Service port as the SecurityPolicy's YAML spells it.
-func PortString() string { return strconv.Itoa(ServicePort) }
