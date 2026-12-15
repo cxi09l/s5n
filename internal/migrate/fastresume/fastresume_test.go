@@ -342,8 +342,11 @@ func TestRewriteKeepsFileMode(t *testing.T) {
 		"h1.fastresume": lt12Resume("/downloads/Movies", "", ""),
 		"h1.torrent":    []byte("d4:infodee"),
 	})
-	if err := os.Chmod(filepath.Join(dir, "h1.torrent"), 0o600); err != nil {
-		t.Fatal(err)
+	// Neither mode is writeFiles' 0640, so a rewrite that wrote a fixed mode fails.
+	for name, mode := range map[string]os.FileMode{"h1.fastresume": 0o604, "h1.torrent": 0o600} {
+		if err := os.Chmod(filepath.Join(dir, name), mode); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	rep, gaps, err := Rewrite(dir, "qbittorrent", testTable(t))
@@ -356,7 +359,7 @@ func TestRewriteKeepsFileMode(t *testing.T) {
 	if rep.Rewritten != 1 {
 		t.Errorf("report = %+v, want the one resume file rewritten", rep)
 	}
-	for name, want := range map[string]os.FileMode{"h1.fastresume": 0o640, "h1.torrent": 0o600} {
+	for name, want := range map[string]os.FileMode{"h1.fastresume": 0o604, "h1.torrent": 0o600} {
 		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
