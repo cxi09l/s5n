@@ -218,29 +218,6 @@ func masked(v any) bool {
 	return ok && strings.Trim(s, "*") == ""
 }
 
-// MatchesFields reports whether every field in want is present with the same value
-// in have. Masked values are not compared: the API never returns them, and the
-// connection test proves they work.
-func MatchesFields(want, have Item, names []string) bool {
-	for _, name := range names {
-		wv, ok := want.FieldValue(name)
-		if !ok {
-			continue
-		}
-		hv, ok := have.FieldValue(name)
-		if !ok {
-			return false
-		}
-		if masked(hv) {
-			continue
-		}
-		if !SameValue(wv, hv) {
-			return false
-		}
-	}
-	return true
-}
-
 // FieldChange records one owned field that drifted and was restored. A secret
 // field is represented without either value, so a credential cannot leak into the
 // receipt: Secret says to print (set) or (changed) instead.
