@@ -430,25 +430,12 @@ spec:
             - name: config
               mountPath: /config
               subPath: {{ $inst.name }}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - sabnzbd-config
-            - --conf=/config/sabnzbd.ini
-            - --api-key-file={{ printf "/etc/s5n/keys/%s-apikey" $inst.name }}
-            - --url-base={{ $urlBase }}
-            - --complete-dir=/data/downloads
-            - --download-dir=/data/downloads/incomplete
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "sabnzbd" "settings" (dict
+              "apiKeyFile" (printf "/etc/s5n/keys/%s-apikey" $inst.name)
+              "urlBase" $urlBase
+              "completeDir" "/data/downloads"
+              "downloadDir" "/data/downloads/incomplete"
+              "verifyXFF" false)) | nindent 8 }}
         {{- else if eq $inst.app "nzbget" }}
         {{- /* The image's entrypoint writes /app/nzbget.conf into /config on first start and
                rewrites the paths that must not stay there (apps/nzbget/entrypoint.sh:5-26 at

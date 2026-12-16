@@ -392,7 +392,7 @@ echo "== bazarr half pair: one side wired, the other absent from the Job's confi
 # are refused when verify_xff_header is off, so the route strips them. The render must carry
 # the sealed settings, the minted key and the download paths.
 sab=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in '- sabnzbd-config' '--url-base=/sabnzbd'             '--complete-dir=/data/downloads' '--download-dir=/data/downloads/incomplete'             '--api-key-file=/etc/s5n/keys/sabnzbd-apikey'             '- name: SABNZBD__API_KEY' '- name: SABNZBD__HOST_WHITELIST_ENTRIES'             'sabnzbd-apikey:' '"sabnzbd":{"apiKeyFile":"/etc/s5n/keys/sabnzbd-apikey"'             'path: /sabnzbd/api?mode=version&output=json'; do
+for want in '- sabnzbd' '\"urlBase\":\"/sabnzbd\"'             '\"completeDir\":\"/data/downloads\"' '\"downloadDir\":\"/data/downloads/incomplete\"'             '\"apiKeyFile\":\"/etc/s5n/keys/sabnzbd-apikey\"'             '- name: SABNZBD__API_KEY' '- name: SABNZBD__HOST_WHITELIST_ENTRIES'             'sabnzbd-apikey:' '"sabnzbd":{"apiKeyFile":"/etc/s5n/keys/sabnzbd-apikey"'             'path: /sabnzbd/api?mode=version&output=json'; do
   grep -qF -- "$want" <<<"$sab" || { echo "the sabnzbd render has no ${want}"; exit 1; }
 done
 printf '%s' "$sab" | python3 -c '

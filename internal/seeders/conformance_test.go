@@ -229,6 +229,20 @@ trusted_proxies = []
 		keep:            map[string][]string{"config.ini": {"http_port = 8181", "[Monitoring]\nmonitoring_interval = 60"}},
 		garbageAccepted: "config.ini is line-preserving INI: an unreadable line is the app's to judge, and the sealed keys are appended to their sections",
 	},
+	"sabnzbd": {
+		settings: map[string]any{
+			"urlBase": "/sabnzbd", "completeDir": "/data/downloads",
+			"downloadDir": "/data/downloads/incomplete", "verifyXFF": false,
+		},
+		secrets: map[string]string{"apiKeyFile": "apikey-MARK"},
+		existing: map[string]string{
+			"sabnzbd.ini": "__version__ = 19\n__encoding__ = utf-8\n[misc]\nhost = 0.0.0.0\nport = 8080\nusername = \"\"\npassword = \"\"\napi_key = \"\"\nnzb_key = \"\"\ndownload_dir = Downloads/incomplete\ncomplete_dir = Downloads/complete\nurl_base = /old\nhost_whitelist = buildhost,\n[logging]\nlog_level = 1\nmax_log_size = 5242880\n",
+		},
+		keep: map[string][]string{
+			"sabnzbd.ini": {"host = 0.0.0.0", "port = 8080", "host_whitelist = buildhost,", "[logging]\nlog_level = 1"},
+		},
+		garbage: map[string]string{"sabnzbd.ini": "not json"},
+	},
 }
 
 func TestEverySeederHasAConformanceEntry(t *testing.T) {
