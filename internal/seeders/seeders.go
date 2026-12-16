@@ -12,6 +12,7 @@ import (
 	"github.com/swizzin/s5n/internal/netconf"
 	"github.com/swizzin/s5n/internal/nzhconf"
 	"github.com/swizzin/s5n/internal/qbtconf"
+	"github.com/swizzin/s5n/internal/rtconf"
 	"github.com/swizzin/s5n/internal/sabconf"
 	"github.com/swizzin/s5n/internal/seed"
 	"github.com/swizzin/s5n/internal/stconf"
@@ -32,6 +33,7 @@ var All = []seed.App{
 	sabconf.App,
 	stconf.App,
 	qbtconf.App,
+	rtconf.App,
 	ttlconf.App,
 }
 

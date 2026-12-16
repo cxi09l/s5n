@@ -388,25 +388,14 @@ spec:
         {{- /* The rc files, the session directory, config.local.php's owned keys and the
                person's first plugins.ini: every one seeds only what is absent, except the
                config.local.php, which the chart owns on every start. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - rtorrent-config
-            - --config-dir=/config
-            - --srv=/srv/rutorrent
-            - --login={{ $root.Values.login }}
-            {{- with $cfg.preset }}
-            - --preset={{ . }}
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: srv
-              mountPath: /srv/rutorrent
+        {{- $settings := dict "login" $root.Values.login }}
+        {{- with $cfg.preset }}
+        {{- $_ := set $settings "preset" . }}
+        {{- end }}
+        {{- include "s5n.seed" (dict
+              "root" $root "inst" $inst "app" "rtorrent" "settings" $settings
+              "roots" (dict "srv" "/srv/rutorrent")
+              "mounts" (list (dict "name" "srv" "mountPath" "/srv/rutorrent"))) | nindent 8 }}
         {{- end }}
         {{- if eq $inst.app "sabnzbd" }}
         {{- /* SABnzbd's image copies /defaults/sabnzbd.ini into /config and rewrites api_key,

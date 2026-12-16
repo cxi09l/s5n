@@ -300,6 +300,19 @@ trusted_proxies = []
 		},
 		garbageAccepted: "qBittorrent.conf is line-preserving INI: unreadable lines are kept as they are, and Seal, SeedPreset and Seed edit only their own keys",
 	},
+	"rtorrent": {
+		settings: map[string]any{"preset": "1g"},
+		existing: map[string]string{
+			"rtorrent.rc":               "# mine\nthrottle.max_peers.normal.set = 42\n",
+			"rtorrent.preset.rc":        "# box preset light: seeded once, then yours to edit.\nthrottle.max_peers.normal.set = 7\n",
+			"srv:conf/config.local.php": "<?php\n// old\n",
+		},
+		keep: map[string][]string{
+			"rtorrent.rc":        {"# mine\nthrottle.max_peers.normal.set = 42"},
+			"rtorrent.preset.rc": {"throttle.max_peers.normal.set = 7"},
+		},
+		garbageAccepted: "rTorrent's rc files are seeded once and never parsed, and config.local.php is generated over: a malformed file the person wrote is left alone rather than refused",
+	},
 }
 
 func TestEverySeederHasAConformanceEntry(t *testing.T) {
