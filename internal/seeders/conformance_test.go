@@ -134,6 +134,51 @@ trusted_proxies = []
 		},
 		garbageAccepted: "config.toml is the chart's whole file, rendered fresh on every start: there is no parser to refuse content, and every byte is replaced",
 	},
+	"transmission": {
+		settings: map[string]any{
+			"port": 9091, "rpcUrl": "/transmission/", "peerPort": 30000, "downloadDir": "/data/downloads",
+		},
+		existing: map[string]string{
+			"settings.json": `{
+    "alt-speed-down": 50,
+    "alt-speed-enabled": false,
+    "blocklist-enabled": false,
+    "blocklist-url": "http://www.example.com/blocklist",
+    "download-dir": "/config/Downloads",
+    "incomplete-dir": "/config/Incomplete",
+    "incomplete-dir-enabled": false,
+    "peer-port": 51413,
+    "peer-port-random-on-start": false,
+    "rpc-authentication-required": true,
+    "rpc-bind-address": "0.0.0.0",
+    "rpc-enabled": true,
+    "rpc-host-whitelist": "",
+    "rpc-host-whitelist-enabled": true,
+    "rpc-password": "{f1d2d2f924e986ac86fdf7b36c94bcdf32beec15",
+    "rpc-port": 9091,
+    "rpc-url": "/transmission/",
+    "rpc-username": "transmission",
+    "rpc-whitelist": "127.0.0.1,::1",
+    "rpc-whitelist-enabled": true,
+    "speed-limit-down": 100,
+    "speed-limit-down-enabled": false,
+    "start-added-torrents": true,
+    "umask": "022",
+    "watch-dir": "/config/watch",
+    "watch-dir-enabled": false
+}
+`,
+		},
+		keep: map[string][]string{
+			"settings.json": {
+				"{f1d2d2f924e986ac86fdf7b36c94bcdf32beec15",
+				"/config/Incomplete",
+				"http://www.example.com/blocklist",
+				"/config/watch",
+			},
+		},
+		garbage: map[string]string{"settings.json": "[1, 2]"},
+	},
 	"tautulli": {
 		settings: map[string]any{"httpRoot": "/tautulli"},
 		secrets:  map[string]string{"apiKeyFile": "apikey-MARK"},

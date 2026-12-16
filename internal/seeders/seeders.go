@@ -9,6 +9,7 @@ import (
 	"github.com/swizzin/s5n/internal/jackconf"
 	"github.com/swizzin/s5n/internal/netconf"
 	"github.com/swizzin/s5n/internal/seed"
+	"github.com/swizzin/s5n/internal/trconf"
 	"github.com/swizzin/s5n/internal/ttlconf"
 )
 
@@ -18,6 +19,7 @@ var All = []seed.App{
 	delconf.App,
 	jackconf.App,
 	netconf.App,
+	trconf.App,
 	ttlconf.App,
 }
 

@@ -466,7 +466,7 @@ echo "== nzbget render: template copy, sealed paths and addresses, categories, r
 # Transmission's RPC is behind the route's prefix and asks for no login: the init container
 # seals both, and the Job is given the same prefix so every Arr's client dials /transmission/rpc.
 tr=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in '- transmission-config' '--rpc-url=/transmission/' '--download-dir=/data/downloads' \
+for want in '- name: seed' '\"rpcUrl\":\"/transmission/\"' '\"downloadDir\":\"/data/downloads\"' \
             'path: /transmission/web/' \
             '"transmission":{"url":"http://transmission:9091","urlBase":"/transmission/"}' \
             "$(variant_image transmission)"; do

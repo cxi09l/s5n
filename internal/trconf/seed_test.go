@@ -1,28 +1,52 @@
-package main
+package trconf
 
-// transmission_config_test.go drives Transmission's init container: the chart passes
-// the route's prefix, the granted peer port and the data paths, and the app must read
-// them from the file its own settings live in.
+// seed_test.go drives Transmission's init container: the chart passes the route's
+// prefix, the granted peer port and the data paths, and the app must read them
+// from the file its own settings live in.
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/swizzin/s5n/internal/seed"
 )
 
-func TestTransmissionConfigSealsTheChartsSettings(t *testing.T) {
+func runSeed(t *testing.T, dir string, extra map[string]any) error {
+	t.Helper()
+	conf := filepath.Join(dir, "config")
+	if err := os.MkdirAll(conf, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{
+		"port": 9091, "rpcUrl": "/transmission/", "peerPort": 30000, "downloadDir": "/data/downloads",
+	}
+	for k, v := range extra {
+		settings[k] = v
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return App.Run(seed.Roots{seed.Config: conf}, raw, io.Discard)
+}
+
+func TestSeedSealsTheChartsSettings(t *testing.T) {
 	dir := t.TempDir()
-	conf := filepath.Join(dir, "settings.json")
-	existing, err := os.ReadFile(filepath.Join("..", "..", "internal", "trconf", "testdata", "settings.json"))
+	conf := filepath.Join(dir, "config", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(conf), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := os.ReadFile(filepath.Join("testdata", "settings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(conf, existing, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--conf", conf, "--port", "9091", "--rpc-url", "/transmission/", "--peer-port", "30000", "--download-dir", "/data/downloads"}
-	if err := runTransmissionConfig(args); err != nil {
+	if err := runSeed(t, dir, nil); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	data, err := os.ReadFile(conf)
@@ -52,7 +76,7 @@ func TestTransmissionConfigSealsTheChartsSettings(t *testing.T) {
 	}
 
 	// A second run writes nothing.
-	if err := runTransmissionConfig(args); err != nil {
+	if err := runSeed(t, dir, nil); err != nil {
 		t.Fatalf("second run: %v", err)
 	}
 	again, err := os.ReadFile(conf)
@@ -66,14 +90,17 @@ func TestTransmissionConfigSealsTheChartsSettings(t *testing.T) {
 
 // No peer port is no setting the chart can make: a box's peers must be told a number
 // the grant holds, so the run refuses before it touches the file.
-func TestTransmissionConfigRequiresThePeerPort(t *testing.T) {
+func TestSeedRequiresThePeerPort(t *testing.T) {
 	dir := t.TempDir()
-	conf := filepath.Join(dir, "settings.json")
+	conf := filepath.Join(dir, "config", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(conf), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	existing := []byte(`{"peer-port": 51413}`)
 	if err := os.WriteFile(conf, existing, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runTransmissionConfig([]string{"--conf", conf}); err == nil {
+	if err := runSeed(t, dir, map[string]any{"peerPort": 0}); err == nil {
 		t.Fatal("a run with no peer port was accepted")
 	}
 	data, err := os.ReadFile(conf)

@@ -363,22 +363,8 @@ spec:
                that make it answer behind the edge: its own login off, the route's prefix as
                rpc-url, the granted peer port, and downloads on the data claim. Paths a person
                or a migration set stay. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - transmission-config
-            - --conf=/config/settings.json
-            - --port={{ $cfg.port }}
-            - --rpc-url={{ printf "%s/" $urlBase }}
-            - --peer-port={{ $torrentPort }}
-            - --download-dir=/data/downloads
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- $settings := dict "port" $cfg.port "rpcUrl" (printf "%s/" $urlBase) "peerPort" $torrentPort "downloadDir" "/data/downloads" }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "transmission" "settings" $settings) | nindent 8 }}
         {{- end }}
         {{- if eq $inst.app "rtorrent" }}
         {{- /* The tree the web tier and rTorrent's event handlers share: the image's copy on
