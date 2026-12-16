@@ -153,8 +153,8 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 			rows = append(rows, c.path+" -> documentation")
 			continue
 		}
-		if isSelector(c.path) && (c.old == "" || isSelector(c.old)) {
-			rows = append(rows, c.path+" -> the selection itself: its tests prove it")
+		if row, ok := noE2E(c); ok {
+			rows = append(rows, row)
 			selector = true
 			continue
 		}
@@ -235,6 +235,18 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 	v.Platform, v.Scenarios = true, apiScenarios
 	v.Reason = strings.Join(rows, "\n")
 	return v
+}
+
+// noE2E is the log row for a path no e2e runs -- this command, and the chart's validation
+// script -- on both sides of a rename. Its proof is a cheap job's.
+func noE2E(c change) (string, bool) {
+	switch {
+	case isSelector(c.path) && (c.old == "" || isSelector(c.old)):
+		return c.path + " -> the selection itself: its tests prove it", true
+	case c.path == chartCheck && (c.old == "" || c.old == chartCheck):
+		return c.path + " -> the chart's validation: the chart job runs it", true
+	}
+	return "", false
 }
 
 // bump is an automatic release's own diff, wherever it is proven: an image bump's pull
@@ -353,8 +365,11 @@ func (s selector) pathApps(c change, base, head string, names map[string]bool) (
 	if name, ok := underNamed(path, "hack/e2e/apps/", ".sh"); ok && names[name] {
 		return []string{name}, []string{path + " -> " + name}, false
 	}
-	if name, ok := underNamed(path, "internal/wiring/", ".go"); ok && names[name] {
-		return []string{name}, []string{path + " -> " + name}, false
+	// A file named for its app in a shared package is that app's, its test beside it too.
+	for _, dir := range []string{"internal/wiring/", "internal/apps/"} {
+		if name, ok := appFile(path, dir); ok && names[name] {
+			return []string{name}, []string{path + " -> " + name}, false
+		}
 	}
 	if dir, ok := under(path, "internal/migrate/"); ok {
 		if apps, ok := migrateDirs[dir]; ok {
@@ -551,6 +566,19 @@ func underNamed(path, dir, suffix string) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// appFile is the app a Go file directly under dir is named for, with or without its
+// _test suffix: internal/apps/sabnzbd_test.go names sabnzbd.
+func appFile(path, dir string) (string, bool) {
+	name, ok := underNamed(path, dir, ".go")
+	if !ok {
+		return "", false
+	}
+	if base, isTest := strings.CutSuffix(name, "_test"); isTest {
+		name = base
+	}
+	return name, name != ""
 }
 
 // under is the first directory under a prefix, for a path inside it.

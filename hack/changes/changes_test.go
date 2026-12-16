@@ -193,6 +193,13 @@ func TestTheSelectionRule(t *testing.T) {
 	}{
 		{"an app's e2e file", "hack/e2e/apps/sonarr.sh", []string{"sonarr"}, false},
 		{"an app's wiring step", "internal/wiring/bazarr.go", []string{"bazarr"}, false},
+		{"an app's wiring test", "internal/wiring/bazarr_test.go", []string{"bazarr"}, false},
+		{"an app's client", "internal/apps/sonarr.go", []string{"sonarr"}, false},
+		{"an app's client test", "internal/apps/sonarr_test.go", []string{"sonarr"}, false},
+		{"the shared client code", "internal/apps/http.go", nil, true},
+		{"a shared client test", "internal/apps/clients_test.go", nil, true},
+		{"a test named for no app", "internal/wiring/_test.go", nil, true},
+		{"the chart's validation", "hack/validate-chart.sh", nil, false},
 		{"an app's migration", "internal/migrate/deluge/rewrite.go", []string{"deluge"}, false},
 		{"a renamed migration directory", "internal/migrate/qbit/read.go", []string{"qbittorrent"}, false},
 		{"a shared migration", "internal/migrate/arr/arr.go", []string{"lidarr", "prowlarr", "radarr", "sonarr"}, false},
@@ -1420,6 +1427,11 @@ func TestTheCheapJobsFollowTheDiff(t *testing.T) {
 			name:   "a script",
 			writes: map[string]string{"hack/e2e-kind.sh": "#!/bin/bash\n"},
 			want:   allJobsLine,
+		},
+		{
+			name:   "the chart's validation",
+			writes: map[string]string{chartCheck: "#!/bin/bash\n"},
+			want:   "go=false\nlint=false\nshellcheck=true\nchart=true\nrehearsal=true\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

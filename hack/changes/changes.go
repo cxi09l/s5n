@@ -74,6 +74,10 @@ func isSelector(path string) bool {
 	return strings.HasPrefix(path, "hack/changes/")
 }
 
+// chartCheck is the chart's own validation script. The chart job runs it and the release
+// rehearsal copies it; no e2e calls it, so a change to it asks those two jobs and no app.
+const chartCheck = "hack/validate-chart.sh"
+
 func isDoc(path string) bool {
 	return strings.HasSuffix(path, ".md") || strings.HasPrefix(path, "docs/") ||
 		strings.HasPrefix(path, "site/")
