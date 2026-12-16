@@ -110,6 +110,30 @@ sonarr:
 		},
 		garbage: map[string]string{"Jackett/ServerConfig.json": "{not json"},
 	},
+	"netronome": {
+		settings: map[string]any{"port": 7575, "baseUrl": "/netronome", "database": "/config/netronome.db"},
+		existing: map[string]string{
+			"config.toml": `check_for_updates = false
+
+[database]
+type = "sqlite"
+path = "/config/netronome.db"
+
+[server]
+host = "0.0.0.0"
+port = 7000
+base_url = "/netronome"
+
+[logging]
+level = "info"
+
+[auth]
+whitelist = ["0.0.0.0/0", "::/0"]
+trusted_proxies = []
+`,
+		},
+		garbageAccepted: "config.toml is the chart's whole file, rendered fresh on every start: there is no parser to refuse content, and every byte is replaced",
+	},
 	"tautulli": {
 		settings: map[string]any{"httpRoot": "/tautulli"},
 		secrets:  map[string]string{"apiKeyFile": "apikey-MARK"},

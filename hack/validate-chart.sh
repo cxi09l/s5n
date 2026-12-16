@@ -1102,8 +1102,8 @@ echo "== jellyfin: the wizard runs in an init container on loopback, network-con
 # values the chart passes it, that no ConfigMap is mounted over the claim, and the public readiness
 # route that reads the database.
 net=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in 'netronome-config' '--conf=/config/config.toml' '--port=7575' '--base-url=/netronome' \
-            '--database=/config/netronome.db' '--config=/config/config.toml' '- name: HOME' \
+for want in '- name: seed' '--settings=' '\"port\":7575' '\"baseUrl\":\"/netronome\"' \
+            '\"database\":\"/config/netronome.db\"' '--config=/config/config.toml' '- name: HOME' \
             'path: /netronome/api/auth/status'; do
   grep -qF -- "$want" <<<"$net" || { echo "the netronome render has no ${want}"; exit 1; }
 done

@@ -16,7 +16,6 @@ import (
 	"github.com/swizzin/s5n/internal/atomicfile"
 	"github.com/swizzin/s5n/internal/jellyconf"
 	"github.com/swizzin/s5n/internal/jfaconf"
-	"github.com/swizzin/s5n/internal/netconf"
 	"github.com/swizzin/s5n/internal/nzbconf"
 	"github.com/swizzin/s5n/internal/nzhconf"
 	"github.com/swizzin/s5n/internal/qbtconf"
@@ -52,8 +51,6 @@ func main() {
 		err = runJfaConfig(os.Args[2:])
 	case "syncthing-config":
 		err = runSyncthingConfig(os.Args[2:])
-	case "netronome-config":
-		err = runNetronomeConfig(os.Args[2:])
 	case "nzbhydra2-config":
 		err = runNzbhydra2Config(os.Args[2:])
 	case "transmission-config":
@@ -91,7 +88,6 @@ commands:
   jellyfin-config  set the interfaces Jellyfin binds and the proxies it trusts in config/network.xml
   jfa-config       make the Jellyfin account jfa-go signs in as, and seed its config.ini
   syncthing-config write the listen addresses, GUI address and folder default into config.xml
-  netronome-config write the listen address, URL base, database path and login whitelist into config.toml
   nzbhydra2-config write the port, URL base, own login and update check into nzbhydra.yml
   transmission-config write the RPC prefix, peer port and download paths into settings.json
   rpc-filter       forward rTorrent's XML-RPC requests, allowing only the methods a profile's clients send
@@ -524,39 +520,6 @@ func rtorrentPlugins(configDir, srv, login string) error {
 		return fmt.Errorf("read the image's plugins.ini: %w", err)
 	}
 	return atomicfile.Write(dest, defaults, 0o640)
-}
-
-// runNetronomeConfig writes Netronome's whole configuration before the app starts:
-// the chart owns the file, and the app reads it once (internal/netconf).
-func runNetronomeConfig(args []string) error {
-	fs := flag.NewFlagSet("netronome-config", flag.ExitOnError)
-	conf := fs.String("conf", "/config/config.toml", "path to Netronome's config.toml")
-	port := fs.Int("port", 0, "the port the app listens on")
-	baseURL := fs.String("base-url", "", "the URL prefix the app is served under")
-	database := fs.String("database", "", "the database file on the config claim")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *port == 0 || *database == "" {
-		return fmt.Errorf("--port and --database are required")
-	}
-	existing, err := os.ReadFile(*conf)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", *conf, err)
-	}
-	out, changed := netconf.Write(existing, netconf.Config{Port: *port, BaseURL: *baseURL, Database: *database})
-	if !changed {
-		fmt.Printf("netronome-config: %s already holds the chart's settings\n", *conf)
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(*conf), 0o750); err != nil { //nolint:forbidigo // cmd/s5n runs in the pod as puid: --conf is the app's own file
-		return fmt.Errorf("create %s: %w", filepath.Dir(*conf), err)
-	}
-	if err := atomicfile.Write(*conf, out, 0o644); err != nil {
-		return err
-	}
-	fmt.Printf("netronome-config: wrote %s (port %d, base URL %s)\n", *conf, *port, *baseURL)
-	return nil
 }
 
 // runNzbhydra2Config writes the settings the chart owns into nzbhydra.yml before

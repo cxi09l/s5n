@@ -1039,21 +1039,7 @@ spec:
                every setting a person changes in its UI is a database row. An init container
                writes it as the app's own user, because a ConfigMap's mount point on the config
                claim is created root's (internal/netconf). */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - netronome-config
-            - --conf=/config/config.toml
-            - --port={{ $cfg.port }}
-            - --base-url={{ $urlBase }}
-            - --database=/config/netronome.db
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "netronome" "settings" (dict "port" $cfg.port "baseUrl" $urlBase "database" "/config/netronome.db")) | nindent 8 }}
         {{- else if eq $inst.app "jackett" }}
         {{- /* The chart owns the port, the URL base, the listen bind, the update switch and an
                empty dashboard password in the app's settings file; the API key and Indexers/

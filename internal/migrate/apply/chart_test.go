@@ -149,9 +149,9 @@ func TestURLBasesMatchTheTemplates(t *testing.T) {
 				t.Error("filebrowser: the chart gives it /<instance>, and its config.yaml does not set http.baseURL")
 			}
 			// Netronome's prefix reaches its config.toml through the init
-			// container's --base-url, and the app builds its asset and API URLs
+			// container's baseUrl, and the app builds its asset and API URLs
 			// from it.
-			if app == "netronome" && !strings.Contains(workloads, `- --base-url={{ $urlBase }}`) {
+			if app == "netronome" && !strings.Contains(workloads, `"baseUrl" $urlBase`) {
 				t.Error("netronome: the chart gives it /<instance>, and its init container is not told the base URL")
 			}
 			// Jackett's prefix is its own BasePathOverride in ServerConfig.json,
