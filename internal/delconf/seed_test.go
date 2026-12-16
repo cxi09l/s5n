@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/swizzin/s5n/internal/seed"
 )
 
 // runSeed seals dir/config from the chart's settings plus extra; a field ending in File
@@ -47,7 +49,7 @@ func runSeed(t *testing.T, dir string, extra map[string]any) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return App.Run(conf, raw, io.Discard)
+	return App.Run(seed.Roots{seed.Config: conf}, raw, io.Discard)
 }
 
 func mustSeed(t *testing.T, dir string, extra map[string]any) {

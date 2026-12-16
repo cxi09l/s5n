@@ -6,13 +6,14 @@ import (
 	"os"
 	"strings"
 
+	"github.com/swizzin/s5n/internal/seed"
 	"github.com/swizzin/s5n/internal/seeders"
 )
 
 // runSeed is every app's config init container: s5n seed <app> --settings=<json>.
 func runSeed(args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("usage: s5n seed <app> --settings=<json> [--dir=/config]; apps: %s", strings.Join(seeders.Names(), ", "))
+		return fmt.Errorf("usage: s5n seed <app> --settings=<json> [--root=name=path]; apps: %s", strings.Join(seeders.Names(), ", "))
 	}
 	app, ok := seeders.Find(args[0])
 	if !ok {
@@ -20,12 +21,20 @@ func runSeed(args []string) error {
 	}
 	fs := flag.NewFlagSet("seed "+app.Name, flag.ExitOnError)
 	settings := fs.String("settings", "", "the chart's settings for the app, as one JSON object; secrets are paths of mounted files")
-	dir := fs.String("dir", "/config", "the app's config mount; every file is written under it")
+	roots := seed.Roots{seed.Config: "/config"}
+	fs.Func("root", "a mount the app's files live under, as name=path (repeatable; default config=/config)", func(v string) error {
+		name, dir, ok := strings.Cut(v, "=")
+		if !ok || name == "" || dir == "" {
+			return fmt.Errorf("want name=path, got %q", v)
+		}
+		roots[name] = dir
+		return nil
+	})
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if *settings == "" {
 		return fmt.Errorf("seed %s: --settings is required", app.Name)
 	}
-	return app.Run(*dir, []byte(*settings), os.Stdout)
+	return app.Run(roots, []byte(*settings), os.Stdout)
 }

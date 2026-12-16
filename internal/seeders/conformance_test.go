@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/swizzin/s5n/internal/seed"
 )
 
 // conformance is one app's entry in the table every seeder runs. The checks are the
@@ -84,129 +86,184 @@ func TestEverySeederHasAConformanceEntry(t *testing.T) {
 	}
 }
 
+// subject is one seeder under test: its entry, its settings and the files they make.
+type subject struct {
+	conformance
+	name     string
+	settings []byte
+	declared map[string]fs.FileMode
+	once     map[string]bool
+	files    int
+}
+
 func TestConformance(t *testing.T) {
+	checks := []struct {
+		name string
+		run  func(*testing.T, subject)
+	}{
+		{"fresh, then a second run changes nothing", checkFresh},
+		{"a person's settings and mode survive", checkPersonKept},
+		{"a file seeded once is left alone", checkOnce},
+		{"malformed input is refused and nothing is written", checkGarbage},
+		{"a link is refused, not followed or replaced", checkLinks},
+		{"an unknown settings field is refused", checkUnknownField},
+	}
 	for _, app := range All {
-		c := table[app.Name]
 		t.Run(app.Name, func(t *testing.T) {
-			settings := c.json(t, nil)
-			files, err := app.Files(settings)
+			s := subject{conformance: table[app.Name], name: app.Name, declared: map[string]fs.FileMode{}, once: map[string]bool{}}
+			s.settings = s.json(t, nil)
+			files, err := app.Files(s.settings)
 			if err != nil {
 				t.Fatalf("settings refused: %v", err)
 			}
-			declared := map[string]fs.FileMode{}
-			once := map[string]bool{}
 			for _, f := range files {
-				declared[f.Name] = f.Mode
-				once[f.Name] = f.Once
+				s.declared[label(f)] = f.Mode
+				s.once[label(f)] = f.Once
 			}
-
-			t.Run("fresh, then a second run changes nothing", func(t *testing.T) {
-				dir := t.TempDir()
-				out := c.run(t, app.Name, dir, settings, nil)
-				for name, mode := range declared {
-					if got := modeOf(t, dir, name); got != mode {
-						t.Errorf("%s created %o, want %o", name, got, mode)
-					}
-				}
-				before := snapshot(t, dir)
-				out += c.run(t, app.Name, dir, settings, nil)
-				if after := snapshot(t, dir); !equal(before, after) {
-					t.Errorf("second run rewrote bytes")
-				}
-				if strings.Count(out, " unchanged\n") != len(files) {
-					t.Errorf("second run reported a write:\n%s", out)
-				}
-			})
-
-			t.Run("a person's settings and mode survive", func(t *testing.T) {
-				dir := t.TempDir()
-				for name, body := range c.existing {
-					put(t, dir, name, body, 0o640)
-				}
-				c.run(t, app.Name, dir, settings, nil)
-				for name, keeps := range c.keep {
-					got := read(t, dir, name)
-					for _, k := range keeps {
-						if !strings.Contains(got, k) {
-							t.Errorf("%s lost %q:\n%s", name, k, got)
-						}
-					}
-				}
-				for name := range c.existing {
-					if got := modeOf(t, dir, name); got != 0o640 {
-						t.Errorf("%s mode %o, want the existing 0640", name, got)
-					}
-				}
-				before := snapshot(t, dir)
-				c.run(t, app.Name, dir, settings, nil)
-				if !equal(before, snapshot(t, dir)) {
-					t.Errorf("second run over a person's config rewrote bytes")
-				}
-			})
-
-			t.Run("a file seeded once is left alone", func(t *testing.T) {
-				for name := range once {
-					if !once[name] {
-						continue
-					}
-					dir := t.TempDir()
-					put(t, dir, name, "mine\n", 0o600)
-					c.run(t, app.Name, dir, settings, nil)
-					if got := read(t, dir, name); got != "mine\n" {
-						t.Errorf("%s rewritten: %q", name, got)
-					}
-				}
-			})
-
-			t.Run("malformed input is refused and nothing is written", func(t *testing.T) {
-				for name, body := range c.garbage {
-					dir := t.TempDir()
-					put(t, dir, name, body, 0o600)
-					before := snapshot(t, dir)
-					err := c.runErr(t, app.Name, dir, settings)
-					if err == nil {
-						t.Fatalf("%s: garbage accepted", name)
-					}
-					c.noSecret(t, err.Error())
-					if !equal(before, snapshot(t, dir)) {
-						t.Errorf("%s: a refused run wrote", name)
-					}
-				}
-			})
-
-			t.Run("a link is refused, not followed or replaced", func(t *testing.T) {
-				for name := range declared {
-					dir, outside := t.TempDir(), t.TempDir()
-					target := filepath.Join(outside, "target")
-					if err := os.WriteFile(target, []byte("outside\n"), 0o600); err != nil {
-						t.Fatal(err)
-					}
-					link := filepath.Join(dir, filepath.FromSlash(name))
-					if err := os.MkdirAll(filepath.Dir(link), 0o750); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Symlink(target, link); err != nil {
-						t.Fatal(err)
-					}
-					if err := c.runErr(t, app.Name, dir, settings); err == nil {
-						t.Errorf("%s: a link was accepted", name)
-					}
-					if fi, err := os.Lstat(link); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
-						t.Errorf("%s: the link was replaced", name)
-					}
-					if b, _ := os.ReadFile(target); string(b) != "outside\n" {
-						t.Errorf("%s: wrote through the link", name)
-					}
-				}
-			})
-
-			t.Run("an unknown settings field is refused", func(t *testing.T) {
-				if _, err := app.Files(c.json(t, map[string]any{"noSuchField": 1})); err == nil {
-					t.Error("unknown field accepted")
-				}
-			})
+			s.files = len(files)
+			for _, c := range checks {
+				t.Run(c.name, func(t *testing.T) { c.run(t, s) })
+			}
 		})
 	}
+}
+
+func checkFresh(t *testing.T, s subject) {
+	dir := t.TempDir()
+	s.run(t, s.name, dir, s.settings)
+	for name, mode := range s.declared {
+		if got := modeOf(t, dir, name); got != mode {
+			t.Errorf("%s created %o, want %o", name, got, mode)
+		}
+	}
+	before := snapshot(t, dir)
+	out := s.run(t, s.name, dir, s.settings)
+	if !equal(before, snapshot(t, dir)) {
+		t.Errorf("second run rewrote bytes")
+	}
+	if strings.Count(out, " unchanged\n") != s.files {
+		t.Errorf("second run reported a write:\n%s", out)
+	}
+}
+
+func checkPersonKept(t *testing.T, s subject) {
+	dir := t.TempDir()
+	for name, body := range s.existing {
+		put(t, dir, name, body, 0o640)
+	}
+	s.run(t, s.name, dir, s.settings)
+	for name, keeps := range s.keep {
+		got := read(t, dir, name)
+		for _, k := range keeps {
+			if !strings.Contains(got, k) {
+				t.Errorf("%s lost %q:\n%s", name, k, got)
+			}
+		}
+	}
+	for name := range s.existing {
+		if got := modeOf(t, dir, name); got != 0o640 {
+			t.Errorf("%s mode %o, want the existing 0640", name, got)
+		}
+	}
+	before := snapshot(t, dir)
+	s.run(t, s.name, dir, s.settings)
+	if !equal(before, snapshot(t, dir)) {
+		t.Errorf("second run over a person's config rewrote bytes")
+	}
+}
+
+func checkOnce(t *testing.T, s subject) {
+	for name, once := range s.once {
+		if !once {
+			continue
+		}
+		dir := t.TempDir()
+		put(t, dir, name, "mine\n", 0o600)
+		s.run(t, s.name, dir, s.settings)
+		if got := read(t, dir, name); got != "mine\n" {
+			t.Errorf("%s rewritten: %q", name, got)
+		}
+	}
+}
+
+func checkGarbage(t *testing.T, s subject) {
+	for name, body := range s.garbage {
+		dir := t.TempDir()
+		put(t, dir, name, body, 0o600)
+		before := snapshot(t, dir)
+		err := s.runErr(t, s.name, dir, s.settings)
+		if err == nil {
+			t.Fatalf("%s: garbage accepted", name)
+		}
+		s.noSecret(t, err.Error())
+		if !equal(before, snapshot(t, dir)) {
+			t.Errorf("%s: a refused run wrote", name)
+		}
+	}
+}
+
+func checkLinks(t *testing.T, s subject) {
+	for name := range s.declared {
+		dir, outside := t.TempDir(), t.TempDir()
+		target := filepath.Join(outside, "target")
+		if err := os.WriteFile(target, []byte("outside\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := pathOf(dir, name)
+		if err := os.MkdirAll(filepath.Dir(link), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.runErr(t, s.name, dir, s.settings); err == nil {
+			t.Errorf("%s: a link was accepted", name)
+		}
+		if fi, err := os.Lstat(link); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			t.Errorf("%s: the link was replaced", name)
+		}
+		if b, _ := os.ReadFile(target); string(b) != "outside\n" {
+			t.Errorf("%s: wrote through the link", name)
+		}
+	}
+}
+
+func checkUnknownField(t *testing.T, s subject) {
+	app, _ := Find(s.name)
+	if _, err := app.Files(s.json(t, map[string]any{"noSuchField": 1})); err == nil {
+		t.Error("unknown field accepted")
+	}
+}
+
+// The test's layout: one directory per root under the test's dir, and a file named by
+// its label (root:name, or name under the config root).
+func label(f seed.File) string {
+	if f.Root == "" || f.Root == seed.Config {
+		return f.Name
+	}
+	return f.Root + ":" + f.Name
+}
+
+func pathOf(dir, label string) string {
+	root, name, ok := strings.Cut(label, ":")
+	if !ok {
+		root, name = seed.Config, label
+	}
+	return filepath.Join(dir, root, filepath.FromSlash(name))
+}
+
+// roots gives every root a seeder may name its directory under dir, created.
+func roots(t *testing.T, dir string) seed.Roots {
+	t.Helper()
+	r := seed.Roots{}
+	for _, name := range []string{seed.Config, "srv"} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(p, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		r[name] = p
+	}
+	return r
 }
 
 // json renders the entry's settings with each secret written to a file.
@@ -234,11 +291,11 @@ func (c conformance) json(t *testing.T, extra map[string]any) []byte {
 	return b
 }
 
-func (c conformance) run(t *testing.T, name, dir string, settings []byte, _ any) string {
+func (c conformance) run(t *testing.T, name, dir string, settings []byte) string {
 	t.Helper()
 	app, _ := Find(name)
 	var out bytes.Buffer
-	if err := app.Run(dir, settings, &out); err != nil {
+	if err := app.Run(roots(t, dir), settings, &out); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	c.noSecret(t, out.String())
@@ -249,7 +306,7 @@ func (c conformance) runErr(t *testing.T, name, dir string, settings []byte) err
 	t.Helper()
 	app, _ := Find(name)
 	var out bytes.Buffer
-	err := app.Run(dir, settings, &out)
+	err := app.Run(roots(t, dir), settings, &out)
 	c.noSecret(t, out.String())
 	return err
 }
@@ -265,7 +322,7 @@ func (c conformance) noSecret(t *testing.T, s string) {
 
 func put(t *testing.T, dir, name, body string, mode fs.FileMode) {
 	t.Helper()
-	p := filepath.Join(dir, filepath.FromSlash(name))
+	p := pathOf(dir, name)
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +336,7 @@ func put(t *testing.T, dir, name, body string, mode fs.FileMode) {
 
 func read(t *testing.T, dir, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+	b, err := os.ReadFile(pathOf(dir, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +345,7 @@ func read(t *testing.T, dir, name string) string {
 
 func modeOf(t *testing.T, dir, name string) fs.FileMode {
 	t.Helper()
-	fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name)))
+	fi, err := os.Stat(pathOf(dir, name))
 	if err != nil {
 		t.Fatal(err)
 	}

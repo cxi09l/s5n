@@ -23,19 +23,45 @@ import (
 // dirMode is the mode a directory the run creates gets: the app's user and its group.
 const dirMode = 0o750
 
-// File is one file an app reads at start.
+// Config is the root every app has: its config mount, /config in the pod.
+const Config = "config"
+
+// Roots names the mounts an app's files live under: Config, and any other a file names.
+type Roots map[string]string
+
+// File is one file, or one directory, an app reads at start.
 type File struct {
-	// Name is the file's slash path under the config directory.
+	// Root is the mount the file lives under; empty is Config.
+	Root string
+	// Name is the file's slash path under its root.
 	Name string
-	// Mode is the mode a created file gets. A file that exists keeps its own, so a
-	// person's chmod survives the next start.
+	// Mode is the mode a created file or directory gets. One that exists keeps its own,
+	// so a person's chmod survives the next start.
 	Mode fs.FileMode
+	// Dir makes Name a directory the app needs and does not create itself; Seal is unset.
+	Dir bool
 	// Once leaves a file that exists and is not empty untouched: it was seeded once and
 	// is the person's now (an rc file, a tuning preset).
 	Once bool
 	// Seal returns the bytes the file must hold given the bytes it holds (nil when it
-	// does not exist) and whether they differ. Unchanged means out is existing.
+	// does not exist) and whether they differ. Unchanged means out is existing. It may
+	// read (an image's default file), never write.
 	Seal func(existing []byte) (out []byte, changed bool, err error)
+}
+
+func (f File) root() string {
+	if f.Root == "" {
+		return Config
+	}
+	return f.Root
+}
+
+// label is how a status line and an error name the file.
+func (f File) label() string {
+	if f.root() == Config {
+		return f.Name
+	}
+	return f.root() + ":" + f.Name
 }
 
 // App is one app's seeder: its name on the command line and how its settings become
@@ -68,54 +94,68 @@ func (a App) Files(settings []byte) ([]File, error) {
 	return a.files(settings)
 }
 
-// Run seals app's files under dir from settings and writes those that changed, printing
-// one line per file to w.
-func (a App) Run(dir string, settings []byte, w io.Writer) error {
+// Run seals app's files under roots from settings and writes those that changed,
+// printing one line per file to w.
+func (a App) Run(roots Roots, settings []byte, w io.Writer) error {
 	files, err := a.Files(settings)
 	if err != nil {
 		return fmt.Errorf("%s: %w", a.Name, err)
 	}
-	return Run(a.Name, dir, files, w)
+	return Run(a.Name, roots, files, w)
 }
 
 // staged is one file sealed in memory, waiting to be written.
 type staged struct {
-	name string
+	file File
+	root *os.Root
 	data []byte
 	mode fs.FileMode
 }
 
 // Run seals every file before writing any, so a file that cannot be read or sealed
-// leaves the whole set as it was. Then it writes the changed ones in order. dir is the
-// app's config mount and must exist; every path is resolved inside it, and a file that
-// is a link is refused rather than followed or replaced.
-func Run(app, dir string, files []File, w io.Writer) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return fmt.Errorf("%s: %w", app, err)
-	}
-	defer root.Close()
+// leaves the whole set as it was. Then it writes the changed ones in order. Each root
+// must exist; every path is resolved inside its root, and a file that is a link is
+// refused rather than followed or replaced.
+func Run(app string, roots Roots, files []File, w io.Writer) error {
+	open := map[string]*os.Root{}
+	defer func() {
+		for _, r := range open {
+			r.Close()
+		}
+	}()
 
 	var writes []staged
 	var unchanged []string
 	for _, f := range files {
+		root, ok := open[f.root()]
+		if !ok {
+			dir, given := roots[f.root()]
+			if !given {
+				return fmt.Errorf("%s: %s: no %s root given; nothing written", app, f.label(), f.root())
+			}
+			var err error
+			if root, err = os.OpenRoot(dir); err != nil {
+				return fmt.Errorf("%s: %w; nothing written", app, err)
+			}
+			open[f.root()] = root
+		}
 		s, changed, err := stage(root, f)
 		if err != nil {
-			return fmt.Errorf("%s: %s: %w; nothing written", app, f.Name, err)
+			return fmt.Errorf("%s: %s: %w; nothing written", app, f.label(), err)
 		}
 		if changed {
 			writes = append(writes, s)
 		} else {
-			unchanged = append(unchanged, f.Name)
+			unchanged = append(unchanged, f.label())
 		}
 	}
 
 	var written []string
 	for _, s := range writes {
-		if err := write(root, s); err != nil {
-			return fmt.Errorf("%s: %w; %s", app, err, wroteSoFar(written))
+		if err := write(s); err != nil {
+			return fmt.Errorf("%s: %s: %w; %s", app, s.file.label(), err, wroteSoFar(written))
 		}
-		written = append(written, s.name)
+		written = append(written, s.file.label())
 	}
 	for _, name := range written {
 		fmt.Fprintf(w, "%s: wrote %s\n", app, name)
@@ -127,31 +167,44 @@ func Run(app, dir string, files []File, w io.Writer) error {
 }
 
 func stage(root *os.Root, f File) (staged, bool, error) {
-	if !fs.ValidPath(f.Name) || f.Name == "." {
-		return staged{}, false, errors.New("not a path under the config directory")
+	s := staged{file: f, root: root, mode: f.Mode.Perm()}
+	switch {
+	case !fs.ValidPath(f.Name) || f.Name == ".":
+		return s, false, errors.New("not a path under its root")
+	case f.Dir && (f.Seal != nil || f.Once):
+		return s, false, errors.New("a directory has no seal")
+	case !f.Dir && f.Seal == nil:
+		return s, false, errors.New("no seal function")
+	case f.Mode.Perm() == 0:
+		return s, false, errors.New("no mode for a created file")
 	}
-	if f.Seal == nil {
-		return staged{}, false, errors.New("no seal function")
-	}
-	s := staged{name: f.Name, mode: f.Mode.Perm()}
 	info, err := root.Lstat(f.Name)
 	var existing []byte
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		if f.Dir {
+			return s, true, nil
+		}
+		out, changed, err := f.Seal(nil)
+		s.data = out
+		return s, changed, err
 	case err != nil:
 		return s, false, err
 	case info.Mode()&fs.ModeSymlink != 0:
 		return s, false, errors.New("is a link; refusing to follow or replace it")
+	case f.Dir && info.IsDir():
+		return s, false, nil
+	case f.Dir:
+		return s, false, fmt.Errorf("is not a directory (%s)", info.Mode().Type())
 	case !info.Mode().IsRegular():
 		return s, false, fmt.Errorf("is not a regular file (%s)", info.Mode().Type())
-	default:
-		s.mode = info.Mode().Perm()
-		if existing, err = root.ReadFile(f.Name); err != nil {
-			return s, false, err
-		}
-		if f.Once && len(existing) > 0 {
-			return s, false, nil
-		}
+	}
+	s.mode = info.Mode().Perm()
+	if existing, err = root.ReadFile(f.Name); err != nil {
+		return s, false, err
+	}
+	if f.Once && len(existing) > 0 {
+		return s, false, nil
 	}
 	out, changed, err := f.Seal(existing)
 	if err != nil {
@@ -161,13 +214,16 @@ func stage(root *os.Root, f File) (staged, bool, error) {
 	return s, changed, nil
 }
 
-func write(root *os.Root, s staged) error {
-	if dir := path.Dir(s.name); dir != "." {
-		if err := root.MkdirAll(dir, dirMode); err != nil {
+func write(s staged) error {
+	if s.file.Dir {
+		return s.root.MkdirAll(s.file.Name, s.mode)
+	}
+	if dir := path.Dir(s.file.Name); dir != "." {
+		if err := s.root.MkdirAll(dir, dirMode); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}
 	}
-	return atomicfile.WriteIn(root, s.name, s.data, s.mode)
+	return atomicfile.WriteIn(s.root, s.file.Name, s.data, s.mode)
 }
 
 func wroteSoFar(written []string) string {
