@@ -46,6 +46,10 @@ type File struct {
 	// Seal returns the bytes the file must hold given the bytes it holds (nil when it
 	// does not exist) and whether they differ. Unchanged means out is existing.
 	Seal func(existing []byte) (out []byte, changed bool, err error)
+	// Existing marks a file the app's image writes before this runs (from its own
+	// defaults, in an init container of its own): one that is absent is refused, never
+	// created from nothing. It needs no Mode.
+	Existing bool
 	// CopyFrom seeds the file, once, with another file's bytes (an image's default),
 	// read through its root as carefully as any other: set it with Once and no Seal.
 	CopyFrom *Source
@@ -227,12 +231,14 @@ func stage(root *os.Root, f File) (staged, bool, error) {
 		return s, false, errors.New("a directory has no seal")
 	case !f.Dir && f.Seal == nil:
 		return s, false, errors.New("no seal function")
-	case f.Mode.Perm() == 0:
+	case f.Mode.Perm() == 0 && !f.Existing:
 		return s, false, errors.New("no mode for a created file")
 	}
 	info, err := root.Lstat(f.Name)
 	var existing []byte
 	switch {
+	case errors.Is(err, fs.ErrNotExist) && f.Existing:
+		return s, false, errors.New("is absent: the app's image writes it first, and nothing here creates it")
 	case errors.Is(err, fs.ErrNotExist):
 		if f.Dir {
 			return s, true, nil

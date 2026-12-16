@@ -241,11 +241,12 @@ func TestEverySeederHasAConformanceEntry(t *testing.T) {
 // subject is one seeder under test: its entry, its settings and the files they make.
 type subject struct {
 	conformance
-	name     string
-	settings []byte
-	declared map[string]fs.FileMode
-	once     map[string]bool
-	files    int
+	name        string
+	settings    []byte
+	declared    map[string]fs.FileMode
+	once        map[string]bool
+	imageWrites map[string]bool
+	files       int
 }
 
 func TestConformance(t *testing.T) {
@@ -256,13 +257,14 @@ func TestConformance(t *testing.T) {
 		{"fresh, then a second run changes nothing", checkFresh},
 		{"a person's settings and mode survive", checkPersonKept},
 		{"a file seeded once is left alone", checkOnce},
+		{"a file the image writes first is refused when absent", checkExistingRefusedWhenAbsent},
 		{"malformed input is refused and nothing is written", checkGarbage},
 		{"a link is refused, not followed or replaced", checkLinks},
 		{"an unknown settings field is refused", checkUnknownField},
 	}
 	for _, app := range All {
 		t.Run(app.Name, func(t *testing.T) {
-			s := subject{conformance: table[app.Name], name: app.Name, declared: map[string]fs.FileMode{}, once: map[string]bool{}}
+			s := subject{conformance: table[app.Name], name: app.Name, declared: map[string]fs.FileMode{}, once: map[string]bool{}, imageWrites: map[string]bool{}}
 			s.settings = s.json(t, nil)
 			files, err := app.Files(s.settings)
 			if err != nil {
@@ -271,6 +273,9 @@ func TestConformance(t *testing.T) {
 			for _, f := range files {
 				s.declared[label(f)] = f.Mode
 				s.once[label(f)] = f.Once
+				if f.Existing {
+					s.imageWrites[label(f)] = true
+				}
 			}
 			s.files = len(files)
 			for _, c := range checks {
@@ -280,10 +285,28 @@ func TestConformance(t *testing.T) {
 	}
 }
 
-func checkFresh(t *testing.T, s subject) {
+// fresh is a config root as a first start leaves it: empty, but for the files the app's
+// image writes before the seeder runs, which hold the entry's existing content.
+func (s subject) fresh(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
+	for name := range s.imageWrites {
+		body, ok := s.existing[name]
+		if !ok {
+			t.Fatalf("%s is written by the image first: give it existing content", name)
+		}
+		put(t, dir, name, body, 0o640)
+	}
+	return dir
+}
+
+func checkFresh(t *testing.T, s subject) {
+	dir := s.fresh(t)
 	s.run(t, s.name, dir, s.settings)
 	for name, mode := range s.declared {
+		if s.imageWrites[name] {
+			continue
+		}
 		if got := modeOf(t, dir, name); got != mode {
 			t.Errorf("%s created %o, want %o", name, got, mode)
 		}
@@ -324,12 +347,28 @@ func checkPersonKept(t *testing.T, s subject) {
 	}
 }
 
+func checkExistingRefusedWhenAbsent(t *testing.T, s subject) {
+	for name := range s.imageWrites {
+		dir := s.fresh(t)
+		if err := os.Remove(pathOf(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshot(t, dir)
+		if err := s.runErr(t, s.name, dir, s.settings); err == nil {
+			t.Errorf("%s: absent, and the run succeeded", name)
+		}
+		if !equal(before, snapshot(t, dir)) {
+			t.Errorf("%s: a refused run wrote", name)
+		}
+	}
+}
+
 func checkOnce(t *testing.T, s subject) {
 	for name, once := range s.once {
 		if !once {
 			continue
 		}
-		dir := t.TempDir()
+		dir := s.fresh(t)
 		put(t, dir, name, "mine\n", 0o600)
 		s.run(t, s.name, dir, s.settings)
 		if got := read(t, dir, name); got != "mine\n" {
@@ -340,7 +379,7 @@ func checkOnce(t *testing.T, s subject) {
 
 func checkGarbage(t *testing.T, s subject) {
 	for name, body := range s.garbage {
-		dir := t.TempDir()
+		dir := s.fresh(t)
 		put(t, dir, name, body, 0o600)
 		before := snapshot(t, dir)
 		err := s.runErr(t, s.name, dir, s.settings)

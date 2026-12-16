@@ -192,3 +192,24 @@ func TestCopyFromRefusesALinkedSource(t *testing.T) {
 		t.Fatal("a copy without Once was accepted")
 	}
 }
+
+func TestAnExistingFileIsRefusedWhenAbsentAndSealedWhenThere(t *testing.T) {
+	dir := t.TempDir()
+	f := File{Name: "nzbhydra.yml", Existing: true, Seal: set("sealed\n")}
+	if _, err := run(t, Roots{Config: dir}, f); err == nil || !strings.Contains(err.Error(), "absent") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "nzbhydra.yml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("an absent file was created")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nzbhydra.yml"), []byte("image default\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, Roots{Config: dir}, f); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(filepath.Join(dir, "nzbhydra.yml"))
+	if b, _ := os.ReadFile(filepath.Join(dir, "nzbhydra.yml")); string(b) != "sealed\n" || fi.Mode().Perm() != 0o640 {
+		t.Fatalf("got %q %o", b, fi.Mode().Perm())
+	}
+}
