@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,14 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
+
+func rewriterFor() rewrite.Rewriter {
+	r, ok := rewrite.For("jellyfin")
+	if !ok {
+		panic("no rewriter registered for jellyfin")
+	}
+	return r
+}
 
 // fixtureDB is a 12.4 image's real schema, so the rewrite runs against the pinned
 // tag's own columns rather than a table this package made up.
@@ -123,7 +132,7 @@ func TestTheRewriteMovesTheDatabasePaths(t *testing.T) {
 			data: `{"PathInfos":[{"Path":"/srv/media/movies"}],"EnableRealtimeMonitor":true}`},
 	)
 
-	rep, err := rewriter{}.Check(ctx, input(t, dir))
+	rep, err := rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -135,7 +144,7 @@ func TestTheRewriteMovesTheDatabasePaths(t *testing.T) {
 		t.Fatalf("Check wrote to the database: %q", got)
 	}
 
-	rep, err = rewriter{}.Write(ctx, input(t, dir))
+	rep, err = rewriterFor().Write(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -171,7 +180,7 @@ func TestTheRewriteMovesTheDatabasePaths(t *testing.T) {
 	}
 
 	// A second pass has nothing to do, which is what makes a re-run safe.
-	rep, err = rewriter{}.Check(ctx, input(t, dir))
+	rep, err = rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("second check: %v", err)
 	}
@@ -189,15 +198,17 @@ func TestAPathNoRuleCoversStopsTheWrite(t *testing.T) {
 		row{id: "00000000-0000-0000-0000-0000000000b1", typ: "MediaBrowser.Controller.Entities.Movies.Movie",
 			name: "Elsewhere", path: "/mnt/other/film.mkv"},
 	)
-	rep, err := rewriter{}.Check(ctx, input(t, dir))
+	rep, err := rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if len(rep.Uncovered) != 1 || rep.Uncovered[0].Path != "/mnt/other/film.mkv" {
 		t.Fatalf("uncovered = %+v", rep.Uncovered)
 	}
-	if _, err := (rewriter{}).Write(ctx, input(t, dir)); err == nil {
-		t.Fatal("the write ran with a path no rule covers")
+	_, err = (rewriterFor()).Write(ctx, input(t, dir))
+	var gaps *plan.UncoveredError
+	if !errors.As(err, &gaps) {
+		t.Fatalf("write = %v, want an UncoveredError", err)
 	}
 	if got, _ := readRow(t, dir, "00000000-0000-0000-0000-0000000000b1"); got != "/mnt/other/film.mkv" {
 		t.Fatalf("a refused write changed the row: %q", got)
@@ -209,7 +220,7 @@ func TestAPathNoRuleCoversStopsTheWrite(t *testing.T) {
 func TestAnInternalPathIsNotAGap(t *testing.T) {
 	ctx := context.Background()
 	dir := stage(t)
-	rep, err := rewriter{}.Check(ctx, input(t, dir))
+	rep, err := rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -295,14 +306,14 @@ func TestRewritesTheOptionsALibraryServes(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := rewrite.Input{App: "jellyfin", Dir: dir, Plan: planFor(t)}
-	rep, err := rewriter{}.Check(ctx, in)
+	rep, err := rewriterFor().Check(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rep.Blocked() {
 		t.Fatalf("Blocked: uncovered %v", rep.Uncovered)
 	}
-	if _, err := (rewriter{}).Write(ctx, in); err != nil {
+	if _, err := (rewriterFor()).Write(ctx, in); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(library, "options.xml"))
@@ -324,7 +335,7 @@ func TestRewritesTheOptionsALibraryServes(t *testing.T) {
 		t.Errorf("Movies.mblink names %q, want exactly /data/media/Movies", string(link))
 	}
 	// The second pass has nothing left to do.
-	rep2, err := rewriter{}.Check(ctx, in)
+	rep2, err := rewriterFor().Check(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}

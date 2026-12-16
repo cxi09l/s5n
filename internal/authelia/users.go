@@ -34,9 +34,6 @@ type Users struct {
 // NewUsers is an empty database.
 func NewUsers() *Users { return &Users{rows: map[string]User{}} }
 
-// Len is how many rows there are.
-func (u *Users) Len() int { return len(u.order) }
-
 // Get returns one row.
 func (u *Users) Get(login string) (User, bool) {
 	row, ok := u.rows[login]

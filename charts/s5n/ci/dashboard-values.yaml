@@ -1,0 +1,25 @@
+# The dashboard on: one pod serves the page at / and the API whose status it shows. The
+# rest is the chart's defaults.
+auth:
+  edge: true
+
+storage:
+  data:
+    existingClaim: box-dashboard-data
+  config:
+    existingClaim: box-dashboard-config
+
+dashboard:
+  enabled: true
+
+apps:
+  qbittorrent:
+    torrent:
+      # No chart default: a helm install chooses its peer port, in the band Kubernetes does
+      # not assign by itself.
+      port: 30080
+
+# Plex and Seerr are served at plex.<domain> and seerr.<domain>, so a render needs
+# the domain.
+gateway:
+  host: box.example.com

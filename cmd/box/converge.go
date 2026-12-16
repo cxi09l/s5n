@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"time"
 
+	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/hostguard"
@@ -361,6 +363,9 @@ func (c converge) trimFailed(reason string) {
 	}})
 }
 
+// hostGuardID is the one condition a guard that is not on leaves open.
+const hostGuardID = "host-guard"
+
 // guardTurnOn is what an update does about the host guard: a box whose record says box
 // installed the cluster and whose file has never answered gets the rule written and
 // proven, its boot unit installed and the answer written with the way back. Every other
@@ -377,6 +382,9 @@ type guardTurnOn struct {
 	// Post tells root's notice address; nil posts nothing.
 	Post    func(notice.Notice)
 	Options notice.Options
+	// Attention is the dashboard's record of the same condition; nil records
+	// nothing.
+	Attention attention.Recorder
 	// Kubeconfig, Reads and Host are the guard's seams: nil builds the cluster read
 	// from the run's kubeconfig, and a test passes fakes.
 	Kubeconfig string
@@ -392,7 +400,7 @@ func (g guardTurnOn) run(ctx context.Context) {
 	}
 	rec, err := bootstrap.FilesystemRecords{Path: g.record}.Load()
 	if err != nil {
-		g.notOn("the cluster record cannot be read: " + err.Error())
+		g.notOn(ctx, "the cluster record cannot be read: "+err.Error())
 		return
 	}
 	if rec == nil || rec.Source != bootstrap.SourceK0sManaged {
@@ -400,7 +408,7 @@ func (g guardTurnOn) run(ctx context.Context) {
 	}
 	uids, err := hostguard.TrustedUIDs(hostguard.LinuxProc{})
 	if err != nil {
-		g.notOn(err.Error())
+		g.notOn(ctx, err.Error())
 		return
 	}
 	reads := g.Reads
@@ -415,7 +423,7 @@ func (g guardTurnOn) run(ctx context.Context) {
 	}
 	res := d.RunGuard(ctx)
 	if !res.On {
-		g.guardNotOn(res)
+		g.guardNotOn(ctx, res)
 		return
 	}
 	installGuard(ctx, true, g.unitDir, g.record, g.planOnly, unitInLog{g.out})
@@ -430,9 +438,7 @@ func (g guardTurnOn) run(ctx context.Context) {
 		{Mark: say.MarkDone, Name: guardRowName, Facts: []string{"on", "host processes cannot reach the pod network"}},
 		{Mark: say.MarkNote, Name: "turn it off", Facts: []string{"set guard.host to off in " + hostconf.FileName + ", then"}, Command: sudoBootstrap},
 	})
-	if g.Post != nil {
-		g.Post(notice.Guard(g.Options, true, ""))
-	}
+	g.tell(ctx, true, "")
 }
 
 // saveAnswer writes the on line into root's file; a host upgraded by hand has none, and
@@ -455,18 +461,43 @@ func (g guardTurnOn) saveAnswer() error {
 // guardNotOn is what an update says about a guard the platform could not turn
 // on. A host that cannot filter packets was already said by the platform, once:
 // nothing more on screen, and no notice repeated on every wake.
-func (g guardTurnOn) guardNotOn(res platform.GuardResult) {
+func (g guardTurnOn) guardNotOn(ctx context.Context, res platform.GuardResult) {
 	if res.CannotFilter {
+		// Status already says off, and a fact no run can change is not a
+		// person's problem: clear what an earlier run recorded, and say nothing.
+		g.keepRecord(ctx, func(r *attention.Record) { r.Close(hostGuardID) })
 		return
 	}
-	g.notOn(res.Warning)
+	g.notOn(ctx, res.Warning)
 }
 
 // notOn is the one warning, and the one notice, a guard that is not on leaves.
-func (g guardTurnOn) notOn(reason string) {
+func (g guardTurnOn) notOn(ctx context.Context, reason string) {
 	say.Or(g.out, nil).Warn("the host guard is not on: " + reason + "; this update carried on, and the next one tries again")
+	g.tell(ctx, false, reason)
+}
+
+// tell posts the guard's sentence and records the same condition: one source,
+// two outlets, so the webhook and the dashboard's banner agree.
+func (g guardTurnOn) tell(ctx context.Context, on bool, reason string) {
+	n := notice.Guard(g.Options, on, reason)
 	if g.Post != nil {
-		g.Post(notice.Guard(g.Options, false, reason))
+		g.Post(n)
+	}
+	g.keepRecord(ctx, func(r *attention.Record) {
+		if on {
+			r.Close(hostGuardID)
+			return
+		}
+		r.Open(attention.Notice{ID: hostGuardID, Event: n.Event, Text: n.Bare, Command: n.Command}, time.Now())
+	})
+}
+
+// keepRecord is one edit of the dashboard's record; a failure is one line,
+// because the update is the work.
+func (g guardTurnOn) keepRecord(ctx context.Context, edit func(*attention.Record)) {
+	if err := g.Attention.Apply(ctx, edit); err != nil {
+		say.Or(g.out, nil).Warn("not recording what the dashboard shows: " + err.Error())
 	}
 }
 

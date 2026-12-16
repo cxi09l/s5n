@@ -1,6 +1,7 @@
 // Package sqlitedb opens the migrated apps' SQLite databases, the one place the
-// driver is chosen (pure Go, so box stays static with no cgo). Plex is not here:
-// its library uses ICU tokenizers only Plex's own SQLite has.
+// driver is chosen (pure Go, so box stays static with no cgo). It also holds the
+// schema probes and the Check/Write skeleton database rewriters share. Plex is
+// not here: its library uses ICU tokenizers only Plex's own SQLite has.
 package sqlitedb
 
 import (

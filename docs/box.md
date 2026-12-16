@@ -1633,13 +1633,11 @@ the decided rule that root decides which apps a user has.
 
 **qBittorrent's own builds (decided).** qBittorrent is the one app where the
 libtorrent line is a real choice, so its default is the project's own image,
-`ghcr.io/swizzin/qbittorrent` on libtorrent 2.1, and the list beside it is six
-more of those builds — `lt1.2`, `lt1.2-10g`, `lt2.1`, `lt2.1-10g`,
-`lt1.2-10g-znver3` and `lt2.1-10g-znver3` — plus `home-operations`, the image
-the default ran until the project built its own (a box on `default` moves to the
-project's build; naming `home-operations` keeps that builder, and a migrated source
-running it is planned onto it), and the one former name still listed beside them,
-`lt1.2-10g-znver3-mimalloc` (see below).
+`ghcr.io/swizzin/qbittorrent` on libtorrent 2.1, and the list beside it is four
+more of those builds — `lt1.2`, `lt1.2-10g`, `lt2.1` and `lt2.1-10g` — plus
+`home-operations`, the image the default ran until the project built its own (a box
+on `default` moves to the project's build; naming `home-operations` keeps that
+builder, and a migrated source running it is planned onto it).
 `lt1.2` is the static build on libtorrent 1.2 (musl, baseline x86-64-v2 and
 armv8-a) with the default's layout — `HOME` and `XDG_CONFIG_HOME` at `/config`, the
 conf at `/config/qBittorrent/qBittorrent.conf`, ports from `QBT_WEBUI_PORT` and
@@ -1669,18 +1667,12 @@ profiles differ in besides the buffers. All four are built for both architecture
 image and digest, and qBittorrent's `buildInfo` reporting the libtorrent line, which is
 what a tag alone cannot say.
 
-The two Zen 3 builds, `lt1.2-10g-znver3` and `lt2.1-10g-znver3`, are the exemption
-from "the e2e tests every variant". They are compiled for AMD Zen 3
-(`-march=znver3`), so they die with SIGILL at start on CI's runners and most hosts,
-and they are amd64 only, so an arm64 node cannot pull them. What tests them instead
-is the `swizzin/qbittorrent` repository's own binary verify and smoke test, run on a
-Zen 3 runner before the tag is pushed. Their layout is the one `lt1.2` has, which
-`hack/e2e-kind.sh` runs on every push, so the pod spec is proven for both.
-
-`lt1.2-10g-znver3-mimalloc` is the former name of `lt1.2-10g-znver3`, from when only
-the Zen 3 build linked mimalloc. It stays in the list as a real entry pinned to the
-same image, because a name the chart does not have fails the render, and a box whose
-values still say it would otherwise stop updating: nothing chooses it anew.
+**A retired variant leaves the list (decided).** A variant the project stops building is
+deleted from `variants.yaml` in the release that retires it, with no alias and no rename
+in box: a values file that still names it fails the render, which lists the variants the
+chart has, and its owner picks one. The Zen 3 builds (`lt1.2-10g-znver3`,
+`lt2.1-10g-znver3` and the older `lt1.2-10g-znver3-mimalloc`) left in 0.8.17; `lt1.2-10g`
+and `lt2.1-10g` are the same builds for every x86-64.
 
 ### uninstall (decided, planned)
 
@@ -1961,10 +1953,8 @@ data. Everything it will change is written down before it changes anything.
   patch release folds back to its line (`5.3.1-lt1.2.20-10g` is `5.3.1-lt1.2-10g`,
   because a later 1.2.21 is a new digest on that same variant), and the rest is the
   variant's name — so a source on an older qBittorrent of a build box ships maps onto
-  it, with a note saying the chart's version runs. The old Zen 3 name,
-  `lt1.2-10g-znver3-mimalloc`, maps onto `lt1.2-10g-znver3`, which is the same image
-  under its current name. The mapping is that one repository's, and a tag no variant
-  has is reported as exactly that, naming the tags box compared.
+  it, with a note saying the chart's version runs. The mapping is that one repository's, and a
+  tag no variant has is reported as exactly that, naming the tags box compared.
 - **One snapshot per owner (proposed).** discover groups the apps by the user that owns
   their config directories, so a source with several users yields one snapshot each. The
   plan records the owner's uid:gid, and every other snapshot is applied into that user's
@@ -2450,6 +2440,10 @@ back, and when an app stops being healthy.
 - **Posting never fails an update (decided).** One attempt, ten seconds. A receiver that
   is down is one warning naming the host box posted to -- never the path or the query,
   which is the token -- and the update that already happened stays a success.
+- **The same conditions are the dashboard's (decided).** box records each one in
+  `<release>-attention` for as long as it needs a person, and removes it when it posts
+  the matching all-clear, so the page's banner and the webhook always agree. The record
+  is box's own ConfigMap, never a chart object, and posting to no address still records.
 
 **What `status` shows (decided).** A header, a summary, and a block per thing it read,
 all from cheap reads -- no registry, no app API, no chart pull. Two header lines:
@@ -2663,6 +2657,83 @@ Admins keep full kubectl, but seedbox namespaces are managed by box. Proposed: b
 labels what it owns. If a managed object is edited by hand, status reports it as
 "changed outside box, `box apply` will undo it", and the next apply does. Nothing is
 locked, and box never pretends a hand edit stuck.
+
+## The dashboard (proposed)
+
+A box has a front page: a launcher for the apps it runs, served at `/` behind the
+box's one login. The page is bento (`github.com/swizzin/bento`); the data it shows comes
+from the read-only API under `/api/box/v1/`, and the same pod serves both.
+
+The API is fast because there is next to nothing to do: every answer is memory the
+process already holds, and the page is files in the image.
+
+- `apps` writes the app list as bytes serialised once, when the config file was read,
+  with its gzip copy and an ETag: a viewer that has the bytes asks with
+  `If-None-Match` and gets `304`. The Service whose endpoints decide each status is the
+  API's own and is not in the answer.
+- `me` copies the two headers the login forwards into the name and, when the edge
+  sends one, a display name, plus where sign-out goes. No `Remote-User` is a `401`:
+  that request the login did not answer for.
+- `status` is Server-Sent Events: the snapshot from memory at once, then one `change`
+  per transition, a comment every 25 seconds so no proxy closes an idle stream, and a
+  reconnect hint. v1 sends `up` and `down` only.
+
+The API dials no app, and nothing in the release reaches an app's web port for it to
+read. The kubelet already runs every app's readiness probe, so the API reads that
+verdict from Kubernetes: one list of the EndpointSlices behind the release's Services,
+then a watch from the version the list reached. An app is up while any endpoint behind
+its Service is ready; it reads down only after ten seconds of not ready, so a restart
+does not flash red, and up again at once. `since` is when that state began, and an app
+with no slice yet is left out of the snapshot rather than read as down. A `410`, a
+watch that ends, and a config that names other Services are each a fresh list; an
+error waits a second before the next attempt, doubling to thirty, and a connection that
+lasted a minute resets it. The projected ServiceAccount token is read again before every
+request, because it rotates. A viewer subscribes to what the watcher reported and never
+causes a request: a hundred of them are one list and one watch. A viewer too slow to
+keep up is dropped, and its reconnect gets a fresh snapshot.
+
+The stream also carries what needs a person. Every condition box posts to the notify
+webhook is recorded in a ConfigMap of its own, `<release>-attention` in the box's
+namespace, as one JSON list of the open notices, oldest first: `id`, `event`, the
+webhook's sentence without the box's name, `since`, and the command that deals with it
+when there is one. The ids are `stopped`, `host-guard`, `unhealthy:<app>` and
+`rolled-back:<app>`, an instance under its own name (`unhealthy:radarr-4k`). Each
+clears with its all-clear: a ready app, a step that passes, the guard on. A put-back app
+clears when its update hold is gone: a release moved past the image, or `box rollback`
+replaced the hold. The API
+mounts the ConfigMap read-only and optional -- box creates it with the first condition,
+and the kubelet projects it when it appears -- re-reads it every five seconds, and puts
+it in the snapshot as `notices` (absent when nothing is open) and in one `notices`
+event carrying the whole list whenever it changes. The banner is the page's; a box with
+no webhook configured still shows it, because the record and the webhook are the same
+conditions.
+
+The config is one file the chart renders into a ConfigMap, mounted read-only:
+`host`, `s5n`, the theme the page starts in, `logout` and, for each app, its id, its
+catalog entry, the title it is listed under, its group, where it opens (a path, or its
+own host name), the image tag the release deploys (absent when the pin is a digest
+alone) and the Service its status comes from. The list is the enabled apps whose route
+is published. The API re-reads the file every five seconds, so a chart that changed
+only the list restarts nothing; a file that does not parse keeps the last one that did
+and is one line in the log.
+
+`contract/box-api-v1.schema.json` is the contract: s5n owns it, and bento generates its
+types from it. The API's ServiceAccount has a Role that grants `get`, `list` and
+`watch` on EndpointSlices and nothing else, and the pod alone mounts the token. Its
+egress is the API server's own addresses on 443 and 6443 -- no DNS, because Kubernetes
+names the server to it by address, and no app's port.
+
+The page's built files are part of the s5n image: the Dockerfile copies them from the
+bento release it pins, so a bento release ships with the next s5n release and a box runs
+one pod for its dashboard. `s5n api` serves every path outside `/api/box/` from them,
+with the caching a hashed build needs: a file under `/_app/immutable/` is cached for a
+year because its name is its hash, and a missing one is a `404`; everything else is
+re-checked on every load, the manifest with its own type; and a path the build has no
+file for falls back to the shell the client router renders from. No directory is ever
+listed, and no path reaches outside the page's directory.
+
+The block is `dashboard:` in the chart's values: `enabled` and `api.resources`. Nothing
+names the page's image, because it is not its own workload.
 
 ## status and doctor (proposed; doctor planned)
 

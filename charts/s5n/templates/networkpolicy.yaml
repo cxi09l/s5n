@@ -73,29 +73,10 @@ spec:
             matchLabels:
               app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if .Values.wiring.enabled }}
-{{- /* The wiring Job's only extra flow: the API server, to publish its receipt.
-
-       NetworkPolicies are evaluated after kube-proxy has DNAT'd a Service, so the address that
-       matters is the endpoint's, not the `kubernetes` Service IP -- and its port (6443 on
-       k0s, k3s and kind; 443 behind a load balancer). Both are looked up at install time, with
-       values.apiServerCIDRs as the fallback for offline rendering.
-
-       The addresses come from EndpointSlices, not v1 Endpoints: Endpoints is deprecated and
-       reading it makes client-go warn on every install. A slice belongs to a Service through
-       its kubernetes.io/service-name label, and its addresses are IPv4 (/32) or IPv6 (/128). */}}
-{{- $api := list }}
-{{- with (lookup "v1" "Service" "default" "kubernetes") }}
-{{- range (.spec.clusterIPs | default list) }}{{ $api = append $api (printf "%s/32" .) }}{{ end }}
-{{- end }}
-{{- with (lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "") }}
-{{- range .items }}
-{{- $service := index (.metadata.labels | default dict) "kubernetes.io/service-name" | default "" }}
-{{- if eq $service "kubernetes" }}
-{{- range .endpoints }}{{ range .addresses }}{{ $api = append $api (printf "%s/%s" . (ternary "32" "128" (not (contains ":" .)))) }}{{ end }}{{ end }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- range .Values.networkPolicy.apiServerCIDRs }}{{ $api = append $api . }}{{ end }}
+{{- /* The wiring Job's only extra flow: the API server, to publish its receipt. The
+       addresses and their ports are s5n.apiServerCIDRs', which the dashboard's API
+       policy reads too. */}}
+{{- $api := include "s5n.apiServerCIDRs" . | fromJsonArray }}
 {{- if $api }}
 ---
 apiVersion: networking.k8s.io/v1

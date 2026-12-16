@@ -1,0 +1,318 @@
+{{- /* The dashboard: one pod, serving the box's page and the read-only API that page
+       reads. Everything here renders only with dashboard.enabled. */}}
+{{- if .Values.dashboard.enabled }}
+{{- $root := . }}
+{{- $name := include "s5n.fullname" . }}
+{{- $dashboard := .Values.dashboard }}
+{{- $catalog := (.Files.Get "catalog.yaml" | fromYaml).apps | default dict }}
+{{- $variants := .Files.Get "variants.yaml" | fromYaml }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-dashboard
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+data:
+  apps.json: |
+    {{- $apps := list }}
+    {{- range $inst := include "s5n.instances" $root | fromJsonArray }}
+    {{- $cfg := $inst.cfg }}
+    {{- /* An app whose route is off has no page on this box: the list holds what a person
+           can open, and a link to a path nothing serves is not one. */}}
+    {{- if eq (include "s5n.appRoute" (dict "root" $root "app" $inst.app) | trim) "true" }}
+    {{- $urlBase := printf "/%s" $inst.name }}
+    {{- if eq $inst.app "rtorrent" }}{{ $urlBase = default "/rutorrent" $cfg.urlBase }}{{ end }}
+    {{- $href := $urlBase }}
+    {{- if eq (include "s5n.exposure" (dict "root" $root "app" $inst.app) | trim) "host" }}
+    {{- $href = printf "https://%s" (include "s5n.appHost" (dict "root" $root "app" $inst.app "name" $inst.name "host" $inst.host) | trim) }}
+    {{- end }}
+    {{- /* The version is the tag the chart deploys: the variant's own, or the pin that
+           replaced it. A digest-only pin names no tag, and the contract leaves it out. */}}
+    {{- $variant := default dict (get (get $variants $inst.app | default dict) (toString (default "default" $cfg.image.variant))) }}
+    {{- $tag := default $variant.tag $cfg.image.tag }}
+    {{- $version := "" }}
+    {{- if and $tag (not (and $cfg.image.digest (not $cfg.image.tag))) }}{{ $version = toString $tag }}{{ end }}
+    {{- /* The status comes from the Service's EndpointSlices: the kubelet runs the app's
+           readiness probe, and the API reads its verdict from Kubernetes. So the config
+           names the Service and no address, and the API dials no app. */}}
+    {{- $entry := dict
+          "id" $inst.name
+          "app" $inst.app
+          "title" (include "s5n.dashboardTitle" (dict "app" $inst.app "suffix" $inst.suffix) | trim)
+          "group" (get (get $catalog $inst.app | default dict) "group")
+          "href" $href
+          "service" $inst.name }}
+    {{- with $version }}{{ $_ := set $entry "version" . }}{{ end }}
+    {{- $apps = append $apps $entry }}
+    {{- end }}
+    {{- end }}
+    {{- /* The list is in the order the page shows it: the catalog's groups, then the app
+           key, because a YAML map has no order left for a template to read. A group the
+           contract does not list goes last rather than missing. */}}
+    {{- $groups := list "torrent" "usenet" "indexers" "library" "media" "tools" }}
+    {{- $sorted := list }}
+    {{- range $group := $groups }}
+    {{- range $entry := $apps }}
+    {{- if eq (get $entry "group") $group }}{{ $sorted = append $sorted $entry }}{{ end }}
+    {{- end }}
+    {{- end }}
+    {{- range $entry := $apps }}
+    {{- if not (has (get $entry "group") $groups) }}{{ $sorted = append $sorted $entry }}{{ end }}
+    {{- end }}
+    {{- /* Sign-out is the portal's own page, which a link can open: Authelia's
+           /api/logout answers POST only, and the page posts it, then shows the login. The
+           theme is the root value as the values file names it, the page's default until a
+           device picks its own. */}}
+    {{- $doc := dict
+          "host" (default "" $root.Values.gateway.host)
+          "s5n" $root.Chart.Version
+          "logout" "/auth/logout"
+          "apps" $sorted }}
+    {{- with $root.Values.theme }}{{ $_ := set $doc "theme" . }}{{ end }}
+    {{- toPrettyJson $doc | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+---
+{{- /* The API's whole permission: read EndpointSlices. No pod, Service, ConfigMap or Secret
+       is read by the API, and its own config arrives as a mounted file. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-dashboard-api
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}-dashboard-api
+    namespace: {{ $root.Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}-dashboard-api
+spec:
+  {{- /* One replica: every replica keeps its own watch and its own view of each app, so a
+         second one would be a second stream to the API server and a viewer's status would
+         depend on which pod answered it. */}}
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}-dashboard-api
+  template:
+    metadata:
+      {{- /* No app.kubernetes.io/instance: the release's own egress rule admits the whole
+             internet to every pod that carries it, and this pod's policy below is the only
+             thing that dials anything. */}}
+      labels:
+        app.kubernetes.io/part-of: s5n
+        app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+        app.kubernetes.io/name: {{ $name }}-dashboard-api
+        s5n.io/role: dashboard-api
+    spec:
+      {{- /* The API's Role is what this token may do, and reading EndpointSlices is all of
+             it; the pod alone carries the token, never the release's other workloads. */}}
+      automountServiceAccountToken: true
+      serviceAccountName: {{ $name }}-dashboard-api
+      enableServiceLinks: false
+      securityContext:
+        {{- include "s5n.podSecurity" $root | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - api
+            - --config=/etc/s5n/dashboard/apps.json
+            - --notices=/etc/s5n/dashboard/attention/notices.json
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/box/v1/apps
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /api/box/v1/apps
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          securityContext:
+            {{- include "s5n.containerSecurity" $root | nindent 12 }}
+          {{- with (($dashboard.api | default dict).resources) }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- /* Read-only, and no checksum annotation: the API re-reads the file, so a
+                   chart that changed only this ConfigMap restarts nothing. */}}
+            - name: config
+              mountPath: /etc/s5n/dashboard
+              readOnly: true
+            {{- /* box creates the record with the box's first condition, so the
+                   mount must not hold the pod: the kubelet projects it when the
+                   ConfigMap appears, within its own sync period. */}}
+            - name: attention
+              mountPath: /etc/s5n/dashboard/attention
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}-dashboard
+        - name: attention
+          configMap:
+            name: {{ $name }}-attention
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}-dashboard-api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $name }}-dashboard-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- if $root.Values.gateway.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}-dashboard
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $root.Values.gateway.parentRef.name }}
+      namespace: {{ $root.Values.gateway.parentRef.namespace }}
+      {{- with $root.Values.gateway.parentRef.sectionName }}
+      sectionName: {{ . }}
+      {{- end }}
+  {{- with $root.Values.gateway.host }}
+  hostnames: [{{ . | quote }}]
+  {{- end }}
+  rules:
+    {{- /* The status stream is one connection that stays open, and Envoy's route timeout
+           defaults to 15s: Gateway API reads "0s" as none. The rule is also the longest
+           match for the API, which is why it is written before the page's. */}}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/box/
+      timeouts:
+        request: 0s
+      backendRefs:
+        - name: {{ $name }}-dashboard-api
+          port: 8080
+    {{- /* The page is the box's front door: it takes what no app's route claims, and the
+           same pod answers it, because the page's files are in the image. */}}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ $name }}-dashboard-api
+          port: 8080
+{{- end }}
+{{- if or $root.Values.rehearsal $root.Values.networkPolicy.enabled }}
+---
+{{- /* The API's isolation, and its whole policy: these pods carry no instance label, so the
+       release's policies do not select them and this one decides everything. Egress is the
+       API server alone -- the pod reads each app's status from EndpointSlices, so it dials no
+       app and needs no DNS, because KUBERNETES_SERVICE_HOST is an address. An offline render
+       with no networkPolicy.apiServerCIDRs names no destination, so the pod reaches nothing;
+       box looks the addresses up. */}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-dashboard-api
+  labels:
+    {{- include "s5n.labels" $root | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      s5n.io/role: dashboard-api
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- toYaml $root.Values.networkPolicy.gatewayFrom | nindent 8 }}
+        {{- with $root.Values.networkPolicy.extraHttpFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - port: http
+          protocol: TCP
+  {{- $api := include "s5n.apiServerCIDRs" $root | fromJsonArray }}
+  {{- with $api }}
+  egress:
+    - to:
+        {{- range $cidr := . }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+        {{- end }}
+      ports:
+        - { port: 443, protocol: TCP }
+        - { port: 6443, protocol: TCP }
+  {{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* s5n.dashboardTitle: the name a person reads for one instance. The catalog carries a
+       description and no display name, so the names live here, title-cased rather than
+       assumed. A suffix is rendered the way a library name is (4k -> 4K), so sonarr-4k
+       reads "Sonarr 4K". */}}
+{{- define "s5n.dashboardTitle" -}}
+{{- $names := dict
+      "qbittorrent" "qBittorrent" "transmission" "Transmission" "rtorrent" "rTorrent"
+      "deluge" "Deluge" "sonarr" "Sonarr" "radarr" "Radarr" "lidarr" "Lidarr"
+      "prowlarr" "Prowlarr" "jackett" "Jackett" "nzbhydra2" "NZBHydra2"
+      "sabnzbd" "SABnzbd" "nzbget" "NZBGet" "plex" "Plex" "tautulli" "Tautulli"
+      "seerr" "Seerr" "jellyfin" "Jellyfin" "emby" "Emby" "navidrome" "Navidrome"
+      "qui" "qui" "autobrr" "autobrr" "flood" "Flood" "pbh" "PeerBanHelper"
+      "bazarr" "Bazarr" "filebrowser" "FileBrowser" "netronome" "Netronome"
+      "maintainerr" "Maintainerr" "calibre-web" "Calibre-Web" "jfa-go" "jfa-go"
+      "syncthing" "Syncthing" -}}
+{{- $title := get $names .app | default .app -}}
+{{- if ne .suffix "" -}}
+{{- if regexMatch "^[0-9]+[kp]$" .suffix -}}
+{{- printf "%s %s" $title (upper .suffix) -}}
+{{- else -}}
+{{- printf "%s %s" $title (title .suffix) -}}
+{{- end -}}
+{{- else -}}
+{{- $title -}}
+{{- end -}}
+{{- end -}}

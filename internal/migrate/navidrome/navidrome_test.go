@@ -3,6 +3,7 @@ package navidrome
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,14 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
+
+func rewriterFor() rewrite.Rewriter {
+	r, ok := rewrite.For("navidrome")
+	if !ok {
+		panic("no rewriter registered for navidrome")
+	}
+	return r
+}
 
 // fixtureDB is the schema and the migrations 0.65.0 ran, so the rewrite runs
 // against the pinned tag's own columns rather than a table this package made up.
@@ -152,7 +161,7 @@ func TestCheckReportsThePathsThatMoveAndWritesNothing(t *testing.T) {
 	seed(t, dir)
 	before := query(t, dir, `SELECT path FROM media_file WHERE id = ?`, boxSetID)
 
-	rep, err := rewriter{}.Check(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)})
+	rep, err := rewriterFor().Check(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)})
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -189,7 +198,7 @@ func TestCheckReportsThePathsThatMoveAndWritesNothing(t *testing.T) {
 func TestWriteRewritesEveryPathAndKeepsThePeopleState(t *testing.T) {
 	dir := stage(t)
 	seed(t, dir)
-	if _, err := (rewriter{}).Write(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)}); err != nil {
+	if _, err := (rewriterFor()).Write(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	for _, tc := range []struct {
@@ -233,10 +242,10 @@ func TestASecondCheckFindsNothingToDo(t *testing.T) {
 	dir := stage(t)
 	seed(t, dir)
 	in := rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)}
-	if _, err := (rewriter{}).Write(context.Background(), in); err != nil {
+	if _, err := (rewriterFor()).Write(context.Background(), in); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	rep, err := rewriter{}.Check(context.Background(), in)
+	rep, err := rewriterFor().Check(context.Background(), in)
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -250,12 +259,10 @@ func TestAGapStopsTheWrite(t *testing.T) {
 	seed(t, dir)
 	// An imported playlist kept outside the music tree: where it goes is not known.
 	exec(t, dir, `UPDATE playlist SET path = '/elsewhere/mix.m3u' WHERE id = ?`, playlistID)
-	rep, err := (rewriter{}).Write(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)})
-	if err == nil {
-		t.Fatal("write accepted a path no rule covers")
-	}
-	if !strings.Contains(err.Error(), "nothing was written") {
-		t.Errorf("write error = %v, want it to say nothing was written", err)
+	rep, err := (rewriterFor()).Write(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)})
+	var gaps *plan.UncoveredError
+	if !errors.As(err, &gaps) {
+		t.Fatalf("write = %v, want an UncoveredError", err)
 	}
 	var keys []string
 	for _, g := range rep.Uncovered {
@@ -286,7 +293,7 @@ func TestNullAndEmptyPathsAreNotGaps(t *testing.T) {
 	exec(t, dir, `INSERT INTO "user" (id, user_name, name, password, is_admin, created_at, updated_at) VALUES ('user-2', 'bob', 'bob', '', 0, current_timestamp, current_timestamp)`)
 	exec(t, dir, `INSERT INTO playlist (id, name, path, sync, owner_id) VALUES ('playlist-2', 'Made here', '', 0, 'user-2')`)
 	exec(t, dir, `INSERT INTO item_artwork (item_kind, item_id, image_type, hash, source, source_path) VALUES ('album', 'album-9', 'primary', 'abc', 'embedded', '')`)
-	rep, err := rewriter{}.Check(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)})
+	rep, err := rewriterFor().Check(context.Background(), rewrite.Input{App: "navidrome", Dir: dir, Plan: planFor(t)})
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}

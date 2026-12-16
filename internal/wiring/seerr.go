@@ -261,7 +261,7 @@ func (r *Runner) wireSeerrArrs(ctx context.Context, res *Result, owned *OwnedRec
 		}
 		id, _, recorded := owned.SeerrServer(sc.Name, inst.Name)
 		result, err := seerr.EnsureArr(ctx, apps.SeerrArrSpec{
-			Kind:       apps.Kind(inst.Kind),
+			Kind:       inst.Kind,
 			Name:       seerrArrName(inst),
 			Host:       host,
 			Port:       port,
@@ -297,8 +297,7 @@ func (r *Runner) seerrArrsPending(res *Result, c *Config, sc SeerrConfig, detail
 func seerrArrInstances(c *Config) []Instance {
 	var out []Instance
 	for _, inst := range c.Instances {
-		switch inst.Kind {
-		case string(apps.Sonarr), string(apps.Radarr):
+		if inst.Kind == apps.Sonarr || inst.Kind == apps.Radarr {
 			out = append(out, inst)
 		}
 	}
@@ -306,18 +305,13 @@ func seerrArrInstances(c *Config) []Instance {
 }
 
 // seerrArrLabel is what a receipt row calls one Arr, as a person reads it there.
-func seerrArrLabel(inst Instance) string {
-	if inst.Kind == string(apps.Radarr) {
-		return "Radarr"
-	}
-	return "Sonarr"
-}
+func seerrArrLabel(inst Instance) string { return inst.Kind.Title() }
 
 // seerrArrName is the server name a new entry gets: the app's name, and the instance's
 // suffix when it has one, so a 4K pair reads as two servers rather than two "Sonarr"s.
 func seerrArrName(inst Instance) string {
 	base := seerrArrLabel(inst)
-	suffix := strings.TrimPrefix(inst.Name, inst.Kind+"-")
+	suffix := strings.TrimPrefix(inst.Name, string(inst.Kind)+"-")
 	switch suffix {
 	case "":
 		return base

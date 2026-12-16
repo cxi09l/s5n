@@ -162,7 +162,8 @@ func TestUpdatePassesItsFlagsToTheOptions(t *testing.T) {
 		"--chart-repo", testChartRepo, "--chart-version", testChartVersion,
 		"--grant", "/tmp/grant.yaml", "--values", "/tmp/values.yaml", "--check")
 
-	opts := flags.options()
+	step := flags.stepOptions("", &say.Plain{W: io.Discard}, setup.NetResolver{}, &boxHolds{})
+	opts := flags.runOptions(step)
 	if got, want := opts.Apply.ChartRef(), (release.ChartRef{Repo: testChartRepo, Version: testChartVersion}); got != want {
 		t.Fatalf("update asked for %+v, want %+v", got, want)
 	}
@@ -504,7 +505,7 @@ func TestOnlyApplySetsTheSnapshotStep(t *testing.T) {
 
 	var updateF *updateFlags
 	parse(t, "update", func(fs *flag.FlagSet) { updateF = addUpdateFlags(fs) })
-	if updateF.options().Apply.Snapshots != nil {
+	if updateF.stepOptions("", &say.Plain{W: io.Discard}, setup.NetResolver{}, &boxHolds{}).Snapshots != nil {
 		t.Fatal("update's steps would inherit a snapshot step; each step copies its own")
 	}
 

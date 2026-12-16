@@ -255,6 +255,33 @@
         }
       }
     },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The box's front page at / and the read-only API it reads its data from: one pod, because the page's files are in the s5n image. The API reads each app's status from its Service's EndpointSlices, so nothing in the release dials an app.",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "api": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resources": {
+              "$ref": "#/definitions/resources"
+            }
+          }
+        },
+        "bento": {
+          "type": "object",
+          "description": "Ignored: the page's files are in the s5n image, so there is nothing to point at. It stays accepted so a values file written while the page was its own Deployment still validates.",
+          "additionalProperties": true
+        }
+      }
+    },
     "apps": {
       "type": "object",
       "additionalProperties": false,

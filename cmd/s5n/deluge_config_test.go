@@ -113,6 +113,17 @@ func TestDelugeConfigSeedsAPresetOnlyWhenThereIsNone(t *testing.T) {
 	}
 }
 
+func TestDelugeConfigRefusesAnUnknownPreset(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "config")
+	err := runDelugeConfig([]string{"--config-dir", conf, "--peer-port", "50000", "--preset", "20g"})
+	if err == nil || !strings.Contains(err.Error(), `unknown preset "20g"`) {
+		t.Fatalf("err = %v, want the unknown preset refused", err)
+	}
+	if _, err := os.Stat(conf); !os.IsNotExist(err) {
+		t.Fatalf("a refused run created %s", conf)
+	}
+}
+
 func TestDelugeConfigNeedsThePeerPortAndTheCredentials(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "config")

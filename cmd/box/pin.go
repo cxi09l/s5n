@@ -355,7 +355,7 @@ func runPinOnce(ctx context.Context, o *pinFlags, app, ref string, unpin bool) {
 	}
 	out := newOutput(terminalSet(*o.plain), *o.yes, startupTheme(*o.valuesPath))
 	defer out.Close()
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: *o.record})
+	kc, err := resolveKubeconfig(*o.kubeconfig, *o.record)
 	if err != nil {
 		out.Error(err)
 		os.Exit(1)

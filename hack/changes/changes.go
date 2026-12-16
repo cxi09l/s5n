@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// Verdict is what a change runs: whether the e2e runs at all, which apps it proves when
-// it is scoped to some, and the lines the job logs either way -- one per changed path,
-// then the selection and whether the platform scenarios run.
+// Verdict is what a change runs: whether the e2e runs at all, which apps and which
+// e2e-box scenarios it proves when it is scoped to some, and the lines the job logs
+// either way -- one per changed path, then the selection and whether the platform runs.
 type Verdict struct {
 	// Run is whether the e2e runs at all.
 	Run bool
@@ -16,9 +16,14 @@ type Verdict struct {
 	All bool
 	// Apps are the catalog apps a scoped run proves, sorted; empty when All.
 	Apps []string
-	// Platform is whether the platform scenarios (e2e-kind, e2e-box, e2e-k0s) run, which
-	// All implies. A bump of a platform pin runs them and no app cell.
+	// Platform is whether the platform runs, which All implies: e2e-box, in the
+	// scenarios Scenarios names or in every one, and e2e-k0s. A bump of a platform pin
+	// runs them and no app cell.
 	Platform bool
+	// Scenarios are the e2e-box scenarios a scoped run proves, in the order the
+	// workflow lists them; empty is every scenario. e2e-k0s runs only when it is empty:
+	// it installs a host, which no one scenario's diff speaks for.
+	Scenarios []string
 	// Cells is whether the app cells and the wiring groups run, which All implies. It is
 	// false for a platform-only bump -- no app's entry moved, so nothing a cell asserts is
 	// what that change moved -- and for a skipped run.
@@ -68,6 +73,10 @@ type change struct {
 func isSelector(path string) bool {
 	return strings.HasPrefix(path, "hack/changes/")
 }
+
+// chartCheck is the chart's own validation script. The chart job runs it and the release
+// rehearsal copies it; no e2e calls it, so a change to it asks those two jobs and no app.
+const chartCheck = "hack/validate-chart.sh"
 
 func isDoc(path string) bool {
 	return strings.HasSuffix(path, ".md") || strings.HasPrefix(path, "docs/") ||

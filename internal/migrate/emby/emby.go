@@ -23,7 +23,9 @@ import (
 )
 
 func init() {
-	rewrite.Register("emby", rewriter{})
+	rewrite.Register("emby", sqlitedb.Rewriter(func(rewrite.Input) string { return dbFile }, func(ctx context.Context, in rewrite.Input, db *sql.DB) (sqlitedb.Analysis, error) {
+		return analyseRows(ctx, in, db)
+	}))
 }
 
 const (
@@ -45,8 +47,6 @@ const (
 // caches and playlists are too): not media, so skipped before the plan is asked,
 // even if a rule would cover them.
 var internalPrefixes = []string{"/config", "/cache", "/tmp"}
-
-type rewriter struct{}
 
 // edit is one item row's new value, keyed by the row's own id.
 type edit struct {
@@ -70,40 +70,6 @@ type analysis struct {
 	itemEdits  []edit
 	extraEdits []extraEdit
 	notes      []string
-}
-
-func (r rewriter) Check(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	db, err := sqlitedb.OpenReadOnly(ctx, filepath.Join(in.Dir, dbFile))
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	defer db.Close()
-	a, err := analyseRows(ctx, in, db)
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	return a.report(), nil
-}
-
-func (r rewriter) Write(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	db, err := sqlitedb.OpenReadWrite(ctx, filepath.Join(in.Dir, dbFile))
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	defer db.Close()
-	a, err := analyseRows(ctx, in, db)
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	// A gap means the plan does not say where a path goes; writing the rest would
-	// leave a database that disagrees with itself, so nothing is written.
-	if len(a.uncover) > 0 {
-		return a.report(), fmt.Errorf("%s: %d stored paths have no rule in the plan; nothing was written", dbFile, len(a.uncover))
-	}
-	if err := a.apply(ctx, db); err != nil {
-		return rewrite.Report{}, err
-	}
-	return a.report(), nil
 }
 
 // analyseRows reads every row once and decides what to write, the same code in
@@ -245,8 +211,8 @@ func rewriteJSON(in rewrite.Input, a *analysis, where, document string) (string,
 	return string(out), true, nil
 }
 
-// report renders the pass in a stable order.
-func (a *analysis) report() rewrite.Report {
+// Report renders the pass in a stable order.
+func (a *analysis) Report() rewrite.Report {
 	rep := rewrite.Report{App: a.app, Uncovered: a.uncover, Notes: a.notes}
 	where := make([]string, 0, len(a.changes))
 	for k := range a.changes {
@@ -260,9 +226,9 @@ func (a *analysis) report() rewrite.Report {
 	return rep
 }
 
-// apply writes the rows in one transaction: half a rewrite is a database whose
+// Apply writes the rows in one transaction: half a rewrite is a database whose
 // items and libraries disagree.
-func (a *analysis) apply(ctx context.Context, db *sql.DB) error {
+func (a *analysis) Apply(ctx context.Context, db *sql.DB) error {
 	if len(a.itemEdits)+len(a.extraEdits) == 0 {
 		return nil
 	}

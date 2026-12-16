@@ -114,7 +114,7 @@ func loadAppFiles(ctx context.Context, o *appFlags, out say.Reporter, record str
 	if err != nil {
 		return f, err
 	}
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: record})
+	kc, err := resolveKubeconfig(*o.kubeconfig, record)
 	if err != nil {
 		return f, err
 	}

@@ -49,11 +49,12 @@ func TestOverwriteWritesTheWholeTable(t *testing.T) {
 			}
 			checkPresetKeys(t, doc, p.keys, "")
 			// Every other key in the table lost its line.
-			for _, key := range Keys() {
-				if _, written := p.keys[`Session\`+key]; written {
+			for _, full := range keysInOrder {
+				key := shortKey(full)
+				if _, written := p.keys[full]; written {
 					continue
 				}
-				if v, ok := doc.Get("BitTorrent", `Session\`+key); ok {
+				if v, ok := doc.Get("BitTorrent", full); ok {
 					t.Errorf("%s is not in %s and kept %q:\n%s", key, p.name, v, out)
 				}
 			}
@@ -61,9 +62,10 @@ func TestOverwriteWritesTheWholeTable(t *testing.T) {
 			for _, c := range changes {
 				seen[c.Key] = true
 			}
-			for _, key := range Keys() {
-				_, written := p.keys[`Session\`+key]
-				hasValue := strings.Contains(messy, `Session\`+key)
+			for _, full := range keysInOrder {
+				key := shortKey(full)
+				_, written := p.keys[full]
+				hasValue := strings.Contains(messy, full)
 				if (written || hasValue) && !seen[key] {
 					t.Errorf("%s changes and is not in the change list: %v", key, changes)
 				}
@@ -233,24 +235,23 @@ func TestOverwriteNeverWritesTheForbiddenKeys(t *testing.T) {
 }
 
 // The table order is the site's table order, and every key a preset names is in it.
-func TestKeysCoversEveryPresetEntryInTableOrder(t *testing.T) {
-	keys := Keys()
-	if len(keys) != 15 {
-		t.Fatalf("Keys() has %d names, the site's table has 15: %v", len(keys), keys)
+func TestTheTableCoversEveryPresetEntryInOrder(t *testing.T) {
+	if len(keysInOrder) != 15 {
+		t.Fatalf("keysInOrder has %d names, the site's table has 15: %v", len(keysInOrder), keysInOrder)
 	}
 	position := map[string]int{}
-	for i, key := range keys {
-		position[key] = i
+	for i, key := range keysInOrder {
+		position[shortKey(key)] = i
 	}
 	for _, p := range presets {
 		last := -1
 		for _, entry := range p.keys {
 			i, ok := position[shortKey(entry.key)]
 			if !ok {
-				t.Fatalf("%s writes %s, which Keys() does not list", p.name, entry.key)
+				t.Fatalf("%s writes %s, which keysInOrder does not list", p.name, entry.key)
 			}
 			if i < last {
-				t.Fatalf("Keys() is not in table order: %s comes after %d", entry.key, last)
+				t.Fatalf("keysInOrder is not in table order: %s comes after %d", entry.key, last)
 			}
 			last = i
 		}
@@ -348,7 +349,8 @@ func TestLabelSpellsAStoredValue(t *testing.T) {
 
 // The seedbox's user writes the file, and box shows its values on root's terminal.
 func TestLabelShowsNoControlCharacters(t *testing.T) {
-	for _, key := range Keys() {
+	for _, full := range keysInOrder {
+		key := shortKey(full)
 		if got := Label(key, "1\x1b]0;x\a"); strings.ContainsAny(got, "\x1b\a") {
 			t.Errorf("%s = %q, want the escape quoted", key, got)
 		}

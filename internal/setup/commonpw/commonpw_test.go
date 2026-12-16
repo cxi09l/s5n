@@ -8,7 +8,7 @@ import (
 // The embedded file is the whole list: a build that lost it would accept every
 // password, which is the failure the list exists to prevent.
 func TestTheListIsTheWholeFile(t *testing.T) {
-	if got, want := Len(), 10000; got != want {
+	if got, want := strings.Count(strings.TrimSpace(list), "\n")+1, 10000; got != want {
 		t.Fatalf("the list holds %d passwords, want %d", got, want)
 	}
 }

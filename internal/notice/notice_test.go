@@ -17,6 +17,8 @@ func TestSentences(t *testing.T) {
 		name string
 		n    Notice
 		want string
+		// tail is what the webhook's text carries after the bare sentence.
+		tail string
 	}{
 		{
 			name: "a step that moved and an app",
@@ -68,6 +70,50 @@ func TestSentences(t *testing.T) {
 			}
 			if c.n.Content != c.want {
 				t.Errorf("content = %q, want %q", c.n.Content, c.want)
+			}
+		})
+	}
+}
+
+// The dashboard is the box, so the sentence it records does not repeat the box's
+// name; the webhook's does, and Bare never travels.
+func TestTheBareSentenceHasNoBoxName(t *testing.T) {
+	o := Options{Box: "box.example.com", Seedbox: "seedbox"}
+	for _, c := range []struct {
+		name string
+		n    Notice
+		want string
+		// tail is what the webhook's text carries after the bare sentence.
+		tail string
+	}{
+		{
+			name: "an unhealthy app",
+			// The dashboard shows the command beside the sentence, so its sentence
+			// stops before it; the webhook's text keeps it.
+			n:    Health(o, "radarr", false, "restarting, 4 restarts", "box rollback radarr"),
+			want: "radarr is not ready (restarting, 4 restarts)",
+			tail: "; box rollback radarr",
+		},
+		{
+			name: "a step that stopped",
+			n:    Stopped(o, "s5n", "0.5.1", "0.5.2", "health", "sonarr exited 3 times", "0.5.1"),
+			want: "s5n 0.5.1 → 0.5.2 stopped at the health gate: sonarr exited 3 times; the box is on 0.5.1",
+		},
+		{
+			name: "the guard",
+			n:    Guard(o, false, "operation not permitted"),
+			want: "host guard not on: operation not permitted; the update carried on, and the next run tries again",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.n.Bare != c.want {
+				t.Errorf("bare = %q, want %q", c.n.Bare, c.want)
+			}
+			if c.n.Text != "box.example.com: "+c.want+c.tail {
+				t.Errorf("text = %q, want the box's name in front", c.n.Text)
+			}
+			if strings.Contains(string(mustJSON(t, c.n)), `"Bare"`) || strings.Contains(string(mustJSON(t, c.n)), `"bare"`) {
+				t.Errorf("the posted body carries the bare sentence: %s", mustJSON(t, c.n))
 			}
 		})
 	}

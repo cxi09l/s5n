@@ -204,7 +204,9 @@ jobs:
   # A push made with GITHUB_TOKEN starts no workflow, so the merge above runs
   # nothing on develop by itself: this call is that run, on the branch the next
   # release comes from. The workflow file is develop's: a local path resolves
-  # from main, whose test.yaml is the last release's suite.
+  # from main, whose test.yaml is the last release's suite. It is scoped like a
+  # develop push: the apps and pins the release moved, not the full matrix, which
+  # runs at the cut into main.
   test-develop:
     needs: [backmerge]
     if: needs.backmerge.result == 'success'

@@ -31,7 +31,7 @@ func TestWiringRegistersQuisArrInstances(t *testing.T) {
 		t.Fatalf("qui holds %d Arr rows for %d Arrs: %+v", len(f.quiArrRows), len(h.config.Instances), f.quiArrRows)
 	}
 	for _, inst := range h.config.Instances {
-		row := quiArrRow(t, f, inst.Kind)
+		row := quiArrRow(t, f, string(inst.Kind))
 		if got, want := row.Str("base_url"), strings.TrimRight(inst.URL, "/")+inst.URLBase; got != want {
 			t.Fatalf("%s base_url = %q, want the Arr's own address %q", inst.Name, got, want)
 		}
@@ -89,7 +89,7 @@ func TestWiringAdoptsAMigratedQuisArrInstances(t *testing.T) {
 	// id the migration did not renumber.
 	for i, inst := range h.config.Instances {
 		f.quiArrRows = append(f.quiArrRows, apps.Item{
-			"id": 40 + i, "type": inst.Kind, "name": "source " + inst.Name,
+			"id": 40 + i, "type": string(inst.Kind), "name": "source " + inst.Name,
 			"base_url": strings.TrimRight(inst.URL, "/") + inst.URLBase,
 			"enabled":  true, "priority": 0, "timeout_seconds": 15,
 		})
@@ -112,7 +112,7 @@ func TestWiringAdoptsAMigratedQuisArrInstances(t *testing.T) {
 		if got := rec.QuiArrInstanceID(inst.Name); got != 40+i {
 			t.Fatalf("qui's %s row recorded as id %d, want the source's %d", inst.Name, got, 40+i)
 		}
-		if row := quiArrRow(t, f, inst.Kind); row.Str("name") != "source "+inst.Name {
+		if row := quiArrRow(t, f, string(inst.Kind)); row.Str("name") != "source "+inst.Name {
 			t.Fatalf("%s row was renamed to %q: a name is the operator's", inst.Name, row.Str("name"))
 		}
 	}

@@ -22,7 +22,6 @@ package netronome
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -35,7 +34,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
 
-func init() { rewrite.Register("netronome", rewriter{}) }
+func init() { rewrite.Register("netronome", rewriter) }
 
 const (
 	configName = "config.toml"
@@ -61,17 +60,7 @@ var rowLabels = map[string][2]string{
 	tableSchedules:  {"schedule", "schedules"},
 }
 
-type rewriter struct{}
-
-// Check reads the database and reports what it holds, writing nothing.
-func (rewriter) Check(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	return run(ctx, in, false)
-}
-
-// Write makes exactly the changes Check reported, in the staged copy only.
-func (rewriter) Write(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	return run(ctx, in, true)
-}
+var rewriter rewrite.Pass = run
 
 func run(ctx context.Context, in rewrite.Input, write bool) (rewrite.Report, error) {
 	rep := rewrite.Report{App: in.App}
@@ -235,9 +224,9 @@ func readDatabase(ctx context.Context, file string) (rows map[string]int, found 
 		return nil, false, fmt.Errorf("netronome: %w", err)
 	}
 	defer db.Close()
-	present, err := tables(ctx, db)
+	present, err := sqlitedb.Tables(ctx, db)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("netronome: read the schema: %w", err)
 	}
 	rows = map[string]int{}
 	for _, table := range countedTables {
@@ -251,25 +240,6 @@ func readDatabase(ctx context.Context, file string) (rows map[string]int, found 
 		rows[table] = n
 	}
 	return rows, true, nil
-}
-
-// tables is the database's tables, read once: an app older than a migration has
-// fewer of them, and a count of one it lacks is not zero rows but no table.
-func tables(ctx context.Context, db *sql.DB) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table'`)
-	if err != nil {
-		return nil, fmt.Errorf("netronome: read the schema: %w", err)
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("netronome: read the schema: %w", err)
-		}
-		out[name] = true
-	}
-	return out, rows.Err()
 }
 
 // rowsText is what the database holds, as one line of the report.

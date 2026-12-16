@@ -311,8 +311,8 @@ func TestTunnelDefaultRouteStopsBeforeInstalling(t *testing.T) {
 	if len(inst.plans) != 0 {
 		t.Errorf("the installer was reached with %+v; nothing may be installed on a tunnel", inst.plans)
 	}
-	if out := FormatResult(res); !strings.Contains(out, want) {
-		t.Errorf("the decision output does not carry the paragraph:\n%s", out)
+	if screen, _ := report(res); !strings.Contains(screen, want) {
+		t.Errorf("the decision output does not carry the paragraph:\n%s", screen)
 	}
 }
 
@@ -380,8 +380,8 @@ func TestExistingClusterOnATunnelWarnsAndIsNotRefused(t *testing.T) {
 	if res.Warnings[0] != want {
 		t.Errorf("warning = %q, want %q", res.Warnings[0], want)
 	}
-	if out := FormatResult(res); !strings.Contains(out, "! "+want) {
-		t.Errorf("the decision output does not carry the warning:\n%s", out)
+	if screen, _ := report(res); !strings.Contains(screen, "! "+want) {
+		t.Errorf("the decision output does not carry the warning:\n%s", screen)
 	}
 
 	// The same cluster read from a host that does not hold the address: box is

@@ -77,7 +77,7 @@ func runRollback(ctx context.Context, args []string) {
 	// The confirm below is the rollback's, not a setup question.
 	setPhase(out, "rollback")
 	// Reuse bootstrap's cluster, as apply does.
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+	kc, err := resolveKubeconfig(*o.kubeconfig, bootstrap.RecordPath)
 	if err != nil {
 		out.Error(err)
 		os.Exit(1)

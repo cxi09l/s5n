@@ -297,18 +297,6 @@ func (f *File) Bytes() []byte {
 	return []byte(b.String())
 }
 
-// CategoryIndexes lists the numbers of the categories the app reads, stopping where
-// its own scan does: at the first number with no keys under it.
-func (f *File) CategoryIndexes() []int {
-	var out []int
-	for i := 1; ; i++ {
-		if len(f.keysWithPrefix(fmt.Sprintf("Category%d.", i))) == 0 {
-			return out
-		}
-		out = append(out, i)
-	}
-}
-
 // CategoryKey returns the key that holds one category's name or directory.
 func CategoryKey(index int, field string) string {
 	return fmt.Sprintf("Category%d.%s", index, field)

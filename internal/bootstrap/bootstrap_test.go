@@ -601,10 +601,10 @@ func TestBootstrapContainerRuntimeNotACluster(t *testing.T) {
 				if len(recs.saved) != 0 {
 					t.Errorf("a dry run recorded a cluster it did not install")
 				}
-				out := FormatResult(res)
+				_, log := report(res)
 				for _, want := range tc.wantNotes {
-					if !strings.Contains(out, "note: "+want) {
-						t.Errorf("dry run should print %q:\n%s", "note: "+want, out)
+					if !strings.Contains(log, "note: "+want) {
+						t.Errorf("dry run should print %q:\n%s", "note: "+want, log)
 					}
 				}
 			case ActionStop:
@@ -786,7 +786,7 @@ func TestBootstrapCleanHostDryRunPlansOnly(t *testing.T) {
 // A usable-looking kubeconfig that was skipped must be printed on the install
 // path too: silence reads as "there was nothing there", which is exactly what a
 // remote cluster's ~/.kube/config must not look like.
-func TestFormatResultInstallPrintsSkips(t *testing.T) {
+func TestReportInstallPrintsSkips(t *testing.T) {
 	res := Result{
 		Action:       ActionInstall,
 		Source:       SourceK0sManaged,
@@ -795,9 +795,9 @@ func TestFormatResultInstallPrintsSkips(t *testing.T) {
 		Skips:        []string{"/home/example/.kube/config: skipped: remote cluster"},
 		Reason:       "clean host: k0s install planned",
 	}
-	out := FormatResult(res)
-	if !strings.Contains(out, "skipped candidates:") || !strings.Contains(out, "skipped: remote cluster") {
-		t.Fatalf("install output must print the skips:\n%s", out)
+	_, log := report(res)
+	if !strings.Contains(log, "skipped: /home/example/.kube/config: skipped: remote cluster") {
+		t.Fatalf("install output must print the skips:\n%s", log)
 	}
 }
 

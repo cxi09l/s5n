@@ -9,13 +9,6 @@
 # resolves called workflows before evaluating any `if:`, so a workflow that called itself
 # would recurse to the depth limit.
 #
-# overlay-ref is how an image-bump pull request is tested by the tree it lands on:
-# ci.yaml checks out develop here and merges the pull request's own two files into
-# it, as a back-merge would. The file list is hack/internal/releasefiles' (`release
-# overlay`, the same set `decide` releases on), so a file added to it is merged
-# without a second list here. Every job that reads the chart, its images or its pins
-# runs the overlay; `changes` does not, because it reads no file the overlay touches.
-#
 # Actions are pinned by commit; the comment names the tag the commit belongs to.
 name: test
 
@@ -24,11 +17,6 @@ on:
     inputs:
       ref:
         description: "the ref to test; empty tests the commit that triggered the caller"
-        required: false
-        type: string
-        default: ""
-      overlay-ref:
-        description: "a commit whose release files are laid over the ref before testing (an image-bump pull request, tested against develop)"
         required: false
         type: string
         default: ""
@@ -100,9 +88,6 @@ jobs:
           path: ~/.cache/go-build
           key: go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # A requirement nobody chose: `-diff` prints what tidy would change and
       # exits non-zero, writing nothing. Renovate edits go.mod without the
       # imports a new module path needs, so this is where such a pull request fails.
@@ -114,6 +99,20 @@ jobs:
           if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
       - run: go vet ./...
       - run: go test -race ./...
+      # The image is distroless and ships this one binary: the wiring Job and the init
+      # containers run it, and the dashboard's API server is `s5n api`. So it is the
+      # standard library and this module alone -- a Helm SDK or client-go import would
+      # ship a dependency the image cannot carry (AGENTS.md, "Boundaries") -- and
+      # `-deps` is transitive, so an import three packages down fails here too.
+      - name: cmd/s5n reaches nothing outside the standard library and this module
+        run: |
+          set -euo pipefail
+          outside=$(go list -deps ./cmd/s5n | grep -vE '^(github\.com/swizzin/s5n(/|$)|[^./]+(/|$))' || true)
+          if [ -n "$outside" ]; then
+            echo "cmd/s5n depends on packages outside the standard library and github.com/swizzin/s5n/:"
+            echo "$outside" | sed 's/^/  /'
+            exit 1
+          fi
       # The k0s checksums charts/s5n/platform.yaml pins are checked against the
       # release's own assets here: a Renovate k0s pull request bumps a version
       # it cannot write sums for, so its own branch gets them from
@@ -148,9 +147,6 @@ jobs:
           path: ~/.cache/go-build
           key: go-lint-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-lint-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
@@ -217,9 +213,6 @@ jobs:
           echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
           mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tgz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tgz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       - run: hack/validate-chart.sh "${{ matrix.kubernetes }}"
       # The same checks after Renovate's next patch of every image: a check that restates
       # a shipped tag or digest fails here, on the pull request that adds it, rather than
@@ -268,9 +261,6 @@ jobs:
           echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
           mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tgz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tgz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       - run: hack/release-rehearsal.sh
 
   # ---- whether an e2e is worth a runner, and which apps it proves -------------
@@ -292,10 +282,19 @@ jobs:
   # A change that names the apps it touches runs those apps' cells and the groups
   # that wire them, and skips the platform scenarios unless a path outside that
   # allowlist changed too. `apps` is the selection the two matrix jobs filter by,
-  # `platform` is whether e2e-box and e2e-k0s run, and `cells` is whether the app
-  # cells and groups run at all; an empty `apps` is every app. hack/changes owns the
-  # allowlist and prints its reasoning, one line per changed path, so a review reads
-  # why a run was scoped.
+  # `platform` is whether e2e-box and e2e-k0s run, `scenarios` is which of e2e-box's
+  # scenarios run and `cells` is whether the app cells and groups run at all; an
+  # empty `apps` is every app and an empty `scenarios` is every scenario.
+  # hack/changes owns the allowlist and prints its reasoning, one line per changed
+  # path, so a review reads why a run was scoped.
+  #
+  # The dashboard API's own paths are the one surface that names its scenario: its
+  # package, `cmd/s5n/api.go` and that command's test, one version of its contract,
+  # and the chart's dashboard template and values. Only e2e-box's fresh scenario
+  # signs in and reads the page's API, so a diff of those alone runs fresh and no app
+  # cell. e2e-kind still runs, as it does for every e2e: it is the all-apps smoke and
+  # never calls the API. e2e-k0s does not, because it installs a host and no one
+  # scenario speaks for that.
   #
   # An image bump's pull request into main is scoped by the bump: this run, on
   # main's merge ref (the tree the merge pushes and the release ships), runs a moved
@@ -366,6 +365,7 @@ jobs:
       e2e: ${{ steps.changes.outputs.e2e }}
       apps: ${{ steps.changes.outputs.apps }}
       platform: ${{ steps.changes.outputs.platform }}
+      scenarios: ${{ steps.changes.outputs.scenarios }}
       cells: ${{ steps.changes.outputs.cells }}
       go: ${{ steps.changes.outputs.go }}
       lint: ${{ steps.changes.outputs.lint }}
@@ -387,7 +387,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.sha }}
           REF_INPUT: ${{ inputs.ref }}
-          OVERLAY_REF: ${{ inputs.overlay-ref }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -397,13 +396,34 @@ jobs:
           set -euo pipefail
           # Every way of not knowing answers "every app": one KEY=VALUE line per output.
           everything() {
-            printf 'e2e=true\napps=\nplatform=true\ncells=true\n' >> "$GITHUB_OUTPUT"
+            printf 'e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n' >> "$GITHUB_OUTPUT"
             printf 'go=true\nlint=true\nshellcheck=true\nchart=true\nrehearsal=true\n' >> "$GITHUB_OUTPUT"
+          }
+          # The base for develop: the newest push to develop whose whole ci run passed.
+          # A cancelled or failed run is not one, so its commits stay in the diff. A
+          # scoped or skipped run that passed is one: the merge push into main runs the
+          # full matrix, so a run that proved less is still a fair base.
+          develop_base() {
+            if ! base=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?branch=develop&event=push&status=success&per_page=1" \
+                  --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base" ]; then
+              echo "::warning::no green run on develop to diff against; running the e2e"
+              everything
+              exit 0
+            fi
+            echo "base: ${base}, develop's last green run" >&2
           }
           mode=""
           base=""
           head=""
-          if [ -n "$REF_INPUT" ]; then
+          if [ "$REF_INPUT" = develop ]; then
+            # ci.yaml's test-develop, after a back-merge. Its push came from the
+            # release job's token, which starts no run, so develop's last green run is
+            # the tree before the merge, and the diff is what the release brought: its
+            # images and pins, scoped like any other develop push.
+            mode=e2e
+            head=$(git rev-parse HEAD)
+            develop_base
+          elif [ -n "$REF_INPUT" ]; then
             reason="a called run for another ref"
           elif [ "$EVENT_NAME" = pull_request ] && [ "$PR_BASE_REF" = develop ]; then
             mode=pr
@@ -412,17 +432,7 @@ jobs:
           elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/develop ]; then
             mode=e2e
             head=$HEAD
-            # The base: the newest push to develop whose whole ci run passed. A
-            # cancelled or failed run is not one, so its commits stay in the diff.
-            # A scoped or skipped run that passed is one: the merge push into main
-            # runs the full matrix, so a run that proved less is still a fair base.
-            if ! base=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?branch=develop&event=push&status=success&per_page=1" \
-                  --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base" ]; then
-              echo "::warning::no green run on develop to diff against; running the e2e"
-              everything
-              exit 0
-            fi
-            echo "base: ${base}, develop's last green run" >&2
+            develop_base
           elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/main ]; then
             # The release job's own question, asked before it runs: a push whose net
             # change since the last s5n-v* tag is the two release files is an automatic
@@ -444,7 +454,7 @@ jobs:
               # Since the last tag main took only files that ship nothing and that no
               # e2e asserts: there is nothing to scope, and the release job refuses too.
               echo "only inert files changed since the last tag: nothing a test reads moved" >&2
-              printf 'e2e=false\napps=\nplatform=false\ncells=false\n' >> "$GITHUB_OUTPUT"
+              printf 'e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n' >> "$GITHUB_OUTPUT"
               printf 'go=false\nlint=false\nshellcheck=false\nchart=false\nrehearsal=false\n' >> "$GITHUB_OUTPUT"
               exit 0
             elif [ "$released" = true ]; then
@@ -545,9 +555,6 @@ jobs:
           echo "${KIND_SHA256}  $HOME/.local/bin/kind" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kind"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
@@ -579,9 +586,13 @@ jobs:
   # Each timeout is twice the slowest green job time with both hop legs, rounded up to five
   # minutes, and covers the checkout, the tool installs, the cold k0s boot, the s5n image
   # build and the hops: amd64 4.6 min + 2 for the image -> 15, arm64 4.2 + 2 -> 15.
+  #
+  # A selection that names its e2e-box scenarios leaves this job out: a scenario is an
+  # e2e-box word, and the rule that named one has said what the change needs, which is no
+  # host install. `scenarios` is empty unless a rule named one, and that is the condition.
   e2e-k0s:
     needs: [changes]
-    if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true'
+    if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true' && needs.changes.outputs.scenarios == ''
     name: e2e-k0s (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -630,9 +641,6 @@ jobs:
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: nft is on the runner
         run: command -v nft >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables; }
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # box runs as root and builds itself first; the caches are the runner user's, so root
       # is given them instead of compiling client-go and the Helm SDK from zero.
       - run: sudo env GITHUB_ACTIONS=true PATH="$PATH" GOCACHE="$HOME/.cache/go-build" GOMODCACHE="$HOME/go/pkg/mod" hack/e2e-k0s.sh
@@ -662,6 +670,11 @@ jobs:
   # on the cluster before box runs, and a maintainer wants every verdict
   # from one push.
   #
+  # A run scoped to one surface names its scenarios, and the rows below are filtered by
+  # that selection before this job starts: `strategy.matrix` cannot run a program and a
+  # job's `if:` is answered before the matrix expands, so the filter is the small job
+  # above, as the app cells' is. An empty `scenarios` is every scenario.
+  #
   # Each timeout is twice the scenario's observed time rounded up, and covers
   # the checkout, the tool installs and the cluster it builds before asserting:
   # fresh 10.3 min -> 25, jellyfin 3.2 -> 20 (six apps: the platform layer, the
@@ -683,32 +696,56 @@ jobs:
   # platform layer and one install, then the steps a published box's update takes:
   # the whole stack moving under it, after the charts are mirrored and the
   # published binary downloaded).
-  e2e-box:
+  e2e-scenarios:
     needs: [changes]
+    if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.scenarios.outputs.matrix }}
+    steps:
+      - id: scenarios
+        name: the scenarios, and their timeouts
+        env:
+          SCENARIOS: ${{ needs.changes.outputs.scenarios }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > scenarios.json
+          import json, os, sys
+          rows = [
+              ("fresh", 25),
+              ("jellyfin", 20),
+              ("preinstalled", 25),
+              ("foreign-gateway", 15),
+              ("update", 25),
+              ("upgrade", 15),
+              ("migrate", 30),
+              ("migrate-keep", 30),
+              ("migrate-home", 25),
+          ]
+          named = set(os.environ["SCENARIOS"].split())
+          unknown = named - {name for name, _ in rows}
+          if unknown:
+              sys.exit("no such scenario: " + " ".join(sorted(unknown)))
+          chosen = [{"scenario": n, "timeout": t} for n, t in rows if not named or n in named]
+          if not chosen:
+              sys.exit("the selection named no scenario")
+          print(json.dumps({"include": chosen}))
+          PY
+          {
+            echo 'matrix<<EOF'
+            cat scenarios.json
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+          python3 -c 'import json; s=json.load(open("scenarios.json"))["include"]; print(len(s), "scenarios:", "; ".join(e["scenario"] for e in s))'
+
+  e2e-box:
+    needs: [changes, e2e-scenarios]
     if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true'
     name: e2e-box (${{ matrix.scenario }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - scenario: fresh
-            timeout: 25
-          - scenario: jellyfin
-            timeout: 20
-          - scenario: preinstalled
-            timeout: 25
-          - scenario: foreign-gateway
-            timeout: 15
-          - scenario: update
-            timeout: 25
-          - scenario: upgrade
-            timeout: 15
-          - scenario: migrate
-            timeout: 30
-          - scenario: migrate-keep
-            timeout: 30
-          - scenario: migrate-home
-            timeout: 25
+      matrix: ${{ fromJSON(needs.e2e-scenarios.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
     steps:
@@ -760,9 +797,6 @@ jobs:
           echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kubectl"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
@@ -900,9 +934,6 @@ jobs:
           echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kubectl"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # The same runner's AppArmor profile e2e-box unloads: the transmission cell's
       # daemon is the one /usr/bin/transmission-daemon profile denies.
       - name: unload the runner's own transmission-daemon AppArmor profile
@@ -1027,9 +1058,6 @@ jobs:
           echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
           chmod +x "$HOME/.local/bin/kubectl"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: merge the pull request's release files into this ref
-        if: inputs.overlay-ref != ''
-        run: go run ./hack/release overlay "${{ inputs.overlay-ref }}"
       # The same runner's AppArmor profile e2e-box unloads: the torrent group runs the
       # daemon, and /usr/bin/transmission-daemon's profile denies it /config.
       - name: unload the runner's own transmission-daemon AppArmor profile

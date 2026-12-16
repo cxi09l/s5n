@@ -4,3 +4,4 @@
 .env
 *.kubeconfig
 /box
+/s5n

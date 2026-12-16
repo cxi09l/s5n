@@ -656,7 +656,7 @@ func discoverSource(o discoverOptions) (discover.Source, error) {
 		return discover.NewDirectory(os.DirFS(o.FromDir)), nil
 	}
 	// Reuse bootstrap's cluster, as apply does; an explicit path wins.
-	kc, err := release.ResolveKubeconfig(o.Kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+	kc, err := resolveKubeconfig(o.Kubeconfig, bootstrap.RecordPath)
 	if err != nil {
 		return nil, err
 	}

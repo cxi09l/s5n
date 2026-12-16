@@ -93,12 +93,12 @@ func TestBootstrapRecordRepairsMissingPlatform(t *testing.T) {
 			t.Errorf("%s probed %d times, want once: %v", call, prober.calls[call], prober.calls)
 		}
 	}
-	out := FormatResult(res)
-	if strings.Contains(out, "unknown") {
-		t.Errorf("a re-probed record must not report unknown components:\n%s", out)
+	_, log := report(res)
+	if strings.Contains(log, "unknown") {
+		t.Errorf("a re-probed record must not report unknown components:\n%s", log)
 	}
-	if !strings.Contains(out, "gateway-api: auto -> install") {
-		t.Errorf("the decision does not plan the missing Gateway API CRDs:\n%s", out)
+	if !strings.Contains(log, "platform gateway-api: auto -> install") {
+		t.Errorf("the decision does not plan the missing Gateway API CRDs:\n%s", log)
 	}
 }
 
@@ -137,9 +137,9 @@ func TestBootstrapRecordIdempotent(t *testing.T) {
 		if len(recs.saved) != 0 || len(inst.plans) != 0 {
 			t.Errorf("an idempotent re-run wrote: %d records, %d installs", len(recs.saved), len(inst.plans))
 		}
-		out := FormatResult(res)
-		if strings.Contains(out, "unknown") || strings.Contains(out, "-> install") {
-			t.Errorf("an idempotent re-run planned work:\n%s", out)
+		_, log := report(res)
+		if strings.Contains(log, "unknown") || strings.Contains(log, "-> install") {
+			t.Errorf("an idempotent re-run planned work:\n%s", log)
 		}
 	})
 

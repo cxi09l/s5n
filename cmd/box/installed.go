@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/seedbox"
 )
@@ -68,7 +67,7 @@ func thisBoxRelease(kubeconfig, recordPath, grantPath, valuesPath string) (relea
 		// A grant that names no namespace names no release to read.
 		return nil, nil
 	}
-	kc, err := release.ResolveKubeconfig(kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: recordPath})
+	kc, err := resolveKubeconfig(kubeconfig, recordPath)
 	if err != nil {
 		return nil, nil
 	}

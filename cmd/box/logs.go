@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/seedbox"
 	"github.com/swizzin/s5n/internal/update"
@@ -103,7 +102,7 @@ func printLogs(ctx context.Context, o *logsFlags, app string, out io.Writer) err
 	if err != nil {
 		return err
 	}
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: *o.record})
+	kc, err := resolveKubeconfig(*o.kubeconfig, *o.record)
 	if err != nil {
 		return err
 	}

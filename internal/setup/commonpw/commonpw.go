@@ -29,6 +29,3 @@ func Is(password string) bool {
 	_, ok := entries()[strings.ToLower(password)]
 	return ok
 }
-
-// Len is how many lines the embedded file holds.
-func Len() int { return strings.Count(strings.TrimSpace(list), "\n") + 1 }

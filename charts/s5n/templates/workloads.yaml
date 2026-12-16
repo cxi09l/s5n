@@ -446,12 +446,10 @@ spec:
         {{- end }}
         {{- if eq $inst.app "sabnzbd" }}
         {{- /* SABnzbd's image copies /defaults/sabnzbd.ini into /config and rewrites api_key,
-               nzb_key and host_whitelist from SABNZBD__* on every start. Three settings cannot be
-               expressed that way, and each one is a 403 or a copy instead of a hardlink: url_base
-               (the route's prefix, read when the web app is mounted), complete_dir/download_dir
-               (the image's default is under /config, which no Arr could hardlink from /data), and
-               verify_xff_header (on, the Gateway's X-Forwarded-For classifies the person as external
-               and the UI answers 403). internal/sabconf seals them by line, writing only on a change. */}}
+               nzb_key and host_whitelist from SABNZBD__* on every start. internal/sabconf seals the
+               three keys the environment cannot express: url_base, complete_dir/download_dir, and
+               verify_xff_header off; the route strips X-Forwarded-For and Forwarded, so there is
+               nothing to verify, and on would refuse the person's public address. */}}
         - name: defaults
           image: {{ include "s5n.image" (dict "root" $root "app" $inst.app "path" (printf "apps.%s.image" $inst.app) "image" $cfg.image) }}
           imagePullPolicy: IfNotPresent
@@ -2464,6 +2462,10 @@ spec:
             {{- end }}
             remove:
               {{- include "s5n.loginForwardedHeaders" $root | nindent 14 }}
+              {{- if eq $inst.app "sabnzbd" }}
+              - X-Forwarded-For
+              - Forwarded
+              {{- end }}
       backendRefs:
         - name: {{ $inst.name }}
           port: {{ $cfg.port }}
@@ -2498,23 +2500,34 @@ spec:
              request was cancelled with it. */}}
       timeouts:
         request: 0s
-      {{- if and (eq $exposure "path") $cfg.rewritePath }}
+      {{- if or (and (eq $exposure "path") $cfg.rewritePath) (eq $inst.app "calibre-web") (eq $inst.app "sabnzbd") }}
       filters:
+        {{- if and (eq $exposure "path") $cfg.rewritePath }}
         - type: URLRewrite
           urlRewrite:
             path:
               type: ReplacePrefixMatch
               replacePrefixMatch: /
-      {{- else if eq $inst.app "calibre-web" }}
-      {{- /* It builds its URLs and its session cookie's path from X-Script-Name
-             (cps/reverseproxy.py:68-77 and cps/__init__.py:119-126 at 0.6.27), so the route keeps
-             the prefix and sets the header; `set` replaces a client's own copy. */}}
-      filters:
+        {{- else if eq $inst.app "calibre-web" }}
+        {{- /* It builds its URLs and its session cookie's path from X-Script-Name
+               (cps/reverseproxy.py:68-77 and cps/__init__.py:119-126 at 0.6.27), so the route keeps
+               the prefix and sets the header; `set` replaces a client's own copy. */}}
         - type: RequestHeaderModifier
           requestHeaderModifier:
             set:
               - name: X-Script-Name
                 value: {{ $urlBase | quote }}
+        {{- end }}
+        {{- if eq $inst.app "sabnzbd" }}
+        {{- /* SABnzbd 5.2.0 refuses a request that carries X-Forwarded-For or Forwarded unless
+               verify_xff_header is on and the peer is trusted (sabnzbd/security.py
+               unresolved_client_reason); without them it sees only the Gateway pod. */}}
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Forwarded-For
+              - Forwarded
+        {{- end }}
       {{- end }}
       backendRefs:
         - name: {{ $inst.name }}

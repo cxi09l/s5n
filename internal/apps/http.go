@@ -140,9 +140,6 @@ func IsForbidden(err error) bool { return statusIs(err, http.StatusForbidden) }
 // (Jellyfin's session rules), and that is not a wrong password.
 func IsUnauthorized(err error) bool { return statusIs(err, http.StatusUnauthorized) }
 
-// IsConflict reports whether err is a 409 from this package.
-func IsConflict(err error) bool { return statusIs(err, http.StatusConflict) }
-
 func statusIs(err error, status int) bool {
 	var he *HTTPError
 	return errors.As(err, &he) && he.Status == status

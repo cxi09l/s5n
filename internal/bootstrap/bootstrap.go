@@ -201,84 +201,8 @@ const K0sAdminConfig = "/var/lib/k0s/pki/admin.conf"
 // RecordPath is where box records what it decided.
 const RecordPath = hostroot.RecordPath
 
-// FormatResult renders the decision for a human, as --dry-run prints it.
-func FormatResult(res Result) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "decision: %s\n", res.Action)
-	switch res.Action {
-	case ActionStop:
-		writeSkips(&b, res.Skips)
-		writeNotes(&b, res.Notes)
-		writeWarnings(&b, res.Warnings)
-		fmt.Fprintf(&b, "%s\n", res.Reason)
-		return b.String()
-	case ActionInstall:
-		fmt.Fprintf(&b, "source: %s\n", res.Source)
-		fmt.Fprintf(&b, "distribution: %s\n", res.Distribution)
-		fmt.Fprintf(&b, "kubeconfig: %s\n", res.Kubeconfig)
-		writeSkips(&b, res.Skips)
-		writeNotes(&b, res.Notes)
-		writeWarnings(&b, res.Warnings)
-		fmt.Fprintf(&b, "%s\n", res.Reason)
-		return b.String()
-	}
-	// use-cluster / use-managed
-	fmt.Fprintf(&b, "source: %s\n", res.Source)
-	fmt.Fprintf(&b, "kubeconfig: %s\n", res.Kubeconfig)
-	fmt.Fprintf(&b, "distribution: %s\n", res.Distribution)
-	fmt.Fprintf(&b, "nodes: %d\n", res.Nodes)
-	writeSkips(&b, res.Skips)
-	writeWarnings(&b, res.Warnings)
-	if len(res.Platform) > 0 {
-		fmt.Fprintf(&b, "platform:\n")
-		for _, c := range res.Platform {
-			fmt.Fprintf(&b, "  %s: %s -> %s (%s)\n", c.Component, c.Mode, c.Action, c.Reason)
-		}
-	}
-	if res.Gateway.Class != "" {
-		line := fmt.Sprintf("gateway class: %s", res.Gateway.Class)
-		if res.Gateway.ControllerName != "" {
-			line += " (" + res.Gateway.ControllerName + ")"
-		}
-		if res.Gateway.BoxInstalls {
-			line += ", installed by box"
-		}
-		fmt.Fprintf(&b, "%s\n", line)
-	}
-	if res.Reason != "" {
-		fmt.Fprintf(&b, "%s\n", res.Reason)
-	}
-	return b.String()
-}
-
-func writeSkips(b *strings.Builder, skips []string) {
-	if len(skips) == 0 {
-		return
-	}
-	fmt.Fprintf(b, "skipped candidates:\n")
-	for _, s := range skips {
-		fmt.Fprintf(b, "  %s\n", s)
-	}
-}
-
-func writeNotes(b *strings.Builder, notes []string) {
-	for _, n := range notes {
-		fmt.Fprintf(b, "note: %s\n", n)
-	}
-}
-
-// writeWarnings prints what box saw and will not change, with the `!` mark: a note is
-// evidence that does not matter here, a warning is something the operator must fix
-// where box does not write.
-func writeWarnings(b *strings.Builder, warnings []string) {
-	for _, w := range warnings {
-		fmt.Fprintf(b, "%s %s\n", say.MarkNeeds, w)
-	}
-}
-
 // ReportResult is what `box bootstrap` says about the cluster it found, through the
-// output seam: one row for the decision, the evidence in the log. --dry-run still
-// prints FormatResult, because a dry run exists to write the decision out.
+// output seam: one row for the decision, the evidence in the log.
 func ReportResult(res Result, r say.Reporter) {
 	if res.Action == ActionStop {
 		reportStop(res, r)

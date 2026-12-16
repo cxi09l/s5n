@@ -26,7 +26,10 @@ import (
 // reads the same schema as any Sonarr.
 func init() {
 	for _, name := range []string{kindSonarr, kindRadarr, kindLidarr, kindProwlarr} {
-		rewrite.Register(name, rewriter{kind: name})
+		r := rewriter{kind: name}
+		rewrite.Register(name, sqlitedb.Rewriter(func(rewrite.Input) string { return r.dbFile() }, func(ctx context.Context, in rewrite.Input, db *sql.DB) (sqlitedb.Analysis, error) {
+			return r.analyse(ctx, in, db)
+		}))
 	}
 }
 
@@ -44,35 +47,6 @@ type rewriter struct {
 
 // dbFile is the database each app keeps in its config directory.
 func (r rewriter) dbFile() string { return r.kind + ".db" }
-
-func (r rewriter) Check(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	db, err := sqlitedb.OpenReadOnly(ctx, filepath.Join(in.Dir, r.dbFile()))
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	defer db.Close()
-	a, err := r.analyse(ctx, in, db)
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	return a.report(), nil
-}
-
-func (r rewriter) Write(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	db, err := sqlitedb.OpenReadWrite(ctx, filepath.Join(in.Dir, r.dbFile()))
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	defer db.Close()
-	a, err := r.analyse(ctx, in, db)
-	if err != nil {
-		return rewrite.Report{}, err
-	}
-	if err := a.apply(ctx, db); err != nil {
-		return rewrite.Report{}, err
-	}
-	return a.report(), nil
-}
 
 func (r rewriter) analyse(ctx context.Context, in rewrite.Input, db *sql.DB) (*analysis, error) {
 	file := r.dbFile()
@@ -156,8 +130,8 @@ func (a *analysis) gap(app, file, key, stored string) {
 	a.uncover = append(a.uncover, plan.Uncovered{App: app, File: file, Key: key, Path: stored})
 }
 
-// report renders the pass in a stable order.
-func (a *analysis) report() rewrite.Report {
+// Report renders the pass in a stable order.
+func (a *analysis) Report() rewrite.Report {
 	rep := rewrite.Report{
 		App:          a.app,
 		Uncovered:    a.uncover,
@@ -191,8 +165,8 @@ func (a *analysis) report() rewrite.Report {
 	return rep
 }
 
-// apply makes exactly what the pass found, the database in one transaction.
-func (a *analysis) apply(ctx context.Context, db *sql.DB) error {
+// Apply makes exactly what the pass found, the database in one transaction.
+func (a *analysis) Apply(ctx context.Context, db *sql.DB) error {
 	if err := a.refuse(); err != nil {
 		return err
 	}
@@ -210,12 +184,9 @@ func (a *analysis) apply(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// refuse stops a write pass that met what its Check did not: every Check runs
-// before any Write, so a new gap means the staged copy moved under the run.
+// refuse stops a write pass that met an address no host rule settles: Check
+// runs before any Write, so a new one means the staged copy moved under the run.
 func (a *analysis) refuse() error {
-	if len(a.uncover) > 0 {
-		return &plan.UncoveredError{Paths: a.uncover}
-	}
 	if len(a.unclass) > 0 {
 		sort.Slice(a.unclass, func(i, j int) bool { return a.unclass[i].String() < a.unclass[j].String() })
 		names := make([]string, len(a.unclass))

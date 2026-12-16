@@ -63,7 +63,7 @@ func (d *discovery) navidromeMusicFolder(ctx context.Context, in *instance) (str
 // queryMusicFolder reads the oldest library's root; a database from before the
 // library table has none, and the caller falls back to the app's environment.
 func queryMusicFolder(ctx context.Context, db *sql.DB) (string, error) {
-	found, err := hasTable(ctx, db, "library")
+	found, err := sqlitedb.HasTable(ctx, db, "library")
 	if err != nil || !found {
 		return "", err
 	}

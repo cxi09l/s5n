@@ -895,7 +895,7 @@ func applyRoot(ctx context.Context, o *applyFlags, recordPath string, resolver s
 	// answer. On a slow API server that is a screen that says nothing, so the reads
 	// are one line, and the transcript gets the line without a row of its own.
 	reads := out.Start(say.Op{Label: "checking install"})
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: recordPath})
+	kc, err := resolveKubeconfig(*o.kubeconfig, recordPath)
 	if err != nil {
 		return res, err
 	}
@@ -1215,7 +1215,7 @@ func (o *initFlags) run(ctx context.Context, kubeconfig string, yes, plain bool,
 		Apply: func(ctx context.Context, req setup.ApplyOptions) error {
 			// Resolve bootstrap's cluster here, after the files are written, so a
 			// host without one still gets them.
-			kc, err := release.ResolveKubeconfig(kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+			kc, err := resolveKubeconfig(kubeconfig, bootstrap.RecordPath)
 			if err != nil {
 				return err
 			}
@@ -1400,7 +1400,7 @@ func afterConfirm(req setup.ApplyOptions) func(context.Context) (map[string]any,
 // its files are written.
 func gatewayProxyIP(kubeconfig string) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		kc, err := release.ResolveKubeconfig(kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+		kc, err := resolveKubeconfig(kubeconfig, bootstrap.RecordPath)
 		if err != nil {
 			return "", err
 		}
@@ -1412,7 +1412,7 @@ func gatewayProxyIP(kubeconfig string) func(context.Context) (string, error) {
 // resolved like the address step so a refusal opens no client.
 func podCIDRs(kubeconfig string) func(context.Context) ([]string, error) {
 	return func(ctx context.Context) ([]string, error) {
-		kc, err := release.ResolveKubeconfig(kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+		kc, err := resolveKubeconfig(kubeconfig, bootstrap.RecordPath)
 		if err != nil {
 			return nil, err
 		}
@@ -1424,7 +1424,7 @@ func podCIDRs(kubeconfig string) func(context.Context) ([]string, error) {
 // configure keeps the two host paths an installed box cannot move.
 func boxIsInstalled(kubeconfig string) func(context.Context, string, []seedbox.Volume) (bool, error) {
 	return func(ctx context.Context, namespace string, vols []seedbox.Volume) (bool, error) {
-		kc, err := release.ResolveKubeconfig(kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+		kc, err := resolveKubeconfig(kubeconfig, bootstrap.RecordPath)
 		if err != nil {
 			return false, err
 		}
@@ -1450,7 +1450,7 @@ func boxIsInstalled(kubeconfig string) func(context.Context, string, []seedbox.V
 // refusal opens no client.
 func loginStep(kubeconfig string, pathsInNode bool, out say.Reporter, chart release.Chart) setup.LoginFunc {
 	return func(ctx context.Context, l setup.Login) error {
-		kc, err := release.ResolveKubeconfig(kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+		kc, err := resolveKubeconfig(kubeconfig, bootstrap.RecordPath)
 		if err != nil {
 			return err
 		}

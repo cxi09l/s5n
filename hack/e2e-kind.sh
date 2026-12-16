@@ -94,7 +94,7 @@ QBIT_LT12="${qbit_repository}:${qbit_tag}@${qbit_digest}"
 # Test-only images, pinned by tag and digest where Renovate watches them
 # (.github/renovate.json); the tag stays in the reference so a bump is one line.
 CURL_IMAGE=${CURL_IMAGE:-docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c}  # renovate: datasource=docker
-BUSYBOX_IMAGE=${BUSYBOX_IMAGE:-docker.io/library/busybox:1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4}    # renovate: datasource=docker
+BUSYBOX_IMAGE=${BUSYBOX_IMAGE:-docker.io/library/busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5}    # renovate: datasource=docker
 # Pebble 2.10.3, the ACME test server: the same image hack/e2e-box.sh pins.
 PEBBLE_IMAGE=${PEBBLE_IMAGE:-ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef}  # renovate: datasource=docker
 KEEP=${1:-}
@@ -878,13 +878,12 @@ port_forward_stop() {
 }
 
 # ---- the other blessed qBittorrent builds ------------------------------------
-# The chart blesses nine variants: eight of the project's own builds and `home-operations`,
+# The chart blesses six variants: five of the project's own builds and `home-operations`,
 # the image the default named until the project built its own. lt1.2 is asserted above; the
 # four below are switched in one at a time, `default` first, because a variant that is only
 # blessed is a promise nobody keeps. Each is proven three ways: the pod spec names
 # variants.yaml's repository, tag and digest, the runtime's imageID carries the digest, and
-# qBittorrent's own buildInfo reports the libtorrent line the variant's name promises. The
-# two Zen 3 builds are the exemption, explained in their block in variants.yaml.
+# qBittorrent's own buildInfo reports the libtorrent line the variant's name promises.
 for spec in default:2.1. lt2.1:2.1. lt1.2-10g:1.2. lt2.1-10g:2.1.; do
   variant=${spec%%:*}; line=${spec##*:}
   v_repository=$(variant_field "$variant" repository)

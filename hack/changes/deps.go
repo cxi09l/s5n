@@ -100,7 +100,7 @@ func (s selector) dependency(c change, base, head string) (depKind, string) {
 
 // jobs is which cheap jobs a diff can reach, by the same paths: go's module files need the
 // build and the linter, the chart's two release files need the chart validation and the
-// rehearsal, a pin and Renovate's config need none (golangci-lint's version needs lint), and a path on no rule needs all five.
+// rehearsal, that validation's own script needs those two and shellcheck, a pin and Renovate's config need none (golangci-lint's version needs lint), and a path on no rule needs all five.
 // The union of the rows: a module bump beside a pin runs go, lint, chart and the rehearsal.
 func (s selector) jobs(changed []change, base, head string) Jobs {
 	if len(changed) == 0 {
@@ -119,6 +119,8 @@ func (s selector) jobs(changed []change, base, head string) Jobs {
 			jobs.Go, jobs.Lint = true, true // its own tests, and the linter over them
 		case (c.path == releasefiles.Variants || c.path == releasefiles.Platform) && c.old == "":
 			chart = true
+		case c.path == chartCheck && c.old == "":
+			chart, jobs.Shellcheck = true, true // the script both run, and the linter over it
 		case releasefiles.Inert[c.path] && c.old == "":
 			// Renovate reads its config; nothing ships it and no job reads it.
 		case workflowPath(c.path) && c.status == 'M' && s.patch != nil:

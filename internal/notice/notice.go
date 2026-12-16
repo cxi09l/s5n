@@ -72,23 +72,26 @@ type Notice struct {
 	// Discord reads content.
 	Text    string `json:"text"`
 	Content string `json:"content"`
+	// Bare is the same sentence without the box's name in front, for the
+	// dashboard, which is the box: never posted, so never serialised.
+	Bare string `json:"-"`
 }
 
 // Updated is a step that passed: the releases and the apps it moved.
 func Updated(o Options, name, from, to string, apps []App) Notice {
 	n := Notice{Event: EventUpdated, Box: o.Box, Seedbox: o.Seedbox, From: from, To: to, Apps: apps}
-	line := subject(o) + name + " " + from + " → " + to
+	line := name + " " + from + " → " + to
 	if moves := appMoves(apps); moves != "" {
 		line += " (" + moves + ")"
 	}
-	n.finish(line)
+	n.finish(o, line)
 	return n
 }
 
 // RolledBack is one app box put back on the image it ran.
 func RolledBack(o Options, name, app, from, to string) Notice {
 	n := Notice{Event: EventRolledBack, Box: o.Box, Seedbox: o.Seedbox, Apps: []App{{App: app, From: to, To: from}}}
-	line := subject(o) + name + ": " + app + " rolled back"
+	line := name + ": " + app + " rolled back"
 	switch {
 	case from != "" && to != "":
 		line += " from " + to + " to " + from
@@ -96,7 +99,7 @@ func RolledBack(o Options, name, app, from, to string) Notice {
 		line += " to " + from
 	}
 	line += ", because it kept exiting on its new image"
-	n.finish(line)
+	n.finish(o, line)
 	return n
 }
 
@@ -104,7 +107,7 @@ func RolledBack(o Options, name, app, from, to string) Notice {
 // the box is on now.
 func Stopped(o Options, name, from, to, gate, reason, on string) Notice {
 	n := Notice{Event: EventStopped, Box: o.Box, Seedbox: o.Seedbox, From: from, To: to, Gate: gate, Error: reason}
-	line := subject(o) + name + " " + from + " → " + to + " stopped"
+	line := name + " " + from + " → " + to + " stopped"
 	if gate != "" {
 		line += " at the " + gate + " gate"
 	}
@@ -116,7 +119,7 @@ func Stopped(o Options, name, from, to, gate, reason, on string) Notice {
 	} else {
 		line += "; the release's state could not be read"
 	}
-	n.finish(line)
+	n.finish(o, line)
 	return n
 }
 
@@ -125,7 +128,7 @@ func Stopped(o Options, name, from, to, gate, reason, on string) Notice {
 // sentence says the update carried on.
 func Guard(o Options, on bool, reason string) Notice {
 	n := Notice{Event: EventGuard, Box: o.Box, Seedbox: o.Seedbox, Error: reason}
-	line := subject(o)
+	var line string
 	if on {
 		n.Error = ""
 		n.Command = "sudo box bootstrap"
@@ -133,7 +136,7 @@ func Guard(o Options, on bool, reason string) Notice {
 	} else {
 		line += "host guard not on: " + reason + "; the update carried on, and the next run tries again"
 	}
-	n.finish(line)
+	n.finish(o, line)
 	return n
 }
 
@@ -141,26 +144,32 @@ func Guard(o Options, on bool, reason string) Notice {
 // that answers it.
 func Health(o Options, app string, ready bool, reason, command string) Notice {
 	event := EventHealthy
-	line := subject(o) + app + " is ready again"
+	line := app + " is ready again"
 	if !ready {
 		event = EventUnhealthy
-		line = subject(o) + app + " is not ready"
+		line = app + " is not ready"
 		if reason != "" {
 			line += " (" + reason + ")"
 		}
-		if command != "" {
-			line += "; " + command
-		}
+	}
+	bare := line
+	if !ready && command != "" {
+		line += "; " + command
 	}
 	n := Notice{Event: event, Box: o.Box, Seedbox: o.Seedbox, Apps: []App{{App: app}}, Command: command}
-	n.finish(line)
+	n.finish(o, line)
+	// The dashboard shows the command beside the sentence, so its sentence stops
+	// before it.
+	n.Bare = bare
 	return n
 }
 
-// finish sets the one sentence every reader shows.
-func (n *Notice) finish(text string) {
-	n.Text = text
-	n.Content = text
+// finish sets the one sentence every reader shows, and the same sentence without
+// the box's name for the dashboard, which is looking at the box itself.
+func (n *Notice) finish(o Options, body string) {
+	n.Bare = body
+	n.Text = subject(o) + body
+	n.Content = n.Text
 }
 
 // subject is whose box the sentence is about, when the notice knows a domain.

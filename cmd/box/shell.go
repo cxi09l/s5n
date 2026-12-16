@@ -118,7 +118,7 @@ func runShell(ctx context.Context, args []string) {
 		out.Error(errors.New("box shell attaches a terminal: run it from one, or name a command after --"))
 		os.Exit(2)
 	}
-	kc, err := release.ResolveKubeconfig(*o.kubeconfig, os.Getenv("KUBECONFIG"), bootstrap.FilesystemRecords{Path: bootstrap.RecordPath})
+	kc, err := resolveKubeconfig(*o.kubeconfig, bootstrap.RecordPath)
 	if err != nil {
 		out.Error(err)
 		os.Exit(1)

@@ -48,6 +48,29 @@ const (
 // rpcFilterApps are the apps a change to the filter selects.
 var rpcFilterApps = []string{"flood", "rtorrent"}
 
+// The dashboard API's own paths: the surface box's page reads, the command that serves it
+// and that command's test, one version of the contract it is held to, and the chart's
+// dashboard template and the values the e2e installs it with. Only e2e-box's fresh
+// scenario calls assert_dashboard, so these alone prove that scenario and no app cell.
+const (
+	apiDir         = "internal/boxapi/"
+	apiCommand     = "cmd/s5n/api.go"
+	apiCommandTest = "cmd/s5n/api_test.go"
+	apiTemplate    = "charts/s5n/templates/dashboard.yaml"
+	apiValues      = "charts/s5n/ci/dashboard-values.yaml"
+)
+
+// apiContractPrefix and apiContractSuffix are one version of the contract:
+// contract/box-api-v<version>.schema.json.
+const (
+	apiContractPrefix = "contract/box-api-v"
+	apiContractSuffix = ".schema.json"
+)
+
+// apiScenarios is what the API's own paths run: fresh is the scenario that signs in
+// through the portal and reads the app list, the person's own row and the status stream.
+var apiScenarios = []string{"fresh"}
+
 // confPackages maps a pre-start config seeder to the app whose file it writes. These
 // directories are named for the file they write, not for the app that reads it.
 var confPackages = map[string][]string{
@@ -130,8 +153,8 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 			rows = append(rows, c.path+" -> documentation")
 			continue
 		}
-		if isSelector(c.path) && (c.old == "" || isSelector(c.old)) {
-			rows = append(rows, c.path+" -> the selection itself: its tests prove it")
+		if row, ok := noE2E(c); ok {
+			rows = append(rows, row)
 			selector = true
 			continue
 		}
@@ -161,6 +184,7 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 	}
 	want := map[string]bool{}
 	all := false
+	api := false
 	for _, c := range rest {
 		// Both sides of a rename: a file that left a shared package changes it, so the
 		// path it came from is a change the head no longer shows.
@@ -169,6 +193,11 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 			paths = append(paths, c.old)
 		}
 		for _, path := range paths {
+			if isAPI(path) {
+				rows = append(rows, path+" -> the dashboard API: "+strings.Join(apiScenarios, " "))
+				api = true
+				continue
+			}
 			apps, lines, isAll := s.pathApps(change{status: c.status, path: path}, base, head, names)
 			rows = append(rows, lines...)
 			if isAll {
@@ -184,16 +213,40 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 		rows = append(rows, "platform: runs")
 		return everything(strings.Join(rows, "\n"))
 	}
-	if len(want) == 0 {
+	if len(want) == 0 && !api {
 		// Every changed path is outside the app entries a chart file keeps, which is a
 		// comment: a parsed diff sees nothing an e2e asserts.
 		rows = append(rows, "the e2e is skipped: no app entry changed")
 		return Verdict{Reason: strings.Join(rows, "\n")}
 	}
 	apps := sortedKeys(want)
-	rows = append(rows, "selection: "+strings.Join(apps, " "))
-	rows = append(rows, "platform: skipped")
-	return Verdict{Run: true, Apps: apps, Cells: true, Reason: strings.Join(rows, "\n")}
+	if len(apps) == 0 {
+		rows = append(rows, "selection: no app cell")
+	} else {
+		rows = append(rows, "selection: "+strings.Join(apps, " "))
+	}
+	v := Verdict{Run: true, Apps: apps, Cells: len(apps) > 0}
+	if !api {
+		rows = append(rows, "platform: skipped")
+		v.Reason = strings.Join(rows, "\n")
+		return v
+	}
+	rows = append(rows, "platform: runs", "scenarios: "+strings.Join(apiScenarios, " "))
+	v.Platform, v.Scenarios = true, apiScenarios
+	v.Reason = strings.Join(rows, "\n")
+	return v
+}
+
+// noE2E is the log row for a path no e2e runs -- this command, and the chart's validation
+// script -- on both sides of a rename. Its proof is a cheap job's.
+func noE2E(c change) (string, bool) {
+	switch {
+	case isSelector(c.path) && (c.old == "" || isSelector(c.old)):
+		return c.path + " -> the selection itself: its tests prove it", true
+	case c.path == chartCheck && (c.old == "" || c.old == chartCheck):
+		return c.path + " -> the chart's validation: the chart job runs it", true
+	}
+	return "", false
 }
 
 // bump is an automatic release's own diff, wherever it is proven: an image bump's pull
@@ -312,8 +365,11 @@ func (s selector) pathApps(c change, base, head string, names map[string]bool) (
 	if name, ok := underNamed(path, "hack/e2e/apps/", ".sh"); ok && names[name] {
 		return []string{name}, []string{path + " -> " + name}, false
 	}
-	if name, ok := underNamed(path, "internal/wiring/", ".go"); ok && names[name] {
-		return []string{name}, []string{path + " -> " + name}, false
+	// A file named for its app in a shared package is that app's, its test beside it too.
+	for _, dir := range []string{"internal/wiring/", "internal/apps/"} {
+		if name, ok := appFile(path, dir); ok && names[name] {
+			return []string{name}, []string{path + " -> " + name}, false
+		}
 	}
 	if dir, ok := under(path, "internal/migrate/"); ok {
 		if apps, ok := migrateDirs[dir]; ok {
@@ -332,6 +388,25 @@ func (s selector) pathApps(c change, base, head string, names map[string]bool) (
 		return rpcFilterApps, []string{path + " -> " + strings.Join(rpcFilterApps, " ")}, false
 	}
 	return nil, []string{path + " -> not on the allowlist: every app"}, true
+}
+
+// isAPI reports whether a path is the dashboard API's own, which selects the fresh
+// scenario and no app cell. Everything else on the API's surface -- main.go, the pod spec,
+// a NetworkPolicy, the shared values -- is box's and the chart's, and stays shared.
+func isAPI(path string) bool {
+	switch path {
+	case apiCommand, apiCommandTest, apiTemplate, apiValues:
+		return true
+	}
+	if strings.HasPrefix(path, apiDir) {
+		return true
+	}
+	version, ok := strings.CutPrefix(path, apiContractPrefix)
+	if !ok {
+		return false
+	}
+	version, ok = strings.CutSuffix(version, apiContractSuffix)
+	return ok && version != "" && !strings.Contains(version, "/")
 }
 
 // chartApps is what a change inside one of the chart's per-app files touches: the apps
@@ -491,6 +566,19 @@ func underNamed(path, dir, suffix string) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// appFile is the app a Go file directly under dir is named for, with or without its
+// _test suffix: internal/apps/sabnzbd_test.go names sabnzbd.
+func appFile(path, dir string) (string, bool) {
+	name, ok := underNamed(path, dir, ".go")
+	if !ok {
+		return "", false
+	}
+	if base, isTest := strings.CutSuffix(name, "_test"); isTest {
+		name = base
+	}
+	return name, name != ""
 }
 
 // under is the first directory under a prefix, for a path inside it.

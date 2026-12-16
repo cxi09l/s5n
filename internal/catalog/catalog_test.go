@@ -110,6 +110,16 @@ func parseMini(t *testing.T, manifest string) (*Catalog, error) {
 	return Parse("catalog.yaml", []byte(manifest), values, schema)
 }
 
+func hosted(c *Catalog) []string {
+	var out []string
+	for _, a := range c.apps {
+		if a.Exposure == ExposureHost {
+			out = append(out, a.Name)
+		}
+	}
+	return out
+}
+
 func TestManifestKeepsOrderAndKinds(t *testing.T) {
 	cat, err := parseMini(t, miniManifest)
 	if err != nil {
@@ -174,7 +184,7 @@ func TestExposureDefaultsToPathAndHostIsKept(t *testing.T) {
 			t.Fatalf("apps.%s exposure = %q, want path when the manifest says nothing", name, app.Exposure)
 		}
 	}
-	if got := cat.Hosted(); len(got) != 0 {
+	if got := hosted(cat); len(got) != 0 {
 		t.Fatalf("hosted = %v, want none", got)
 	}
 
@@ -189,7 +199,7 @@ func TestExposureDefaultsToPathAndHostIsKept(t *testing.T) {
 	if alpha.Exposure != ExposureHost {
 		t.Fatalf("alpha exposure = %q, want host", alpha.Exposure)
 	}
-	if got := strings.Join(cat.Hosted(), ","); got != "alpha" {
+	if got := strings.Join(hosted(cat), ","); got != "alpha" {
 		t.Fatalf("hosted = %s, want alpha", got)
 	}
 }
@@ -222,7 +232,7 @@ func TestHostedAppWithInstancesIsAccepted(t *testing.T) {
 	if !ok || app.Exposure != ExposureHost {
 		t.Fatalf("apps.beta = %+v, want it served at a host of its own", app)
 	}
-	if got := strings.Join(cat.Hosted(), ","); got != "beta" {
+	if got := strings.Join(hosted(cat), ","); got != "beta" {
 		t.Fatalf("hosted apps = %q, want beta", got)
 	}
 }
@@ -749,7 +759,7 @@ func TestRealChartManifestLoads(t *testing.T) {
 	}
 	// An absolute /api path or assets built from the site root cannot live under a
 	// prefix, so the chart serves them at a host of their own.
-	if got := strings.Join(cat.Hosted(), ","); got != "plex,seerr,jellyfin,emby,pbh" {
+	if got := strings.Join(hosted(cat), ","); got != "plex,seerr,jellyfin,emby,pbh" {
 		t.Fatalf("hosted apps = %s, want plex,seerr,jellyfin,emby,pbh", got)
 	}
 	for _, name := range []string{"plex", "seerr", "jellyfin", "emby", "pbh"} {

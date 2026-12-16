@@ -1,4 +1,4 @@
-// Package admission is the platform layer's admission contract: Render turns one
+// Package admission is the platform layer's admission contract: RenderChart turns one
 // user's grant into the params ConfigMap and the bindings that attach the platform
 // policies to that namespace, and UnblessedImages applies the image rule to pods that
 // already exist, which a binding never re-checks.
@@ -24,7 +24,7 @@ import (
 // user's own namespace would be writable by them and enforce nothing.
 const ParamsNamespace = "s5n-system"
 
-// ServiceTypes are the grants Render accepts. ClusterIP is one: a box that
+// ServiceTypes are the grants RenderChart accepts. ClusterIP is one: a box that
 // exposes no peers port grants nothing, and a ClusterIP Service is still
 // admitted by the policy's first rule.
 var ServiceTypes = []string{"ClusterIP", "LoadBalancer", "NodePort"}
@@ -277,19 +277,8 @@ func grantedPorts(ports []NodePort, allowed []string) []int {
 	return out
 }
 
-// Render is the pure render: variants.yaml's bytes and one grant in, the objects
-// that carry it out. The caller writes them; this package never talks to a
-// cluster.
-func Render(variants []byte, g Grant) (Docs, error) {
-	if err := g.validate(); err != nil {
-		return Docs{}, err
-	}
-	return renderForValidGrant(variants, g)
-}
-
-// renderForValidGrant is Render without the grant validation, keeping the two
-// error sources distinguishable: a bad namespace is the caller's input, a file
-// this cannot read is the chart's.
+// renderForValidGrant renders a grant its caller already validated: variants.yaml's
+// bytes and one grant in, the objects that carry it out.
 func renderForValidGrant(variants []byte, g Grant) (Docs, error) {
 	repos, err := blessedRepositories(variants, g.Allowed)
 	if err != nil {
@@ -298,7 +287,7 @@ func renderForValidGrant(variants []byte, g Grant) (Docs, error) {
 	return grantDocs(repos, grantedPorts(g.NodePorts, g.Allowed), g), nil
 }
 
-// RenderChart is Render for a chart directory, reading <chart-dir>/variants.yaml
+// RenderChart renders one grant from a chart directory, reading its variants.yaml
 // so the params and the release cannot disagree about which repositories exist.
 func RenderChart(chartDir string, g Grant) (Docs, error) {
 	// The grant is checked before the chart is read: a bad namespace is about the

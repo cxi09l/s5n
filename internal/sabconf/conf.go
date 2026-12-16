@@ -9,8 +9,8 @@ import (
 //
 // SABnzbd reads the file once, at start-up, and these values cannot be set
 // through the API in time: a wrong path is a copy instead of a hardlink,
-// host_whitelist is checked on every request, and verify_xff_header decides
-// whether the Gateway's X-Forwarded-For makes a request external (a 403).
+// host_whitelist is checked on every request, and verify_xff_header makes
+// SABnzbd refuse a request that carries a forwarded header.
 // url_base is read when the web app is mounted, and the key is what a request
 // would have to present to change anything.
 type Settings struct {
@@ -25,15 +25,14 @@ type Settings struct {
 	// from SABNZBD__API_KEY on every start; sealing it means a file that
 	// predates that is still the key the wiring Job holds.
 	APIKey string
-	// VerifyXFF is misc.verify_xff_header, true by default. The Gateway sends
-	// X-Forwarded-For, so with it on every request through the edge is
-	// external and answered 403. Off trusts the proxy that alone reaches this
-	// pod.
+	// VerifyXFF is misc.verify_xff_header, sealed off. The Gateway's route strips
+	// X-Forwarded-For and Forwarded, so SABnzbd sees only the Gateway pod and has
+	// nothing to judge; on would take the person's public address as external (403).
 	VerifyXFF bool
 }
 
 // The section and keys this package owns, as SABnzbd spells them
-// (sabnzbd/cfg.py at 5.1.3 and constants.py's DEF_DOWNLOAD_DIR/DEF_COMPLETE_DIR,
+// (sabnzbd/cfg.py at 5.2.0 and constants.py's DEF_DOWNLOAD_DIR/DEF_COMPLETE_DIR,
 // whose defaults this replaces).
 const (
 	sectionMisc    = "misc"

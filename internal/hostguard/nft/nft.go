@@ -117,28 +117,6 @@ func (w Writer) Remove(_ context.Context) error {
 	return nil
 }
 
-// Present reports whether the table is loaded, for a caller that wants to say
-// so; a plan-only run refuses before reading.
-func (w Writer) Present(_ context.Context) (bool, error) {
-	if w.PlanOnly {
-		return false, ErrPlanOnly
-	}
-	conn, err := w.dial()
-	if err != nil {
-		return false, netlinkErr(fmt.Errorf("host guard: open netlink: %w", err))
-	}
-	tables, err := w.list(conn)
-	if err != nil {
-		return false, listErr(fmt.Errorf("host guard: read tables: %w", err))
-	}
-	for _, t := range tables {
-		if t.Name == hostguard.TableName {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // write is the table: the sets, then the one chain, then its rules. The rules'
 // shape is Rules and Sets, so a test reads it without a socket.
 func write(conn *nftables.Conn, spec hostguard.Spec) error {

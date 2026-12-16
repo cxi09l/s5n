@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	pathpkg "path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,6 +20,22 @@ const (
 	// step for its root folder; see apiVersion and EnsureRootFolder.
 	Lidarr Kind = "lidarr"
 )
+
+// Kinds is every Arr the box runs.
+var Kinds = []Kind{Sonarr, Radarr, Lidarr}
+
+// Valid reports whether k is one of Kinds.
+func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
+
+// Title is the app's name as the apps that link to it spell it ("Sonarr"): Prowlarr's
+// application implementation, Seerr's server label. autobrr's client type is its
+// upper case.
+func (k Kind) Title() string {
+	if k == "" {
+		return ""
+	}
+	return strings.ToUpper(string(k[:1])) + string(k[1:])
+}
 
 // apiVersion is the version each app serves: Sonarr and Radarr /api/v3, Lidarr
 // /api/v1, because its controllers are [V1ApiController] and the route template is

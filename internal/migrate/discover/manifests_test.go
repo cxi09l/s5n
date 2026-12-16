@@ -5,7 +5,32 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestObjectsOfFiltersByType(t *testing.T) {
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "plex"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "plex-0"}}
+	objs := []savedObject{{obj: svc}, {obj: pod}, {obj: "not a typed object"}}
+	for _, tc := range []struct {
+		name string
+		got  int
+		want int
+	}{
+		{"services", len(objectsOf[*corev1.Service](objs)), 1},
+		{"pods", len(objectsOf[*corev1.Pod](objs)), 1},
+		{"nodes", len(objectsOf[*corev1.Node](objs)), 0},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: got %d objects, want %d", tc.name, tc.got, tc.want)
+		}
+	}
+	if got := objectsOf[*corev1.Service](objs); len(got) != 1 || got[0] != svc {
+		t.Fatalf("services = %#v, want the saved service", got)
+	}
+}
 
 func TestDirectoryReadsEveryDocumentShape(t *testing.T) {
 	fsys := fstest.MapFS{

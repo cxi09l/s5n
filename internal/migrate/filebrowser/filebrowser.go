@@ -27,7 +27,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
 
-func init() { rewrite.Register("filebrowser", rewriter{}) }
+func init() { rewrite.Register("filebrowser", rewriter) }
 
 const (
 	// dbName is the database at the config root (FILEBROWSER_DATABASE_PATH, the
@@ -44,18 +44,7 @@ const (
 // source.
 const targetName = "data"
 
-type rewriter struct{}
-
-// Check reads the database and reports every stored source reference it would
-// rewrite.
-func (rewriter) Check(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	return run(ctx, in, false)
-}
-
-// Write makes the changes Check reported, in the staged copy only.
-func (rewriter) Write(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	return run(ctx, in, true)
-}
+var rewriter rewrite.Pass = run
 
 // source is one source: the directory and its name, derived when unnamed.
 type source struct {
@@ -356,9 +345,9 @@ func readTables(ctx context.Context, db *sql.DB) (dbTables, error) {
 		{"quotas", "id", true, &out.quotas},
 	}
 	for _, t := range tables {
-		ok, err := hasTable(ctx, db, t.name)
+		ok, err := sqlitedb.HasTable(ctx, db, t.name)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("filebrowser: read the schema: %w", err)
 		}
 		if !ok {
 			continue
@@ -393,15 +382,6 @@ func readTables(ctx context.Context, db *sql.DB) (dbTables, error) {
 		rows.Close()
 	}
 	return out, nil
-}
-
-func hasTable(ctx context.Context, db *sql.DB, name string) (bool, error) {
-	var n int
-	if err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil {
-		return false, fmt.Errorf("filebrowser: read the schema: %w", err)
-	}
-	return n > 0, nil
 }
 
 // userPathMaps are the document's fields whose keys are a source's path.

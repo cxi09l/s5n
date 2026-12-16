@@ -6,10 +6,35 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/swizzin/s5n/internal/apps"
 )
 
 func timeoutDuration(seconds int) time.Duration {
 	return time.Duration(seconds) * time.Second
+}
+
+// wireHardlinkProof checks each distinct download/library pair and records it on the
+// receipt.
+func (r *Runner) wireHardlinkProof(res *Result) error {
+	c := r.Config
+	proven := map[[2]string]bool{}
+	for _, inst := range c.Instances {
+		pair := [2]string{inst.SavePath, inst.RootFolder}
+		if proven[pair] {
+			continue
+		}
+		proven[pair] = true
+		name := "data/hardlink/" + inst.Category
+		check := r.hardlink()(inst.SavePath, inst.RootFolder)
+		res.Hardlinks = append(res.Hardlinks, *check)
+		if !check.OK {
+			return r.ensure(res, name, apps.Unchanged,
+				fmt.Errorf("hardlink proof failed between %s and %s: %s", inst.SavePath, inst.RootFolder, check.Error))
+		}
+		r.okStep(res, name, fmt.Sprintf("nlink=%d sameDevice=%v", check.Nlink, check.SameDevice))
+	}
+	return nil
 }
 
 // HardlinkCheck records the /data proof: one file, two names, one device.

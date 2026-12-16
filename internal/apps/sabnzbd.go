@@ -58,7 +58,7 @@ func (s *Sabnzbd) Ping(ctx context.Context) error {
 func (s *Sabnzbd) WaitReady(ctx context.Context, timeout time.Duration) error {
 	err := Retry(ctx, timeout, s.Ping)
 	if err != nil && IsForbidden(err) {
-		return fmt.Errorf("%w: SABnzbd refused the request, so its host_whitelist or X-Forwarded-For setting does not admit this address", err)
+		return fmt.Errorf("%w: SABnzbd refused the request, so its host_whitelist does not admit this host or the request carried X-Forwarded-For", err)
 	}
 	return err
 }

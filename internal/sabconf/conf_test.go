@@ -83,8 +83,8 @@ func TestSealIsANoOpOnAFileTheAppWrote(t *testing.T) {
 }
 
 // A source's file or an older image's defaults carry the download paths on the
-// config claim and XFF verification on: a copy instead of a hardlink and a 403
-// through the Gateway.
+// config claim and XFF verification on: a copy instead of a hardlink and a
+// value that disagrees with the sealed setting.
 func TestSealRepairsEveryDriftedValue(t *testing.T) {
 	out, changed, err := Seal([]byte(imageDefaults), testSettings)
 	if err != nil {

@@ -314,9 +314,6 @@ func TestPlanOnlyNeverOpensASocket(t *testing.T) {
 	if err := w.Remove(context.Background()); !errors.Is(err, ErrPlanOnly) {
 		t.Errorf("Remove = %v, want ErrPlanOnly", err)
 	}
-	if _, err := w.Present(context.Background()); !errors.Is(err, ErrPlanOnly) {
-		t.Errorf("Present = %v, want ErrPlanOnly", err)
-	}
 }
 
 func TestRemoveDeletesOnlyBoxsTable(t *testing.T) {

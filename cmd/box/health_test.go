@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/notice"
 	"github.com/swizzin/s5n/internal/say"
 	"github.com/swizzin/s5n/internal/snapshot"
@@ -253,4 +254,166 @@ func TestNoticeFromMapsEveryEvent(t *testing.T) {
 	if got.Text != "box.example.com: s5n 0.5.1 → 0.5.2 (sonarr 4.0.14 → 4.0.15)" {
 		t.Fatalf("updated notice = %q", got.Text)
 	}
+}
+
+// healthRecord is the box's attention record kept in the test: what is open, how
+// often it was written, and the failure a test wants.
+type healthRecord struct {
+	open  []attention.Notice
+	saves int
+	err   error
+}
+
+func (r *healthRecord) Load(context.Context) ([]attention.Notice, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.open, nil
+}
+
+func (r *healthRecord) Save(_ context.Context, notices []attention.Notice) error {
+	r.saves++
+	r.open = notices
+	return nil
+}
+
+func healthRecordHarness(t *testing.T, state *healthState, now map[string]update.AppHealth, rec *healthRecord) healthRead {
+	t.Helper()
+	receiver := newReceiver(t)
+	h, _ := healthHarness(t, state, now, receiver)
+	h.Attention = attention.Recorder{Writer: rec}
+	h.Now = func() time.Time { return time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC) }
+	return h
+}
+
+// A box that was already unhealthy when this landed has no flip to post, and the
+// dashboard must still show it: the record reconciles from the reading.
+func TestAnAppThatWasAlreadyNotReadyIsStillRecorded(t *testing.T) {
+	state := &healthState{state: update.State{Health: map[string]update.AppHealth{
+		"sonarr": {Ready: true},
+		"radarr": {Ready: false, Reason: "restarting, 4 restarts"},
+	}}}
+	rec := &healthRecord{}
+	now := map[string]update.AppHealth{
+		"sonarr": {Ready: true},
+		"radarr": {Ready: false, Reason: "restarting, 4 restarts"},
+	}
+	h := healthRecordHarness(t, state, now, rec)
+	h.run(context.Background())
+
+	if len(rec.open) != 1 {
+		t.Fatalf("the record holds %+v, want one condition", rec.open)
+	}
+	got := rec.open[0]
+	if got.ID != "unhealthy:radarr" || got.Event != notice.EventUnhealthy {
+		t.Errorf("recorded %+v, want unhealthy:radarr", got)
+	}
+	// The banner and the webhook say the same thing, so the record carries the
+	// notice's own sentence and command, without the box's name.
+	want := notice.Health(h.Options, "radarr", false, "restarting, 4 restarts", "box logs radarr")
+	if got.Text != want.Bare {
+		t.Errorf("text = %q, want the notice's sentence %q", got.Text, want.Bare)
+	}
+	if got.Command != want.Command {
+		t.Errorf("command = %q, want %q", got.Command, want.Command)
+	}
+	if !got.Since.Equal(time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("since = %s, want this wake's clock", got.Since)
+	}
+}
+
+// A reading clears what it does not confirm: the app is ready again, or the box
+// no longer runs it.
+func TestAReadyOrRemovedAppClearsItsCondition(t *testing.T) {
+	rec := &healthRecord{open: []attention.Notice{
+		{ID: "unhealthy:radarr", Event: "unhealthy", Text: "radarr is not ready", Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)},
+		{ID: "unhealthy:sonarr", Event: "unhealthy", Text: "sonarr is not ready", Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)},
+		{ID: "stopped", Event: "stopped", Text: "s5n 0.5.1 → 0.5.2 stopped", Since: time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)},
+	}}
+	state := &healthState{}
+	now := map[string]update.AppHealth{"radarr": {Ready: true}}
+	h := healthRecordHarness(t, state, now, rec)
+	h.run(context.Background())
+
+	if len(rec.open) != 1 || rec.open[0].ID != "stopped" {
+		t.Fatalf("the record holds %+v, want the stopped condition alone", rec.open)
+	}
+}
+
+// A condition does not move its start time every wake.
+func TestAnOpenConditionKeepsWhenItStarted(t *testing.T) {
+	since := time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)
+	rec := &healthRecord{open: []attention.Notice{{ID: "unhealthy:radarr", Event: "unhealthy", Text: "radarr is not ready", Since: since}}}
+	state := &healthState{}
+	now := map[string]update.AppHealth{"radarr": {Ready: false, Reason: "restarting"}}
+	h := healthRecordHarness(t, state, now, rec)
+	h.run(context.Background())
+
+	if len(rec.open) != 1 || !rec.open[0].Since.Equal(since) {
+		t.Fatalf("the record holds %+v, want the same start time %s", rec.open, since)
+	}
+	if rec.saves != 1 {
+		t.Errorf("the record was written %d times, want one refresh", rec.saves)
+	}
+}
+
+// A record the cluster would not take is one line, and the wake's own work still
+// happened.
+func TestARecordThatCannotBeWrittenIsOneLine(t *testing.T) {
+	state := &healthState{}
+	var buf bytes.Buffer
+	h := healthRead{
+		Read: func(context.Context) (map[string]update.AppHealth, error) {
+			return map[string]update.AppHealth{"radarr": {Ready: false, Reason: "not ready"}}, nil
+		},
+		State:     state,
+		Attention: attention.Recorder{Writer: &healthRecord{err: errors.New("the cluster did not answer")}},
+		Out:       &say.Plain{W: &buf},
+	}
+	h.run(context.Background())
+	if !strings.Contains(buf.String(), "the cluster did not answer") {
+		t.Fatalf("output = %q, want one line about the record", buf.String())
+	}
+	if state.saves != 1 {
+		t.Errorf("a failed record write stopped the reading being kept (%d saves)", state.saves)
+	}
+}
+
+// A put-back app's condition lasts as long as the update's hold: a release that
+// moves past it, a rollback by hand or a removed hold each clear it, so nothing
+// waits forever for a step that will never name the app.
+func TestARolledBackConditionLastsAsLongAsTheUpdatesHold(t *testing.T) {
+	since := time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name  string
+		holds []snapshot.Hold
+		open  bool
+	}{
+		{name: "the update's hold stands", holds: []snapshot.Hold{heldBy("sonarr", snapshot.ByUpdate)}, open: true},
+		{name: "a rollback by hand replaced it", holds: []snapshot.Hold{heldBy("sonarr", snapshot.ByRollback)}},
+		{name: "the hold lapsed", holds: nil},
+		{name: "another app is held", holds: []snapshot.Hold{heldBy("radarr", snapshot.ByUpdate)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &healthRecord{open: []attention.Notice{{ID: "rolled-back:sonarr", Event: "rolled-back", Text: "sonarr rolled back", Since: since}}}
+			h := healthRecordHarness(t, &healthState{}, map[string]update.AppHealth{"sonarr": {Ready: true}}, rec)
+			h.ConfigRoot = t.TempDir()
+			if c.holds != nil {
+				if err := snapshot.SaveHolds(h.ConfigRoot, c.holds); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.run(context.Background())
+			if got := len(rec.open) == 1; got != c.open {
+				t.Fatalf("the record holds %+v, want open = %v", rec.open, c.open)
+			}
+		})
+	}
+}
+
+func heldBy(app, by string) snapshot.Hold {
+	image := func(tag string) snapshot.ImageRef {
+		return snapshot.ImageRef{Repository: "registry.example.com/seedbox/" + app, Tag: tag}
+	}
+	return snapshot.Hold{App: app, At: image("4.9.0"), Avoiding: image("5.0.0"), Snapshot: "0.4.0-0.5.0-20260102T030405Z", By: by}
 }

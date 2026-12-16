@@ -11,7 +11,6 @@ import (
 )
 
 // What `box bootstrap` says about the cluster: one ✓ row, the evidence in the log.
-// FormatResult stays the dry run's output.
 func report(res Result) (screen, log string) {
 	var out, details bytes.Buffer
 	ReportResult(res, &say.Plain{W: &out, Log: &details})

@@ -405,22 +405,28 @@ Dockerfile               the image the wiring Job and the init containers run
 
 ## CI and acceptance
 
-- Every pull request and every push to main or develop: gofmt, `go vet`, `go test -race`,
-  `go mod tidy -diff`, golangci-lint on what the branch adds since develop, shellcheck over
-  every script `hack/shell-files` names, `helm lint` with kubeconform against 1.30, 1.34 and
-  1.37, and the release rehearsal (the release's own scripts on the tree). `hack/changes`
+- Every pull request and every push to main or develop: gofmt, `go vet`, `go test -race`, the
+  `cmd/s5n` boundary (`go list -deps` names the standard library and this module, nothing
+  else), `go mod tidy -diff`, golangci-lint on what the branch adds since develop, shellcheck
+  over every script `hack/shell-files` names, `helm lint` with kubeconform against 1.30, 1.34
+  and 1.37, and the release rehearsal (the release's own scripts on the tree). `hack/changes`
   scopes those five by the same paths it scopes the e2e by: `go.mod` and `go.sum` run the go
   and lint jobs, the chart's two release files run the chart job and the rehearsal, the docs
   site, a workflow pin and Renovate's config run none, and a file on no rule runs all five.
 - The e2e is scoped by `hack/changes` on pull requests into develop and on pushes to it. A
   change whose paths the allowlist maps to one app runs that app's cell and the groups that
   run it; a path off the allowlist, or a change outside the app entries of a chart file, runs
-  everything; a change that is only documentation runs none. A dependency update — `go.mod` and
-  `go.sum`, the docs site, a workflow's pinned action or toolchain version, Renovate's config —
-  runs none either, on its pull request and on the push that merges it, and a moved platform
-  pin beside it runs the platform scenarios and no cell; the lines a workflow moved are read,
-  so a new step is a workflow change. The cut is safe because a push to main that is not an
-  automatic release is never scoped. A push diffs against develop's last green run.
+  everything; a change that is only documentation runs none. The dashboard API's own paths —
+  `internal/boxapi`, `cmd/s5n/api.go` and its test, one version of
+  `contract/box-api-v*.schema.json`, the chart's dashboard template and the values the e2e
+  installs it with — run e2e-box's `fresh` scenario and no app cell, because that is the one
+  scenario that signs in and reads the API; a run narrowed that way leaves e2e-k0s off, and
+  e2e-kind, the all-apps smoke, runs as it does for every e2e. A dependency update — `go.mod`
+  and `go.sum`, the docs site, a workflow's pinned action or toolchain version, Renovate's
+  config — runs none either, on its pull request and on the push that merges it, and a moved
+  platform pin beside it runs the platform scenarios and no cell; the lines a workflow moved
+  are read, so a new step is a workflow change. The cut is safe because a push to main that is
+  not an automatic release is never scoped. A push diffs against develop's last green run.
 - An automatic release is scoped by its own change, the chart's two release files. A pull
   request into main that moves only `variants.yaml` and `platform.yaml` runs no e2e on main's
   own tree, and its develop call runs the apps a moved image names, the platform scenarios a

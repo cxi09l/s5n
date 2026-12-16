@@ -474,7 +474,7 @@ func TestChartVersionHelpIsTheCommands(t *testing.T) {
 func TestUpdateAndRollbackStillChooseTheirOwnRelease(t *testing.T) {
 	var updateF *updateFlags
 	parse(t, "update", func(fs *flag.FlagSet) { updateF = addUpdateFlags(fs) }, "--chart-version", "0.6.0")
-	if got := updateF.options().Apply.ChartVersion; got != "0.6.0" {
+	if got := updateF.stepOptions("", &say.Plain{W: io.Discard}, nil, &boxHolds{}).ChartVersion; got != "0.6.0" {
 		t.Fatalf("update's --chart-version reached its apply as %q, want 0.6.0", got)
 	}
 

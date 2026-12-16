@@ -188,11 +188,9 @@ qbt_seed() { # qbt_seed <variant>: how many disk queue seeds that variant's init
     --set apps.qbittorrent.image.variant="$1" |
     awk '/name: webui-credentials/,/securityContext/' | grep -c -- '--disk-queue-size=536870912' || true
 }
-for variant in lt2.1-10g lt2.1-10g-znver3; do
-  [ "$(qbt_seed "$variant")" = 1 ] ||
-    { echo "the ${variant} render does not seed a 512 MiB disk queue"; exit 1; }
-done
-for variant in default lt1.2 lt1.2-10g lt2.1 lt1.2-10g-znver3; do
+[ "$(qbt_seed lt2.1-10g)" = 1 ] ||
+  { echo "the lt2.1-10g render does not seed a 512 MiB disk queue"; exit 1; }
+for variant in default lt1.2 lt1.2-10g lt2.1; do
   [ "$(qbt_seed "$variant")" = 0 ] ||
     { echo "the ${variant} render seeds a disk queue, and its build runs qBittorrent's own"; exit 1; }
 done
@@ -212,7 +210,7 @@ qbt_preset() { # qbt_preset <want> [helm args...]
   [ "$got" = "$want" ] || { echo "qBittorrent's preset arguments with '$*' are '${got}', want '${want}'"; exit 1; }
 }
 qbt_preset ''
-for line in default:2.1 lt2.1:2.1 lt2.1-10g:2.1 home-operations:2.1 lt1.2:1.2 lt1.2-10g:1.2 lt1.2-10g-znver3:1.2; do
+for line in default:2.1 lt2.1:2.1 lt2.1-10g:2.1 home-operations:2.1 lt1.2:1.2 lt1.2-10g:1.2; do
   for preset in light 1g 10g+; do
     qbt_preset "---preset=${preset} ---libtorrent=${line##*:} " \
       --set "apps.qbittorrent.image.variant=${line%%:*}" --set-string "apps.qbittorrent.preset=${preset}"
@@ -390,18 +388,51 @@ if problems:
 PY
 echo "== bazarr half pair: one side wired, the other absent from the Job's config"
 
-# SABnzbd's two 403 traps are settings in a file: url_base mounts its API, and
-# X-Forwarded-For through the Gateway carries the person's address, which SAB calls external
-# and refuses. The render must carry both, the minted key and the download paths.
+# SABnzbd's 403 traps: url_base mounts its API, and forwarded headers through the Gateway
+# are refused when verify_xff_header is off, so the route strips them. The render must carry
+# the sealed settings, the minted key and the download paths.
 sab=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
 for want in '- sabnzbd-config' '--url-base=/sabnzbd'             '--complete-dir=/data/downloads' '--download-dir=/data/downloads/incomplete'             '--api-key-file=/etc/s5n/keys/sabnzbd-apikey'             '- name: SABNZBD__API_KEY' '- name: SABNZBD__HOST_WHITELIST_ENTRIES'             'sabnzbd-apikey:' '"sabnzbd":{"apiKeyFile":"/etc/s5n/keys/sabnzbd-apikey"'             'path: /sabnzbd/api?mode=version&output=json'; do
   grep -qF -- "$want" <<<"$sab" || { echo "the sabnzbd render has no ${want}"; exit 1; }
 done
+printf '%s' "$sab" | python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+routes = {d["metadata"]["name"]: d for d in docs if d["kind"] == "HTTPRoute"}
+problems = []
+sab = routes.get("sabnzbd")
+if sab is None:
+    problems.append("no sabnzbd HTTPRoute")
+else:
+    reaching = [r for r in sab["spec"]["rules"] if r.get("backendRefs")]
+    if not reaching:
+        problems.append("sabnzbd has no rule reaching its backend")
+    for rule in reaching:
+        removed = set()
+        for f in rule.get("filters") or []:
+            if f.get("type") == "RequestHeaderModifier":
+                removed.update((f.get("requestHeaderModifier") or {}).get("remove") or [])
+        for h in ("X-Forwarded-For", "Forwarded"):
+            if h not in removed:
+                problems.append("sabnzbd rule %r does not remove %s" % (rule.get("matches"), h))
+peer = routes.get("nzbget")
+if peer is None:
+    problems.append("no nzbget HTTPRoute to compare")
+else:
+    for rule in peer["spec"]["rules"]:
+        for f in rule.get("filters") or []:
+            removed = (f.get("requestHeaderModifier") or {}).get("remove") or []
+            for h in ("X-Forwarded-For", "Forwarded"):
+                if h in removed:
+                    problems.append("nzbget removes %s: only SABnzbd strips forwarded headers" % h)
+if problems:
+    print("; ".join(problems)); sys.exit(1)
+' || exit 1
 if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | grep -ci 'sabnzbd' >/dev/null; then
   echo "the default render mentions sabnzbd: an opt-in app must render nothing when it is off"
   exit 1
 fi
-echo "== sabnzbd render: sealed settings and key, host whitelist, readiness; nothing when off"
+echo "== sabnzbd render: sealed settings and key, host whitelist, readiness, stripped forwarded headers; nothing when off"
 
 # The image an app's default variant pins, as the render prints it: a render check names the pin
 # from variants.yaml rather than restating it, so an image bump does not fail the check.
@@ -1438,3 +1469,148 @@ if "routes" in json.loads(os.environ["ROUTES_DEFAULT"]):
     sys.exit("a release that runs none of the apps names a routes key the shipped s5n image may not read")
 PY
 echo "== apps.<app>.route: wiring.json carries the printed apps' state, false only where the Gateway publishes none"
+
+# The dashboard is off by default, so the default render carries none of it. On, it is one
+# ConfigMap, one Deployment and Service under the API's own ServiceAccount, a route whose
+# API rule has no request timeout (the status stream is one connection) and whose page rule
+# goes to the same Service, and the API's own policy. The API reads each app's status from
+# its Service's EndpointSlices, so its Role is endpointslices get/list/watch and nothing
+# else, no app's policy admits it, and its only egress is the API server. The page's files
+# are in the s5n image, so the one pod serves them.
+if grep -qi dashboard <<<"$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml)"; then
+  echo "the default render carries the dashboard: it is off by default"; exit 1
+fi
+dash=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
+  --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32')
+for want in 'name: t-dashboard-api' 'value: /api/box/' 'request: 0s' \
+            's5n.io/role: dashboard-api' \
+            'automountServiceAccountToken: true' 'serviceAccountName: t-dashboard-api' \
+            'apiGroups: ["discovery.k8s.io"]' '"theme": "s5n"'; do
+  grep -qF -- "$want" <<<"$dash" || { echo "the dashboard render has no ${want}"; exit 1; }
+done
+printf '%s' "$dash" | python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+problems = []
+route = next((d for d in docs if d["kind"] == "HTTPRoute"
+              and d["metadata"]["name"] == "t-dashboard"), None)
+if route is None:
+    problems.append("no dashboard route")
+else:
+    rules = route["spec"]["rules"]
+    got = [((r["matches"][0]["path"])["value"], r["backendRefs"][0]["name"]) for r in rules]
+    want = [("/api/box/", "t-dashboard-api"), ("/", "t-dashboard-api")]
+    if got != want:
+        problems.append("the route sends %r, want %r" % (got, want))
+for d in docs:
+    if d["kind"] in ("Deployment", "Service", "NetworkPolicy") and d["metadata"]["name"] == "t-dashboard":
+        problems.append("the page has its own %s: one pod serves it" % d["kind"])
+if problems:
+    print("; ".join(problems)); sys.exit(1)
+' || exit 1
+dashboard_check() { # dashboard_check <label> [helm args...]: the list and the policies agree
+  helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32' "${@:2}" | LABEL="$1" python3 -c '
+import json, os, sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
+doc = json.loads(cm["data"]["apps.json"])
+apps = doc["apps"]
+problems = []
+ids = [a["id"] for a in apps]
+if len(ids) != len(set(ids)):
+    problems.append("two rows share an id")
+if not doc.get("theme"):
+    problems.append("the list carries no theme")
+services = {d["metadata"]["name"] for d in docs if d["kind"] == "Service"}
+images = {}
+for d in docs:
+    if d["kind"] == "StatefulSet":
+        c = d["spec"]["template"]["spec"]["containers"][0]
+        images[d["metadata"]["name"]] = c["image"]
+for d in docs:
+    if d["kind"] != "NetworkPolicy":
+        continue
+    for rule in d["spec"].get("ingress") or []:
+        for peer in rule.get("from") or []:
+            if (peer.get("podSelector") or {}).get("matchLabels", {}).get("s5n.io/role") == "dashboard-api":
+                problems.append("%s admits the API, which reads status from Kubernetes and dials no app" % d["metadata"]["name"])
+api = next((d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "t-dashboard-api"), None)
+if api is None:
+    problems.append("the API has no Deployment")
+else:
+    pod = api["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    mounts = {m["name"]: m for m in container.get("volumeMounts") or []}
+    m = mounts.get("attention")
+    if m is None:
+        problems.append("the API does not mount the attention record")
+    elif m.get("mountPath") != "/etc/s5n/dashboard/attention" or not m.get("readOnly"):
+        problems.append("the attention mount is %r, want a read-only /etc/s5n/dashboard/attention" % m)
+    volumes = {v["name"]: v for v in pod.get("volumes") or []}
+    v = volumes.get("attention") or {}
+    cm = v.get("configMap") or {}
+    if cm.get("name") != "t-attention" or cm.get("optional") is not True:
+        problems.append("the attention volume is %r, want t-attention optional: box creates it later" % v)
+    if "--notices=/etc/s5n/dashboard/attention/notices.json" not in (container.get("args") or []):
+        problems.append("the API is not pointed at the attention record")
+role = next((d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "t-dashboard-api"), None)
+if role is None:
+    problems.append("the API has no Role")
+else:
+    rules = role.get("rules") or []
+    if len(rules) != 1:
+        problems.append("the API Role has %d rules, want one" % len(rules))
+    else:
+        rule = rules[0]
+        if (sorted(rule.get("apiGroups") or []) != ["discovery.k8s.io"]
+                or sorted(rule.get("resources") or []) != ["endpointslices"]
+                or sorted(rule.get("verbs") or []) != ["get", "list", "watch"]
+                or set(rule) - {"apiGroups", "resources", "verbs"}):
+            problems.append("the API Role is not endpointslices get/list/watch alone: %r" % rule)
+policy = next((d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "t-dashboard-api"), None)
+if policy is None:
+    problems.append("the API has no NetworkPolicy")
+else:
+    if not policy["spec"].get("ingress"):
+        problems.append("the API policy admits no Gateway")
+    egress = policy["spec"].get("egress") or []
+    if not egress:
+        problems.append("the API policy has no egress: it could not read the API server")
+    for rule in egress:
+        peers = rule.get("to") or []
+        if not peers:
+            problems.append("an egress rule of the API policy admits every destination")
+        for peer in peers:
+            if list(peer) != ["ipBlock"] or (peer.get("ipBlock") or {}).get("cidr") != "10.0.0.1/32":
+                problems.append("the API egress reaches %r, want the API server alone" % peer)
+        ports = {(p.get("port"), p.get("protocol")) for p in rule.get("ports") or []}
+        if not ports or ports - {(443, "TCP"), (6443, "TCP")}:
+            problems.append("the API egress opens %r, want the API server ports" % sorted(ports))
+for a in apps:
+    if a.get("service") not in services:
+        problems.append("%s watches %r, which is no Service in the render" % (a["id"], a.get("service")))
+    if "probe" in a:
+        problems.append("%s carries a probe address, so the API would dial it" % a["id"])
+    image = images.get(a["id"], "")
+    tag = image.split("@")[0].rsplit(":", 1)[-1] if ":" in image.split("@")[0].rsplit("/", 1)[-1] else ""
+    if image and tag and a.get("version") != tag:
+        problems.append("%s says %r, its StatefulSet runs %r" % (a["id"], a.get("version"), tag))
+if not {"sonarr-4k", "radarr-4k"} <= set(ids):
+    problems.append("the second Arr instances are missing")
+if problems:
+    print("the dashboard (%s): %s" % (os.environ["LABEL"], "; ".join(problems))); sys.exit(1)
+' || exit 1
+}
+dashboard_check "all apps"
+dashboard_check "a tag pin" --set apps.sonarr.image.tag=9.9.9
+digest_version=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32' \
+    --set apps.sonarr.image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000 |
+  python3 -c '
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
+print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
+[ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
+echo "== dashboard: off by default; on, one pod serves the page and the API, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, and the attention record is an optional read-only mount"

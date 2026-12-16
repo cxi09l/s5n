@@ -479,7 +479,7 @@ func TestAGuidedPlanIsThePlansApplyMakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var guardItem *say.Item
-	items := plan.Items()
+	items := planItems(plan)
 	for i := range items {
 		if strings.Contains(items[i].Text, "host guard") {
 			guardItem = &items[i]
@@ -608,7 +608,7 @@ func TestAGuidedPlanWithoutDetectionAsksNothing(t *testing.T) {
 	if len(plan.Warnings) == 0 || !strings.Contains(plan.Warnings[0], "the host guard is not available: ") {
 		t.Fatalf("plan warnings = %v, want the host guard's own sentence", plan.Warnings)
 	}
-	rendered := strings.Join(texts(plan.Items()), "\n")
+	rendered := strings.Join(texts(planItems(plan)), "\n")
 	if !strings.Contains(rendered, "192.0.2.9") {
 		t.Errorf("the shown plan does not carry the warning:\n%s", rendered)
 	}
@@ -629,7 +629,7 @@ func TestAFreshInstallsGuardIsPlannedAsAFactAndKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	var guardItem *say.Item
-	items := plan.Items()
+	items := planItems(plan)
 	for i := range items {
 		if strings.Contains(items[i].Text, "host guard") {
 			guardItem = &items[i]
@@ -760,7 +760,7 @@ func TestAGuardTheHostAlreadyLoadsIsNotAnInstall(t *testing.T) {
 // markOf is the plan's mark for one step's kind.
 func markOf(t *testing.T, plan Plan, kind StepKind) say.Mark {
 	t.Helper()
-	for _, item := range plan.Items() {
+	for _, item := range planItems(plan) {
 		if s := itemFor(plan, kind); s.Plan != "" && strings.Contains(item.Text, s.Plan) {
 			return item.Mark
 		}

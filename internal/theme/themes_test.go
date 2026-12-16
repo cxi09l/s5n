@@ -219,20 +219,6 @@ func TestParseRejectsAnUnknownNameWithTheList(t *testing.T) {
 	}
 }
 
-// The one-step calls the two-step: the tui calls Resolve.
-func TestResolveIsParseAndPick(t *testing.T) {
-	v, err := Resolve("nord", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v.Name != "snow-storm" {
-		t.Fatalf("resolved to %q on a light terminal, want snow-storm", v.Name)
-	}
-	if _, err := Resolve("nope", true); err == nil {
-		t.Fatal("Resolve accepted an unknown name")
-	}
-}
-
 // contrast is the WCAG 2.x contrast ratio between two #rrggbb colours.
 func contrast(t *testing.T, a, b string) float64 {
 	t.Helper()

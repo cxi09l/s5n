@@ -63,7 +63,7 @@ func TestBumpVariantsTags(t *testing.T) {
 		{"v0.17.0", "v0.17.1"},
 		{"12.4", "12.5"},
 		{"1.43.6.11212", "1.43.6.11213"},
-		{"5.3.1-lt1.2-10g-znver3", "5.3.2-lt1.2-10g-znver3"},
+		{"5.3.1-lt2.1-10g", "5.3.2-lt2.1-10g"},
 		{"2.1.0-stable", "2.1.1-stable"},
 		{"alpine-slim", "alpine-slim"},
 	} {

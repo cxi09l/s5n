@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -37,6 +38,17 @@ func Config(path string) (*rest.Config, error) {
 		return nil, err
 	}
 	return quiet(cfg), nil
+}
+
+// Clientset builds the typed client for one kubeconfig, for a caller that has no
+// use for the REST config itself. A config that does not load names its path:
+// clientcmd's own error does not always.
+func Clientset(path string) (*kubernetes.Clientset, error) {
+	cfg, err := Config(path)
+	if err != nil {
+		return nil, fmt.Errorf("kubeconfig %s: %w", path, err)
+	}
+	return kubernetes.NewForConfig(cfg)
 }
 
 // ConfigFromBytes is Config for a kubeconfig box already holds in memory: the

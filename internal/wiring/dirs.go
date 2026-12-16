@@ -6,7 +6,47 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/swizzin/s5n/internal/apps"
 )
+
+// wireDataDirs creates the data contract's directories before any app step: the Arr
+// root-folder step rejects a library path that does not exist, so this makes an empty
+// data path possible at all.
+func (r *Runner) wireDataDirs(res *Result) error {
+	dirs, err := EnsureDataDirs(r.Config.Instances)
+	for _, d := range dirs {
+		detail := "exists"
+		if d.Created {
+			detail = "created"
+		}
+		r.okStep(res, d.Name, detail)
+	}
+	if err != nil {
+		return r.ensure(res, "data/dirs", apps.Unchanged, err)
+	}
+	return nil
+}
+
+// wireProwlarrDir creates Prowlarr's own category directory, which no Arr instance
+// brings into being: a grab from its search page saves into it, and Transmission and
+// rTorrent dial that path.
+func (r *Runner) wireProwlarrDir(res *Result) error {
+	c := r.Config
+	if c.Prowlarr == nil || !c.hasDownloadClient() {
+		return nil
+	}
+	dir, err := EnsureDownloadCategoryDir(c.Prowlarr.SavePath, prowlarrCategory)
+	if err != nil {
+		return r.ensure(res, dir.Name, apps.Unchanged, err)
+	}
+	detail := "exists"
+	if dir.Created {
+		detail = "created"
+	}
+	r.okStep(res, dir.Name, detail)
+	return nil
+}
 
 // DirResult is one directory the data contract needs, with the receipt line it
 // is reported under and whether this run had to make it.

@@ -62,16 +62,6 @@ var keysInOrder = []string{
 	keyBTProtocol,
 }
 
-// Keys lists the Session keys a preset may write, in table order and without the
-// prefix: the names the site's page and the change list use.
-func Keys() []string {
-	out := make([]string, 0, len(keysInOrder))
-	for _, key := range keysInOrder {
-		out = append(out, shortKey(key))
-	}
-	return out
-}
-
 // shortKey is a key's own name, which is how the site's table and the change list spell
 // it; the file spells it Session\<name>.
 func shortKey(key string) string { return strings.TrimPrefix(key, `Session\`) }

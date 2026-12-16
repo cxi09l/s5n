@@ -243,7 +243,7 @@ func TestSabnzbdRefusesACategoryThatDoesNotStick(t *testing.T) {
 	}
 }
 
-// A 403 names the two chart-sealed settings rather than an HTTP status.
+// A 403 names its two causes, the whitelist and a forwarded header, rather than an HTTP status.
 func TestSabnzbdNamesTheEdgeSettingsOnA403(t *testing.T) {
 	f := newFakeSabnzbd()
 	f.forbid = true
@@ -251,8 +251,8 @@ func TestSabnzbdNamesTheEdgeSettingsOnA403(t *testing.T) {
 	defer srv.Close()
 
 	err := NewSabnzbd(srv.URL, "/sabnzbd", f.key).WaitReady(context.Background(), 0)
-	if err == nil || !strings.Contains(err.Error(), "host_whitelist or X-Forwarded-For") {
-		t.Fatalf("err = %v, want the request refused and the settings named", err)
+	if err == nil || !strings.Contains(err.Error(), "host_whitelist") || !strings.Contains(err.Error(), "X-Forwarded-For") {
+		t.Fatalf("err = %v, want the request refused and both causes named", err)
 	}
 }
 

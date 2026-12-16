@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,14 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
+
+func rewriterFor() rewrite.Rewriter {
+	r, ok := rewrite.For("emby")
+	if !ok {
+		panic("no rewriter registered for emby")
+	}
+	return r
+}
 
 // fixtureDB is the schema and the two extradata types 4.10.3.0 created, so the
 // rewrite runs against the pinned tag's own columns rather than a table this
@@ -161,7 +170,7 @@ func TestTheRewriteMovesTheDatabasePaths(t *testing.T) {
 	addOptions(t, dir, library, `{"EnableRealtimeMonitor":true,"PathInfos":[{"Path":"/srv/media/movies"}],"TypeOptions":[]}`)
 	addItem(t, dir, item{id: playlist, typ: 39, name: "Favourites", path: "/config/data/playlists/Favourites.m3u"})
 
-	rep, err := rewriter{}.Check(ctx, input(t, dir))
+	rep, err := rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -174,7 +183,7 @@ func TestTheRewriteMovesTheDatabasePaths(t *testing.T) {
 	}
 	checked := rep
 
-	rep, err = rewriter{}.Write(ctx, input(t, dir))
+	rep, err = rewriterFor().Write(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -217,7 +226,7 @@ func TestTheRewriteMovesTheDatabasePaths(t *testing.T) {
 	}
 
 	// A second pass has nothing to do, which is what makes a re-run safe.
-	rep, err = rewriter{}.Check(ctx, input(t, dir))
+	rep, err = rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("second check: %v", err)
 	}
@@ -233,15 +242,17 @@ func TestAPathNoRuleCoversStopsTheWrite(t *testing.T) {
 	dir := stage(t)
 	const movie = int64(11)
 	addItem(t, dir, item{id: movie, typ: 5, name: "Elsewhere", path: "/mnt/other/film.mkv"})
-	rep, err := rewriter{}.Check(ctx, input(t, dir))
+	rep, err := rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if len(rep.Uncovered) != 1 || rep.Uncovered[0].Path != "/mnt/other/film.mkv" {
 		t.Fatalf("uncovered = %+v", rep.Uncovered)
 	}
-	if _, err := (rewriter{}).Write(ctx, input(t, dir)); err == nil {
-		t.Fatal("the write ran with a path no rule covers")
+	_, err = (rewriterFor()).Write(ctx, input(t, dir))
+	var gaps *plan.UncoveredError
+	if !errors.As(err, &gaps) {
+		t.Fatalf("write = %v, want an UncoveredError", err)
 	}
 	if got := readPath(t, dir, movie); got != "/mnt/other/film.mkv" {
 		t.Fatalf("a refused write changed the row: %q", got)
@@ -254,7 +265,7 @@ func TestAnInternalPathIsNotAGap(t *testing.T) {
 	ctx := context.Background()
 	dir := stage(t)
 	addItem(t, dir, item{id: 20, typ: 39, name: "Favourites", path: "/config/data/playlists/Favourites.m3u"})
-	rep, err := rewriter{}.Check(ctx, input(t, dir))
+	rep, err := rewriterFor().Check(ctx, input(t, dir))
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}

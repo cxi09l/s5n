@@ -19,7 +19,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
 
-func init() { rewrite.Register("calibre-web", rewriter{}) }
+func init() { rewrite.Register("calibre-web", rewriter) }
 
 // dbName is the app's settings database (cps/config_sql.py:58 at 0.6.27).
 const dbName = "app.db"
@@ -38,17 +38,7 @@ var imagePaths = []string{"config_binariesdir", "config_converterpath", "config_
 // the app never serves https itself.
 var tlsPaths = []string{"config_certfile", "config_keyfile"}
 
-type rewriter struct{}
-
-// Check reads the database and reports every path it would rewrite.
-func (rewriter) Check(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	return run(ctx, in, false)
-}
-
-// Write makes the changes Check reported, in the staged copy only.
-func (rewriter) Write(ctx context.Context, in rewrite.Input) (rewrite.Report, error) {
-	return run(ctx, in, true)
-}
+var rewriter rewrite.Pass = run
 
 // edit is one column set back to the value the rewrite chose.
 type edit struct {
@@ -78,9 +68,9 @@ func run(ctx context.Context, in rewrite.Input, write bool) (rep rewrite.Report,
 	}
 	defer db.Close()
 
-	columns, err := columnsOf(ctx, db, "settings")
+	columns, err := sqlitedb.Columns(ctx, db, "settings")
 	if err != nil {
-		return rep, err
+		return rep, fmt.Errorf("calibre-web: read %s: %w", "settings", err)
 	}
 	if len(columns) == 0 {
 		rep.Notes = append(rep.Notes, dbName+" has no settings table; nothing to rewrite in it")
@@ -281,29 +271,4 @@ func readSettings(ctx context.Context, db *sql.DB, columns map[string]bool) (*se
 		row.values[c] = values[i]
 	}
 	return row, nil
-}
-
-// columnsOf is the table's own columns, so an older schema is read as it is.
-func columnsOf(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
-	if err != nil {
-		return nil, fmt.Errorf("calibre-web: read %s: %w", table, err)
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			ctype   string
-			notnull int
-			dflt    sql.NullString
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return nil, fmt.Errorf("calibre-web: read %s: %w", table, err)
-		}
-		out[name] = true
-	}
-	return out, rows.Err()
 }

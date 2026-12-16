@@ -702,3 +702,14 @@ func TestEnsureDownloadClientSendsADirectoryAndAPriority(t *testing.T) {
 		t.Fatalf("urlBase = %v, want /transmission/", v)
 	}
 }
+
+func TestKindTitle(t *testing.T) {
+	for k, want := range map[Kind]string{Sonarr: "Sonarr", Radarr: "Radarr", Lidarr: "Lidarr", "": ""} {
+		if got := k.Title(); got != want {
+			t.Errorf("%q.Title() = %q, want %q", k, got, want)
+		}
+	}
+	if Kind("readarr").Valid() || !Lidarr.Valid() {
+		t.Error("Valid does not match Kinds")
+	}
+}

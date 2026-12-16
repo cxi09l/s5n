@@ -12,6 +12,7 @@ import (
 
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
+	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
 
 // The field names more than one download client implementation uses for a
@@ -196,9 +197,9 @@ type provider struct {
 func (a *analysis) providerTable(ctx context.Context, db *sql.DB, table string, visit func(provider) error) error {
 	withEnable := false
 	if column := providerEnable[table]; column != "" {
-		ok, err := hasColumn(ctx, db, table, column)
+		ok, err := sqlitedb.HasColumn(ctx, db, table, column)
 		if err != nil {
-			return err
+			return fmt.Errorf("read %s schema: %w", table, err)
 		}
 		withEnable = ok
 	}
@@ -237,17 +238,6 @@ func (a *analysis) providerTable(ctx context.Context, db *sql.DB, table string, 
 		}
 	}
 	return rows.Err()
-}
-
-// hasColumn reports whether a table carries a column: versions differ, and a
-// synthetic schema omits what a real app writes.
-func hasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT 1 FROM pragma_table_info(?) WHERE name = ?`, table, column)
-	if err != nil {
-		return false, fmt.Errorf("read %s schema: %w", table, err)
-	}
-	defer rows.Close()
-	return rows.Next(), rows.Err()
 }
 
 // providers rewrites the settings rows: paths and the apps they talk to.

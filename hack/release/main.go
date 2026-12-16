@@ -20,11 +20,10 @@
 //	release notes PREV NEW      the s5n-v* release body between two refs
 //	release notes --all REF     every app image and platform pin a ref ships
 //	release images BASE HEAD    whether a pull request only bumps those files
-//	release overlay REF         merge those files from REF into the working tree
 //	release floors              check the chart's min-box and upgrade-from
 //	release bump                raise every pin in variants.yaml one patch, for the chart job
 //
-// The last two are what a pull request into main runs when it may be an image bump (see
+// images is what a pull request into main runs when it may be an image bump (see
 // docs/box.md, "Automatic chart releases"); floors is what a cut and every pull request
 // run against the chart's two stated floors (docs/box.md, "A minimum box version").
 package main
@@ -54,8 +53,6 @@ func main() {
 		err = notesCmd(os.Args[2:])
 	case "images":
 		err = imagesCmd(os.Args[2:])
-	case "overlay":
-		err = overlayCmd(os.Args[2:])
 	case "bump":
 		err = bumpCmd(os.Args[2:])
 	case "floors":
@@ -73,7 +70,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: release decide | release notes <prev-ref> <new-ref> | release notes --all <ref> | release images <base> <head> | release overlay <ref> | release floors | release bump")
+	fmt.Fprintln(os.Stderr, "usage: release decide | release notes <prev-ref> <new-ref> | release notes --all <ref> | release images <base> <head> | release floors | release bump")
 	os.Exit(2)
 }
 
