@@ -10,6 +10,7 @@ import (
 	"github.com/swizzin/s5n/internal/jellyconf"
 	"github.com/swizzin/s5n/internal/jfaconf"
 	"github.com/swizzin/s5n/internal/netconf"
+	"github.com/swizzin/s5n/internal/nzbconf"
 	"github.com/swizzin/s5n/internal/nzhconf"
 	"github.com/swizzin/s5n/internal/qbtconf"
 	"github.com/swizzin/s5n/internal/rtconf"
@@ -28,6 +29,7 @@ var All = []seed.App{
 	jellyconf.App,
 	jfaconf.App,
 	netconf.App,
+	nzbconf.App,
 	nzhconf.App,
 	qbtconf.App,
 	rtconf.App,

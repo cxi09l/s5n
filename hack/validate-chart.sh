@@ -453,10 +453,10 @@ print("image: %s:%s@%s" % (v["repository"], v["tag"], v["digest"]))' "$1"
 # downloads on /data, the login empty, the authorized addresses box wrote, and one category per
 # Arr. Its readiness route is the JSON-RPC version a GET answers without a login.
 nzb=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in '- name: defaults' '- name: config' '- nzbget-config' \
-            '--main-dir=/config' '--dest-dir=/data/downloads' \
-            '--inter-dir=/data/downloads/incomplete' '--authorized-ip=10.244.0.0/16' \
-            '--category=movies' '--category=music' '--category=tv' \
+for want in '- name: defaults' '- name: seed' '- nzbget' \
+            '\"mainDir\":\"/config\"' '\"destDir\":\"/data/downloads\"' \
+            '\"interDir\":\"/data/downloads/incomplete\"' '\"authorizedIp\":[\"10.244.0.0/16\"]' \
+            '\"movies\"' '\"music\"' '\"tv\"' \
             '- name: NZBGET__PORT' 'path: /jsonrpc/version' \
             '"nzbget":{"url":"http://nzbget:6789"}' \
             "$(variant_image nzbget)"; do

@@ -166,6 +166,19 @@ trusted_proxies = []
 		},
 		garbageAccepted: "config.toml is the chart's whole file, rendered fresh on every start: there is no parser to refuse content, and every byte is replaced",
 	},
+	"nzbget": {
+		settings: map[string]any{
+			"authorizedIp": []string{"10.244.0.0/16"}, "mainDir": "/config",
+			"destDir": "/data/downloads", "interDir": "/data/downloads/incomplete",
+			"categories": []string{"movies", "tv"},
+		},
+		existing: map[string]string{
+			"nzbget.conf": "# Configuration file for NZBGet\nMainDir=/config\nDestDir=${MainDir}/completed\nWebDir=${AppDir}/webui\nControlPort=6789\nControlUsername=nzbget\nControlPassword=tegbzn6789\nArticleCache=500\nCategory1.Name=Movies\nCategory1.DestDir=\n",
+		},
+		keep: map[string][]string{"nzbget.conf": {"WebDir=${AppDir}/webui", "ArticleCache=500", "ControlPort=6789"}},
+		// An empty file is a template copy cut short: no WebDir, no web UI.
+		garbage: map[string]string{"nzbget.conf": ""},
+	},
 	"nzbhydra2": {
 		settings: map[string]any{"port": 5076, "basePath": "/nzbhydra2"},
 		existing: map[string]string{
