@@ -13,7 +13,7 @@ import (
 // runSeed is every app's config init container: s5n seed <app> --settings=<json>.
 func runSeed(args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("usage: s5n seed <app> --settings=<json> [--root=name=path]; apps: %s", strings.Join(seeders.Names(), ", "))
+		return fmt.Errorf("usage: s5n seed <app> --settings=<json> [--root=name=path] [--check]; apps: %s", strings.Join(seeders.Names(), ", "))
 	}
 	app, ok := seeders.Find(args[0])
 	if !ok {
@@ -30,11 +30,18 @@ func runSeed(args []string) error {
 		roots[name] = dir
 		return nil
 	})
+	check := fs.Bool("check", false, "decode and validate the settings, and write nothing")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if *settings == "" {
 		return fmt.Errorf("seed %s: --settings is required", app.Name)
+	}
+	if *check {
+		if _, err := app.Files([]byte(*settings)); err != nil {
+			return fmt.Errorf("%s: %w", app.Name, err)
+		}
+		return nil
 	}
 	return app.Run(roots, []byte(*settings), os.Stdout)
 }

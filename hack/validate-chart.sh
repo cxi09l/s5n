@@ -1620,3 +1620,67 @@ cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] 
 print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
 [ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
 echo "== dashboard: off by default; on, one pod serves the page and the API, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, and the attention record is an optional read-only mount"
+
+# Every config init container's settings are the chart's JSON, decoded strictly by the
+# app's seeder at pod start. s5n seed --check decodes each rendered container's settings,
+# with stand-in secrets: a template key the seeder does not know, a wrong type or a missing
+# required setting fails here rather than in the pod. A secret path anywhere in
+# the settings needs the keys mount, and every root the container names is one it mounts.
+# The release validates a copy of the chart with no Go tree beside it; that copy differs
+# from the tree only in s5n's image tag and digest, and the tree's chart job ran this.
+if [ ! -f go.mod ]; then
+  echo "== seed: not checked, no Go tree here (the release's chart copy)"
+  exit 0
+fi
+seed_bin=$(mktemp -d)
+trap 'rm -rf "$seed_bin"' EXIT
+go build -o "$seed_bin/s5n" ./cmd/s5n
+helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set gateway.host=box.example.com |
+  SEED_BIN="$seed_bin/s5n" SEED_TMP="$seed_bin" python3 -c '
+import json, os, subprocess, sys, yaml
+KEYS = "/etc/s5n/keys/"
+def strings(v):
+    if isinstance(v, str): yield v
+    elif isinstance(v, dict):
+        for x in v.values(): yield from strings(x)
+    elif isinstance(v, list):
+        for x in v: yield from strings(x)
+def swap(v, keys):
+    if isinstance(v, str) and v.startswith(KEYS):
+        p = os.path.join(keys, v[len(KEYS):].replace("/", "_"))
+        with open(p, "w") as f: f.write("Standin-Secret-0123456789abcdef\n")
+        return p
+    if isinstance(v, dict): return {k: swap(x, keys) for k, x in v.items()}
+    if isinstance(v, list): return [swap(x, keys) for x in v]
+    return v
+problems, seen = [], set()
+for doc in yaml.safe_load_all(sys.stdin):
+    if not doc or doc.get("kind") not in ("Deployment", "StatefulSet", "Job"): continue
+    name = doc["metadata"]["name"]
+    for c in doc["spec"]["template"]["spec"].get("initContainers") or []:
+        if c["name"] != "seed": continue
+        app, args = c["args"][1], c["args"][2:]
+        where = "%s (%s)" % (name, app)
+        seen.add(app)
+        settings = json.loads(next(a for a in args if a.startswith("--settings="))[len("--settings="):])
+        roots = dict(a[len("--root="):].split("=", 1) for a in args if a.startswith("--root="))
+        roots.setdefault("config", "/config")
+        mounts = {m["mountPath"] for m in c.get("volumeMounts") or []}
+        if any(s.startswith(KEYS) for s in strings(settings)) and KEYS.rstrip("/") not in mounts:
+            problems.append("%s: a setting names a key file, and the keys Secret is not mounted" % where)
+        for root, path in roots.items():
+            if path not in mounts:
+                problems.append("%s: root %s=%s is not a mount" % (where, root, path))
+        base = os.path.join(os.environ["SEED_TMP"], name)
+        keys = os.path.join(base, "keys"); os.makedirs(keys)
+        cmd = [os.environ["SEED_BIN"], "seed", app, "--check", "--settings=" + json.dumps(swap(settings, keys))]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode:
+            problems.append("%s: s5n seed refused the rendered settings: %s" % (where, r.stderr.strip()))
+if not seen:
+    problems.append("the all-apps render has no seed init container")
+if problems:
+    print("seed init containers:\n  " + "\n  ".join(problems)); sys.exit(1)
+print("== seed: %d apps decode their rendered settings, mount the keys they name and the roots they write" % len(seen))
+' || exit 1
