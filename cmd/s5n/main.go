@@ -13,7 +13,6 @@ import (
 
 	"github.com/swizzin/s5n/internal/atomicfile"
 	"github.com/swizzin/s5n/internal/nzbconf"
-	"github.com/swizzin/s5n/internal/qbtconf"
 	"github.com/swizzin/s5n/internal/rtconf"
 	"github.com/swizzin/s5n/internal/wiring"
 )
@@ -33,8 +32,6 @@ func main() {
 		err = runSeed(os.Args[2:])
 	case "wiring":
 		err = runWiring(os.Args[2:])
-	case "qbt-config":
-		err = runQbtConfig(os.Args[2:])
 	case "nzbget-config":
 		err = runNzbgetConfig(os.Args[2:])
 	case "rtorrent-config":
@@ -65,7 +62,6 @@ commands:
   seed             write the config files an app reads at start: s5n seed <app> --settings=<json>
   jfa-account      make the Jellyfin account jfa-go signs in as
   wiring           connect qBittorrent, the Arrs, Prowlarr, Plex and Tautulli, and prove /data
-  qbt-config       seed the qBittorrent WebUI username and password into qBittorrent.conf
   nzbget-config    seed NZBGet's download paths, login and authorized addresses into nzbget.conf
   rpc-filter       forward rTorrent's XML-RPC requests, allowing only the methods a profile's clients send
   rtorrent-config  seed the person's rc, the tuning preset and ruTorrent's config.local.php
@@ -117,87 +113,6 @@ func runWiring(args []string) error {
 	res, err := runner.Run(ctx)
 	fmt.Print(wiring.Summary(res))
 	return err
-}
-
-// runQbtConfig is the qBittorrent init container: it seals the WebUI credential
-// into the config file before the app starts, and seeds a tuning preset and a variant's
-// disk queue where the file has none. Re-running it is a no-op.
-func runQbtConfig(args []string) error {
-	fs := flag.NewFlagSet("qbt-config", flag.ExitOnError)
-	conf := fs.String("conf", "/config/qBittorrent/qBittorrent.conf", "path to qBittorrent.conf")
-	username := fs.String("username", "admin", "WebUI username")
-	passwordFile := fs.String("password-file", "", "file holding the WebUI password")
-	port := fs.Int("port", 8080, "WebUI port qBittorrent listens on")
-	diskQueueSize := fs.Int64("disk-queue-size", 0, "bytes of disk write queue to seed when the file has none (0: seed nothing)")
-	preset := fs.String("preset", "", "tuning preset to seed once where the file has none ("+strings.Join(qbtconf.Presets(), ", ")+"; empty: seed nothing)")
-	libtorrent := fs.String("libtorrent", "", "the build's libtorrent line, 1.2 or 2.1, which a preset's disk queue depends on (default: 2.1)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *passwordFile == "" {
-		return fmt.Errorf("--password-file is required")
-	}
-	password, err := wiring.ReadSecret(*passwordFile)
-	if err != nil {
-		return err
-	}
-
-	existing, err := os.ReadFile(*conf)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", *conf, err)
-	}
-	out, sealed, err := qbtconf.Seal(existing, *username, password, *port, loginBypassFromEnv())
-	if err != nil {
-		return err
-	}
-	out, presetSeeded, err := qbtconf.SeedPreset(out, *preset, *libtorrent)
-	if err != nil {
-		return err
-	}
-	out, seeded := qbtconf.Seed(out, *diskQueueSize)
-	if !sealed && !presetSeeded && !seeded {
-		fmt.Printf("qbt-config: %s already holds the configured WebUI credential\n", *conf)
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(*conf), 0o750); err != nil { //nolint:forbidigo // cmd/s5n runs in the pod as puid: --config is the app's own file
-		return fmt.Errorf("create %s: %w", filepath.Dir(*conf), err)
-	}
-	if err := atomicfile.Write(*conf, out, 0o600); err != nil {
-		return err
-	}
-	var parts []string
-	if sealed {
-		parts = append(parts, "the WebUI credential")
-	}
-	if presetSeeded {
-		parts = append(parts, "the "+*preset+" preset")
-	}
-	if seeded {
-		parts = append(parts, fmt.Sprintf("Session\\DiskQueueSize=%d", *diskQueueSize))
-	}
-	fmt.Printf("qbt-config: seeded %s into %s\n", strings.Join(parts, " and "), *conf)
-	return nil
-}
-
-// loginBypassEnv is the comma-separated subnet list the chart renders into the
-// qBittorrent init container; absent keeps internal/qbtconf's default.
-const loginBypassEnv = "S5N_QBT_AUTH_BYPASS"
-
-// loginBypassFromEnv splits the chart's list, dropping the blanks a joined list
-// may leave. Validation is qbtconf's, so a bad entry stops the init container
-// rather than reaching the file.
-func loginBypassFromEnv() []string {
-	raw := strings.TrimSpace(os.Getenv(loginBypassEnv))
-	if raw == "" {
-		return nil
-	}
-	var list []string
-	for _, part := range strings.Split(raw, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			list = append(list, part)
-		}
-	}
-	return list
 }
 
 // runRtorrentConfig seeds rTorrent's rc files and writes ruTorrent's config.local.php.

@@ -280,6 +280,26 @@ trusted_proxies = []
 		},
 		garbage: map[string]string{"config.xml": "<not-xml"},
 	},
+	"qbittorrent": {
+		settings: map[string]any{
+			"username": "admin", "port": 8080,
+			"preset": "1g", "libtorrent": "2.1",
+			"authBypass": []string{"10.42.0.0/15"},
+		},
+		secrets: map[string]string{"passwordFile": "qbt-pw-MARK"},
+		existing: map[string]string{
+			"qBittorrent/qBittorrent.conf": "[AutoRun]\nenabled=false\n\n[BitTorrent]\nSession\\DefaultSavePath=/data/downloads\nSession\\Port=31111\n\n[LegalNotice]\nAccepted=true\n\n[Meta]\nMigrationVersion=12\n\n[Preferences]\nConnection\\ResolvePeerCountries=true\n\n[WebUI]\nPort=8080\n",
+		},
+		keep: map[string][]string{
+			"qBittorrent/qBittorrent.conf": {
+				"[AutoRun]\nenabled=false",
+				"Session\\Port=31111",
+				"MigrationVersion=12",
+				"Connection\\ResolvePeerCountries=true",
+			},
+		},
+		garbageAccepted: "qBittorrent.conf is line-preserving INI: unreadable lines are kept as they are, and Seal, SeedPreset and Seed edit only their own keys",
+	},
 }
 
 func TestEverySeederHasAConformanceEntry(t *testing.T) {

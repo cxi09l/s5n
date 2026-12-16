@@ -186,7 +186,7 @@ echo "== default qBittorrent: the project's own build, with home-operations stil
 qbt_seed() { # qbt_seed <variant>: how many disk queue seeds that variant's init container carries
   helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml \
     --set apps.qbittorrent.image.variant="$1" |
-    awk '/name: webui-credentials/,/securityContext/' | grep -c -- '--disk-queue-size=536870912' || true
+    awk '/name: seed/,/securityContext/' | grep -cF -- '\"diskQueueSize\":536870912' || true
 }
 [ "$(qbt_seed lt2.1-10g)" = 1 ] ||
   { echo "the lt2.1-10g render does not seed a 512 MiB disk queue"; exit 1; }
@@ -197,26 +197,33 @@ done
 echo "== qBittorrent: the 10 Gbit libtorrent 2.1 variants seed a 512 MiB disk queue, no other does"
 
 # A preset replaces that seed and names the libtorrent line its disk queue depends on. No
-# preset adds no argument at all, and a name outside the three is refused by the schema.
-qbt_args() { # qbt_args [helm args...]: the qbt-config arguments the init container carries
+# preset adds none of the three settings, and a name outside the three is refused by the schema.
+qbt_args() { # qbt_args [helm args...]: the qbt seed's preset, libtorrent and diskQueueSize settings
   helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml "$@" |
-    awk '/name: webui-credentials/,/securityContext/' | grep -E -- '--(preset|libtorrent|disk-queue-size)=' |
-    tr -d ' "' | tr '\n' ' ' || true
+    awk '/name: seed/,/securityContext/' |
+    python3 -c 'import json, sys, yaml
+line = next((l.strip() for l in sys.stdin if "--settings=" in l), None)
+if line is None:
+    sys.exit("the qBittorrent render carries no seed settings")
+item = yaml.safe_load(line)[0]
+settings = json.loads(item[len("--settings="):])
+print(" ".join("%s=%s" % (k, settings[k]) for k in ("preset", "libtorrent", "diskQueueSize") if k in settings))
+'
 }
 qbt_preset() { # qbt_preset <want> [helm args...]
   local want="$1" got
   shift
   got=$(qbt_args "$@")
-  [ "$got" = "$want" ] || { echo "qBittorrent's preset arguments with '$*' are '${got}', want '${want}'"; exit 1; }
+  [ "$got" = "$want" ] || { echo "qBittorrent's preset settings with '$*' are '${got}', want '${want}'"; exit 1; }
 }
 qbt_preset ''
 for line in default:2.1 lt2.1:2.1 lt2.1-10g:2.1 home-operations:2.1 lt1.2:1.2 lt1.2-10g:1.2; do
   for preset in light 1g 10g+; do
-    qbt_preset "---preset=${preset} ---libtorrent=${line##*:} " \
+    qbt_preset "preset=${preset} libtorrent=${line##*:}" \
       --set "apps.qbittorrent.image.variant=${line%%:*}" --set-string "apps.qbittorrent.preset=${preset}"
   done
 done
-qbt_preset '---preset=10g+ ---libtorrent=1.2 ' \
+qbt_preset 'preset=10g+ libtorrent=1.2' \
   --set apps.qbittorrent.image.tag=5.3.1-lt1.2-10g --set-string apps.qbittorrent.preset=10g+
 helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml \
   --set-string apps.qbittorrent.preset=20g >/dev/null 2>&1 &&
