@@ -467,13 +467,16 @@ func TestADroppedStreamReconnectsWithBackoff(t *testing.T) {
 // are refused.
 func TestARotatedTokenIsReadAgain(t *testing.T) {
 	var f *fakeAPI
+	// Once: every watch after the rotation ends at once and the watcher reconnects, so a
+	// write per watch kept writing the file until the test's cleanup removed its directory.
+	var rotate sync.Once
 	f = newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("watch") != "1" {
 			writeList(t, w, "9", sliceItem("sonarr", "sonarr-a", true))
 			return
 		}
 		// The kubelet rotated the projected token while the watch was open.
-		f.setToken(t, "second")
+		rotate.Do(func() { f.setToken(t, "second") })
 	})
 	hub, w := watcherFor(t, f, time.Second, serviceConfig(t, "sonarr"))
 	ctx, cancel := context.WithCancel(context.Background())
