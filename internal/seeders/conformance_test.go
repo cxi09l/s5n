@@ -110,6 +110,38 @@ sonarr:
 		},
 		garbage: map[string]string{"Jackett/ServerConfig.json": "{not json"},
 	},
+	"jellyfin": {
+		settings: map[string]any{"knownProxies": []string{"10.244.0.0/16"}},
+		existing: map[string]string{
+			"config/network.xml": `<?xml version="1.0" encoding="utf-8"?>
+<NetworkConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <BaseUrl />
+  <EnableHttps>false</EnableHttps>
+  <InternalHttpPort>8096</InternalHttpPort>
+  <EnableRemoteAccess>true</EnableRemoteAccess>
+  <LocalNetworkSubnets />
+  <LocalNetworkAddresses>
+    <string>127.0.0.1</string>
+  </LocalNetworkAddresses>
+  <KnownProxies>
+    <string>10.244.9.9/32</string>
+  </KnownProxies>
+  <IgnoreVirtualInterfaces>true</IgnoreVirtualInterfaces>
+  <VirtualInterfaceNames>
+    <string>veth</string>
+  </VirtualInterfaceNames>
+</NetworkConfiguration>
+`,
+		},
+		keep: map[string][]string{
+			"config/network.xml": {
+				"<EnableRemoteAccess>true</EnableRemoteAccess>",
+				"<InternalHttpPort>8096</InternalHttpPort>",
+				"<string>veth</string>",
+			},
+		},
+		garbage: map[string]string{"config/network.xml": "<html>hello</html>"},
+	},
 	"netronome": {
 		settings: map[string]any{"port": 7575, "baseUrl": "/netronome", "database": "/config/netronome.db"},
 		existing: map[string]string{

@@ -1662,7 +1662,7 @@ esac
 # network.xml, and a trap does not run on SIGKILL: an OOM kill, an eviction or a reboot
 # leaves the value. The next start never runs the wizard again, so the app would bind
 # loopback, unreachable and never Ready, for good. The pod is put in that state and
-# restarted here, and the chart's network-config container must put the element back.
+# restarted here, and the chart's seed container must put the element back.
 jf_net=/srv/s5n/config/jellyfin/config/network.xml
 jf_before=$($K -n "$NS" get pod jellyfin-0 -o jsonpath='{.metadata.uid}')
 docker exec "${CLUSTER}-control-plane" bash -c '
@@ -1705,12 +1705,12 @@ fi
 jf_wiz_again=$($K -n "$NS" logs jellyfin-0 -c startup-wizard 2>/dev/null || true)
 grep -q 'startup wizard: already complete' <<<"$jf_wiz_again" ||
   { echo "the restarted pod did not skip a complete wizard"; fail=1; }
-jf_net_exit=$($K -n "$NS" get pod jellyfin-0 -o jsonpath='{.status.initContainerStatuses[?(@.name=="network-config")].state.terminated.exitCode}' || true)
-jf_net_log=$($K -n "$NS" logs jellyfin-0 -c network-config 2>/dev/null || true)
-echo "network-config on the restart: exit ${jf_net_exit}, $(grep -m1 'jellyfin-config:' <<<"$jf_net_log" || true)"
-[ "$jf_net_exit" = 0 ] || { echo "network-config did not succeed on the restart (${jf_net_exit}): the bind address is not cleared"; fail=1; }
-grep -q 'binds every interface' <<<"$jf_net_log" ||
-  { echo "network-config did not clear the bind address on the restart"; fail=1; }
+jf_net_exit=$($K -n "$NS" get pod jellyfin-0 -o jsonpath='{.status.initContainerStatuses[?(@.name=="seed")].state.terminated.exitCode}' || true)
+jf_net_log=$($K -n "$NS" logs jellyfin-0 -c seed 2>/dev/null || true)
+echo "seed on the restart: exit ${jf_net_exit}, $(grep -m1 'jellyfin:' <<<"$jf_net_log" || true)"
+[ "$jf_net_exit" = 0 ] || { echo "seed did not succeed on the restart (${jf_net_exit}): the bind address is not cleared"; fail=1; }
+grep -q 'jellyfin: wrote config/network.xml' <<<"$jf_net_log" ||
+  { echo "seed did not clear the bind address on the restart"; fail=1; }
 jf_live_net=$(docker exec "${CLUSTER}-control-plane" grep -o '<LocalNetworkAddresses[^>]*>' "$jf_net" | head -1 || true)
 echo "network.xml after the restart: ${jf_live_net}"
 case "$jf_live_net" in

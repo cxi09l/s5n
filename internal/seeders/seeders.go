@@ -7,6 +7,7 @@ import (
 	"github.com/swizzin/s5n/internal/bazconf"
 	"github.com/swizzin/s5n/internal/delconf"
 	"github.com/swizzin/s5n/internal/jackconf"
+	"github.com/swizzin/s5n/internal/jellyconf"
 	"github.com/swizzin/s5n/internal/netconf"
 	"github.com/swizzin/s5n/internal/seed"
 	"github.com/swizzin/s5n/internal/trconf"
@@ -18,6 +19,7 @@ var All = []seed.App{
 	bazconf.App,
 	delconf.App,
 	jackconf.App,
+	jellyconf.App,
 	netconf.App,
 	trconf.App,
 	ttlconf.App,

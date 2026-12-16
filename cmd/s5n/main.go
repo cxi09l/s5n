@@ -14,7 +14,6 @@ import (
 
 	"github.com/swizzin/s5n/internal/apps"
 	"github.com/swizzin/s5n/internal/atomicfile"
-	"github.com/swizzin/s5n/internal/jellyconf"
 	"github.com/swizzin/s5n/internal/jfaconf"
 	"github.com/swizzin/s5n/internal/nzbconf"
 	"github.com/swizzin/s5n/internal/nzhconf"
@@ -44,8 +43,6 @@ func main() {
 		err = runSabnzbdConfig(os.Args[2:])
 	case "nzbget-config":
 		err = runNzbgetConfig(os.Args[2:])
-	case "jellyfin-config":
-		err = runJellyfinConfig(os.Args[2:])
 	case "jfa-config":
 		err = runJfaConfig(os.Args[2:])
 	case "syncthing-config":
@@ -82,7 +79,6 @@ commands:
   qbt-config       seed the qBittorrent WebUI username and password into qBittorrent.conf
   sabnzbd-config   seed SABnzbd's URL base, download paths and API key into sabnzbd.ini
   nzbget-config    seed NZBGet's download paths, login and authorized addresses into nzbget.conf
-  jellyfin-config  set the interfaces Jellyfin binds and the proxies it trusts in config/network.xml
   jfa-config       make the Jellyfin account jfa-go signs in as, and seed its config.ini
   syncthing-config write the listen addresses, GUI address and folder default into config.xml
   nzbhydra2-config write the port, URL base, own login and update check into nzbhydra.yml
@@ -217,39 +213,6 @@ func loginBypassFromEnv() []string {
 		}
 	}
 	return list
-}
-
-// runJellyfinConfig writes network.xml before Jellyfin reads its bind list and
-// trusted proxies once (internal/jellyconf). The bind list is always empty (every
-// interface), so an app outside its pod stays reachable.
-func runJellyfinConfig(args []string) error {
-	fs := flag.NewFlagSet("jellyfin-config", flag.ExitOnError)
-	conf := fs.String("conf", "/config/config/network.xml", "path to Jellyfin's config/network.xml")
-	var proxies stringList
-	fs.Var(&proxies, "known-proxy", "an address or subnet whose X-Forwarded-For Jellyfin honours (repeatable)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	existing, err := os.ReadFile(*conf)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", *conf, err)
-	}
-	out, changed, err := jellyconf.Ensure(existing, proxies)
-	if err != nil {
-		return fmt.Errorf("%s: %w", *conf, err)
-	}
-	if !changed {
-		fmt.Printf("jellyfin-config: %s already binds every interface and trusts %s\n", *conf, trustList(proxies))
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(*conf), 0o750); err != nil { //nolint:forbidigo // cmd/s5n runs in the pod as puid: --config is the app's own file
-		return fmt.Errorf("create %s: %w", filepath.Dir(*conf), err)
-	}
-	if err := atomicfile.Write(*conf, out, 0o600); err != nil {
-		return err
-	}
-	fmt.Printf("jellyfin-config: %s binds every interface and trusts %s\n", *conf, trustList(proxies))
-	return nil
 }
 
 // runJfaConfig is the jfa-go init container: it makes the Jellyfin administrator
@@ -510,15 +473,6 @@ func runNzbhydra2Config(args []string) error {
 	}
 	fmt.Printf("nzbhydra2-config: wrote %s (port %d, URL base %q, own login off, update check off)\n", *conf, *port, *basePath)
 	return nil
-}
-
-// trustList renders the proxy list the file now holds: the app reads an empty
-// element as "honour no X-Forwarded-For at all", which is worth saying out loud.
-func trustList(proxies stringList) string {
-	if len(proxies) == 0 {
-		return "no proxy (X-Forwarded-For ignored)"
-	}
-	return strings.Join(proxies, ", ")
 }
 
 // stringList is a flag that may be given more than once, in order.

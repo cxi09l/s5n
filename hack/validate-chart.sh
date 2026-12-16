@@ -1070,8 +1070,8 @@ grep -q 'name: startup-wizard' <<<"$jf" ||
 grep -q '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses>' <<<"$jf" ||
   { echo "the wizard's server is not bound to loopback: a pod-network peer could reach the open wizard"; exit 1; }
 jf_inits=$(awk '/^      initContainers:/{f=1; next} /^      containers:/{f=0} f && /^        - name: /{print $3}' <<<"$jf")
-[ "$jf_inits" = "$(printf 'startup-wizard\nnetwork-config')" ] ||
-  { echo "jellyfin's init containers are '$(tr '\n' ' ' <<<"$jf_inits")': the wizard runs first and network-config, which owns the bind address, runs last"; exit 1; }
+[ "$jf_inits" = "$(printf 'startup-wizard\nseed')" ] ||
+  { echo "jellyfin's init containers are '$(tr '\n' ' ' <<<"$jf_inits")': the wizard runs first and seed, which owns the bind address, runs last"; exit 1; }
 if grep -q 'value: /Startup' <<<"$jf_render" || grep -q 'value: /Library/VirtualFolders' <<<"$jf_render"; then
   echo "an HTTPRoute rule names a Jellyfin first-run prefix: the window is closed in the pod, not at the edge"
   exit 1
@@ -1088,13 +1088,11 @@ jf_noproxy_render=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catal
   --set-json 'apps.jellyfin.knownProxies=[]')
 jf_noproxy=$(awk 'BEGIN{RS="\n---\n"} /kind: StatefulSet/ && /\n  name: jellyfin\n/ {print; exit}' <<<"$jf_noproxy_render")
 [ -n "$jf_noproxy" ] || { echo "the render with no knownProxies has no jellyfin StatefulSet"; exit 1; }
-grep -q 'name: network-config' <<<"$jf_noproxy" ||
-  { echo "a box with no knownProxies renders no network-config container: nothing would clear the bind address"; exit 1; }
-if grep -q -- '--known-proxy=' <<<"$jf_noproxy"; then
-  echo "a box with no knownProxies renders a --known-proxy flag"
-  exit 1
-fi
-echo "== jellyfin: the wizard runs in an init container on loopback, network-config owns the bind address after it, the app container never sees its password"
+grep -q 'name: seed' <<<"$jf_noproxy" ||
+  { echo "a box with no knownProxies renders no seed container: nothing would clear the bind address"; exit 1; }
+grep -qF '\"knownProxies\":[]' <<<"$jf_noproxy" ||
+  { echo "a box with no knownProxies does not render an empty knownProxies list"; exit 1; }
+echo "== jellyfin: the wizard runs in an init container on loopback, seed owns the bind address after it, the app container never sees its password"
 
 # Netronome's configuration is one config.toml the chart owns, written by an init container as the
 # app's user: a ConfigMap's mount point on the config claim is created root's, and a migrated tree

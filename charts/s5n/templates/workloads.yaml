@@ -635,7 +635,7 @@ spec:
                case-sensitive and ASP.NET's routing is not. So the app's own image runs against the
                same /config first, bound to 127.0.0.1, completes the wizard and stops that server with
                SIGTERM so jellyfin.db and its WAL are flushed. A pod is not Ready while an init
-               container runs, so nothing outside ever reaches an open wizard. network-config below
+               container runs, so nothing outside ever reaches an open wizard. seed below
                clears the loopback on every start, because a trap does not run on SIGKILL. */}}
         - name: startup-wizard
           image: {{ include "s5n.image" (dict "root" $root "app" $inst.app "path" (printf "apps.%s.image" $inst.app) "image" $cfg.image) }}
@@ -675,7 +675,7 @@ spec:
               # The server this container starts is bound to the loopback: it is
               # the only server that may answer with the wizard open, and nothing
               # outside this pod can reach a loopback. The file is left that way;
-              # network-config, next, clears it on every start.
+              # seed, next, clears it on every start.
               if [ -f "$net" ]; then
                 if grep -q '<LocalNetworkAddresses>' "$net"; then
                   sed -i 's|<LocalNetworkAddresses>.*</LocalNetworkAddresses>|<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses>|' "$net"
@@ -776,21 +776,7 @@ spec:
                the NetworkPolicy is the gate. KnownProxies is written even when the box names none:
                empty makes Jellyfin ignore X-Forwarded-For, and an earlier list must not survive in
                the app's own saves. Every other byte is left alone (internal/jellyconf). */}}
-        - name: network-config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - jellyfin-config
-            - --conf=/config/config/network.xml
-            {{- range $cfg.knownProxies }}
-            - --known-proxy={{ . }}
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "jellyfin" "settings" (dict "knownProxies" ($cfg.knownProxies | default list))) | nindent 8 }}
         {{- else if eq $inst.app "emby" }}
         {{- /* The first-run wizard, closed before the server the Gateway reaches ever starts: until
                it completes, /emby/Startup answers anyone and names the administrator. The app's own
