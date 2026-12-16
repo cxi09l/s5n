@@ -229,6 +229,27 @@ trusted_proxies = []
 		keep:            map[string][]string{"config.ini": {"http_port = 8181", "[Monitoring]\nmonitoring_interval = 60"}},
 		garbageAccepted: "config.ini is line-preserving INI: an unreadable line is the app's to judge, and the sealed keys are appended to their sections",
 	},
+	"jfa-go": {
+		settings: map[string]any{
+			"urlBase": "/jfa-go", "port": 8056,
+			"publicUrl":      "https://box.example.com/jfa-go",
+			"jellyfinServer": "http://jellyfin:8096",
+			"jellyfinPublic": "https://jellyfin.box.example.com",
+			"jellyfinUser":   "s5n",
+		},
+		secrets: map[string]string{"jellyfinPasswordFile": "jellyfin-pw-MARK"},
+		existing: map[string]string{
+			"config.ini": "[ui]\n; The subfolder jfa-go is reached at.\nurl_base = /jfa\nport = 9999\ntheme = Jellyfin (Dark)\nhelp_message = Ask me on IRC.\n\n[jellyfin]\nserver = http://jellyfin.local:8096\npublic_server = https://media.example.com:443\nusername = admin\npassword = hunter2\ntype = jellyfin\n\n[email]\nenabled = true\nsmtp_host = mail.example.com\n",
+		},
+		keep: map[string][]string{
+			"config.ini": {
+				"theme = Jellyfin (Dark)", "help_message = Ask me on IRC.",
+				"enabled = true", "smtp_host = mail.example.com",
+				"; The subfolder jfa-go is reached at.",
+			},
+		},
+		garbageAccepted: "config.ini is gopkg.in/ini.v1's line-preserving INI: an unreadable line is the app's to judge, and the sealed keys are appended to their sections",
+	},
 	"sabnzbd": {
 		settings: map[string]any{
 			"urlBase": "/sabnzbd", "completeDir": "/data/downloads",

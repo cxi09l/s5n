@@ -1024,20 +1024,11 @@ spec:
                Job is a post-install hook, which Helm runs only once the release is
                ready: an app that waited for it would keep the release unready
                (internal/jfaconf). */}}
-        - name: config
+        - name: jfa-account
           image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
           imagePullPolicy: IfNotPresent
           args:
-            - jfa-config
-            - --conf=/config/config.ini
-            - --port={{ $cfg.port }}
-            - --url-base={{ $urlBase }}
-            {{- with $root.Values.gateway.host }}
-            {{- /* Invite links are built from jfa_url, and the invite page's continue
-                   button points at the Jellyfin host (catalog.yaml's `exposure: host`). */}}
-            - --public-url={{ printf "https://%s%s" . $urlBase }}
-            - --jellyfin-public-url={{ printf "https://jellyfin.%s" . }}
-            {{- end }}
+            - jfa-account
             - --jellyfin-url={{ printf "http://jellyfin:%v" $root.Values.apps.jellyfin.port }}
             - --jellyfin-user={{ include "s5n.wiringAccount" $root }}
             - --jellyfin-password-file=/etc/s5n/keys/jellyfin-box-password
@@ -1052,6 +1043,17 @@ spec:
             - name: keys
               mountPath: /etc/s5n/keys
               readOnly: true
+        {{- $settings := dict "port" $cfg.port "urlBase" $urlBase
+              "jellyfinServer" (printf "http://jellyfin:%v" $root.Values.apps.jellyfin.port)
+              "jellyfinUser" (include "s5n.wiringAccount" $root)
+              "jellyfinPasswordFile" "/etc/s5n/keys/jellyfin-box-password" }}
+        {{- with $root.Values.gateway.host }}
+        {{- /* Invite links are built from jfa_url, and the invite page's continue
+               button points at the Jellyfin host (catalog.yaml's `exposure: host`). */}}
+        {{- $_ := set $settings "publicUrl" (printf "https://%s%s" . $urlBase) }}
+        {{- $_ := set $settings "jellyfinPublic" (printf "https://jellyfin.%s" .) }}
+        {{- end }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "jfa-go" "settings" $settings) | nindent 8 }}
         {{- end }}
         {{- end }}
         {{- if $cwInit }}

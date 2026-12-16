@@ -10,11 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/swizzin/s5n/internal/apps"
 	"github.com/swizzin/s5n/internal/atomicfile"
-	"github.com/swizzin/s5n/internal/jfaconf"
 	"github.com/swizzin/s5n/internal/nzbconf"
 	"github.com/swizzin/s5n/internal/qbtconf"
 	"github.com/swizzin/s5n/internal/rtconf"
@@ -30,6 +27,8 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "jfa-account":
+		err = runJfaAccount(os.Args[2:])
 	case "seed":
 		err = runSeed(os.Args[2:])
 	case "wiring":
@@ -38,8 +37,6 @@ func main() {
 		err = runQbtConfig(os.Args[2:])
 	case "nzbget-config":
 		err = runNzbgetConfig(os.Args[2:])
-	case "jfa-config":
-		err = runJfaConfig(os.Args[2:])
 	case "rtorrent-config":
 		err = runRtorrentConfig(os.Args[2:])
 	case "wait-login":
@@ -66,10 +63,10 @@ func usage() {
 
 commands:
   seed             write the config files an app reads at start: s5n seed <app> --settings=<json>
+  jfa-account      make the Jellyfin account jfa-go signs in as
   wiring           connect qBittorrent, the Arrs, Prowlarr, Plex and Tautulli, and prove /data
   qbt-config       seed the qBittorrent WebUI username and password into qBittorrent.conf
   nzbget-config    seed NZBGet's download paths, login and authorized addresses into nzbget.conf
-  jfa-config       make the Jellyfin account jfa-go signs in as, and seed its config.ini
   rpc-filter       forward rTorrent's XML-RPC requests, allowing only the methods a profile's clients send
   rtorrent-config  seed the person's rc, the tuning preset and ruTorrent's config.local.php
   wait-login       wait until the box's login answers its discovery document before an app starts
@@ -201,84 +198,6 @@ func loginBypassFromEnv() []string {
 		}
 	}
 	return list
-}
-
-// runJfaConfig is the jfa-go init container: it makes the Jellyfin administrator
-// jfa-go creates users with, then writes the config.ini that names it. The account
-// comes first because the app exits when its Jellyfin sign-in is refused, and the
-// account is the wiring Job's, which runs only after this pod is ready
-// (internal/jfaconf).
-func runJfaConfig(args []string) error {
-	fs := flag.NewFlagSet("jfa-config", flag.ExitOnError)
-	conf := fs.String("conf", "/config/config.ini", "path to jfa-go's config.ini")
-	port := fs.Int("port", 8056, "the port the app listens on")
-	urlBase := fs.String("url-base", "/jfa-go", "the URL prefix the app is served under")
-	publicURL := fs.String("public-url", "", "the URL a person opens, which invite links are built from")
-	jellyfinURL := fs.String("jellyfin-url", "", "Jellyfin's in-cluster address")
-	jellyfinPublicURL := fs.String("jellyfin-public-url", "", "Jellyfin's address in a browser")
-	user := fs.String("jellyfin-user", "s5n", "the Jellyfin administrator jfa-go signs in as")
-	passwordFile := fs.String("jellyfin-password-file", "", "file holding that administrator's password")
-	person := fs.String("person-user", "", "Jellyfin's first account, an administrator the box's wizard made")
-	personFile := fs.String("person-password-file", "", "file holding that account's password")
-	timeout := fs.Duration("timeout", 10*time.Minute, "how long to wait for Jellyfin and its administrator")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *jellyfinURL == "" || *passwordFile == "" || *personFile == "" || *person == "" {
-		return fmt.Errorf("--jellyfin-url, --jellyfin-password-file, --person-user and --person-password-file are required")
-	}
-	password, err := wiring.ReadSecret(*passwordFile)
-	if err != nil {
-		return err
-	}
-	personPassword, err := wiring.ReadSecret(*personFile)
-	if err != nil {
-		return err
-	}
-	settings := jfaconf.Settings{
-		URLBase:          *urlBase,
-		Port:             *port,
-		PublicURL:        *publicURL,
-		JellyfinServer:   *jellyfinURL,
-		JellyfinPublic:   *jellyfinPublicURL,
-		JellyfinUser:     *user,
-		JellyfinPassword: password,
-	}
-	if err := settings.Validate(); err != nil {
-		return err
-	}
-	jf := apps.NewJellyfin(*jellyfinURL)
-	account := jfaconf.Account{User: *user, Password: password, PersonUser: *person, PersonPassword: personPassword}
-	deadline := time.Now().Add(*timeout)
-	for {
-		change, err := jfaconf.EnsureAccount(context.Background(), jf, account)
-		if err == nil {
-			fmt.Printf("jfa-config: Jellyfin account %q %s\n", *user, change)
-			break
-		}
-		if time.Now().After(deadline) {
-			return err
-		}
-		fmt.Printf("jfa-config: waiting for Jellyfin: %v\n", err)
-		time.Sleep(5 * time.Second)
-	}
-	existing, err := os.ReadFile(*conf)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", *conf, err)
-	}
-	out, changes := jfaconf.Seal(existing, settings)
-	if len(changes) == 0 {
-		fmt.Printf("jfa-config: %s already holds the chart's settings\n", *conf)
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(*conf), 0o750); err != nil { //nolint:forbidigo // cmd/s5n runs in the pod as puid: --conf is the app's own file
-		return fmt.Errorf("create %s: %w", filepath.Dir(*conf), err)
-	}
-	if err := atomicfile.Write(*conf, out, 0o600); err != nil {
-		return err
-	}
-	fmt.Printf("jfa-config: %s serves at %s on %d and signs in to %s\n", *conf, *urlBase, *port, *jellyfinURL)
-	return nil
 }
 
 // runRtorrentConfig seeds rTorrent's rc files and writes ruTorrent's config.local.php.
