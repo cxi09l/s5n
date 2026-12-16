@@ -146,3 +146,49 @@ func TestSecretHidesItsValue(t *testing.T) {
 		t.Fatalf("an empty path is no secret: %v %v", empty.Set(), err)
 	}
 }
+
+func TestCopyFromSeedsOnceFromAnotherRoot(t *testing.T) {
+	conf, srv := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(srv, "conf"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srv, "conf", "plugins.ini"), []byte("[default]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	roots := Roots{Config: conf, "srv": srv}
+	f := File{Name: "users/liara/plugins.ini", Mode: 0o640, Once: true, CopyFrom: &Source{Root: "srv", Name: "conf/plugins.ini"}}
+	if _, err := run(t, roots, f); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(conf, "users", "liara", "plugins.ini")
+	if b, _ := os.ReadFile(dest); string(b) != "[default]\n" {
+		t.Fatalf("got %q", b)
+	}
+	if err := os.WriteFile(dest, []byte("mine\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, roots, f); err != nil || !strings.Contains(out, "unchanged") {
+		t.Fatalf("out %q err %v", out, err)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "mine\n" {
+		t.Fatalf("a person's copy was replaced: %q", b)
+	}
+}
+
+func TestCopyFromRefusesALinkedSource(t *testing.T) {
+	conf, srv, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(srv, "plugins.ini")); err != nil {
+		t.Fatal(err)
+	}
+	f := File{Name: "plugins.ini", Mode: 0o640, Once: true, CopyFrom: &Source{Root: "srv", Name: "plugins.ini"}}
+	if _, err := run(t, Roots{Config: conf, "srv": srv}, f); err == nil {
+		t.Fatal("a linked source was copied")
+	}
+	bad := File{Name: "p", Mode: 0o640, CopyFrom: &Source{Root: "srv", Name: "plugins.ini"}}
+	if _, err := run(t, Roots{Config: conf, "srv": srv}, bad); err == nil {
+		t.Fatal("a copy without Once was accepted")
+	}
+}

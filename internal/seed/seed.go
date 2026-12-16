@@ -44,9 +44,17 @@ type File struct {
 	// is the person's now (an rc file, a tuning preset).
 	Once bool
 	// Seal returns the bytes the file must hold given the bytes it holds (nil when it
-	// does not exist) and whether they differ. Unchanged means out is existing. It may
-	// read (an image's default file), never write.
+	// does not exist) and whether they differ. Unchanged means out is existing.
 	Seal func(existing []byte) (out []byte, changed bool, err error)
+	// CopyFrom seeds the file, once, with another file's bytes (an image's default),
+	// read through its root as carefully as any other: set it with Once and no Seal.
+	CopyFrom *Source
+}
+
+// Source is a file under a root that another file is seeded from.
+type Source struct {
+	Root string
+	Name string
 }
 
 func (f File) root() string {
@@ -123,21 +131,34 @@ func Run(app string, roots Roots, files []File, w io.Writer) error {
 			r.Close()
 		}
 	}()
+	rootOf := func(name string) (*os.Root, error) {
+		if name == "" {
+			name = Config
+		}
+		if r, ok := open[name]; ok {
+			return r, nil
+		}
+		dir, given := roots[name]
+		if !given {
+			return nil, fmt.Errorf("no %s root given", name)
+		}
+		r, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		open[name] = r
+		return r, nil
+	}
 
 	var writes []staged
 	var unchanged []string
 	for _, f := range files {
-		root, ok := open[f.root()]
-		if !ok {
-			dir, given := roots[f.root()]
-			if !given {
-				return fmt.Errorf("%s: %s: no %s root given; nothing written", app, f.label(), f.root())
-			}
-			var err error
-			if root, err = os.OpenRoot(dir); err != nil {
-				return fmt.Errorf("%s: %w; nothing written", app, err)
-			}
-			open[f.root()] = root
+		root, err := rootOf(f.Root)
+		if err == nil && f.CopyFrom != nil {
+			err = copyFrom(&f, rootOf)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %s: %w; nothing written", app, f.label(), err)
 		}
 		s, changed, err := stage(root, f)
 		if err != nil {
@@ -162,6 +183,37 @@ func Run(app string, roots Roots, files []File, w io.Writer) error {
 	}
 	for _, name := range unchanged {
 		fmt.Fprintf(w, "%s: %s unchanged\n", app, name)
+	}
+	return nil
+}
+
+// copyFrom gives f the seal that copies its source. The source is read only when f is
+// seeded, so an image without the default fails only a run that needs it.
+func copyFrom(f *File, rootOf func(string) (*os.Root, error)) error {
+	if f.Seal != nil || !f.Once || f.Dir {
+		return errors.New("a copied file is seeded once and has no seal of its own")
+	}
+	src, err := rootOf(f.CopyFrom.Root)
+	if err != nil {
+		return err
+	}
+	name := f.CopyFrom.Name
+	f.Seal = func([]byte) ([]byte, bool, error) {
+		if !fs.ValidPath(name) {
+			return nil, false, fmt.Errorf("source %s is not a path under its root", name)
+		}
+		info, err := src.Lstat(name)
+		if err != nil {
+			return nil, false, fmt.Errorf("source: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, false, fmt.Errorf("source %s is not a regular file", name)
+		}
+		b, err := src.ReadFile(name)
+		if err != nil {
+			return nil, false, fmt.Errorf("source: %w", err)
+		}
+		return b, true, nil
 	}
 	return nil
 }

@@ -606,7 +606,9 @@ seccompProfile:
        as one JSON object (internal/seeders). Settings are inline, so a changed setting is a
        changed pod spec and the app rolls. A secret is a setting naming a file under
        /etc/s5n/keys, and the keys volume is mounted exactly when one does.
-       dict: root, inst (the instance), app (the seeder's name), settings, mounts (optional). */}}
+       dict: root, inst (the instance), app (the seeder's name), settings, and optional roots
+       (name: path, a mount besides /config a file lives under; each also needs its mount in
+       mounts) and mounts (extra volumeMounts). */}}
 {{- define "s5n.seed" -}}
 {{- $keys := false }}
 {{- range $k, $v := .settings }}
@@ -619,6 +621,9 @@ seccompProfile:
     - seed
     - {{ .app }}
     - {{ printf "--settings=%s" (toJson .settings) | quote }}
+    {{- range $name, $path := .roots }}
+    - {{ printf "--root=%s=%s" $name $path | quote }}
+    {{- end }}
   securityContext:
     {{- include "s5n.containerSecurity" .root | nindent 4 }}
   volumeMounts:
