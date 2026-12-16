@@ -4,6 +4,7 @@
 package seeders
 
 import (
+	"github.com/swizzin/s5n/internal/bazconf"
 	"github.com/swizzin/s5n/internal/delconf"
 	"github.com/swizzin/s5n/internal/seed"
 	"github.com/swizzin/s5n/internal/ttlconf"
@@ -11,6 +12,7 @@ import (
 
 // All is every seeder, by name.
 var All = []seed.App{
+	bazconf.App,
 	delconf.App,
 	ttlconf.App,
 }

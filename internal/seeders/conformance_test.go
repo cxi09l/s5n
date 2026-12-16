@@ -33,6 +33,35 @@ type conformance struct {
 }
 
 var table = map[string]conformance{
+	"bazarr": {
+		settings: map[string]any{"baseUrl": "/bazarr"},
+		secrets:  map[string]string{"apiKeyFile": "bazarr-key-MARK"},
+		existing: map[string]string{
+			"config/config.yaml": `---
+auth:
+  apikey: someone-elses-key
+  password: ''
+  type: null
+  username: ''
+general:
+  base_url: /
+  branch: master
+  instance_name: Bazarr
+  port: 6767
+sonarr:
+  apikey: something
+  base_url: /
+  ip: 127.0.0.1
+  port: 8989
+`,
+		},
+		keep: map[string][]string{
+			"config/config.yaml": {"instance_name: Bazarr", "ip: 127.0.0.1", "branch: master"},
+		},
+		garbage: map[string]string{
+			"config/config.yaml": "general:\n  base_url: /bazarr\n---\nsonarr:\n  ip: 127.0.0.1\n",
+		},
+	},
 	"deluge": {
 		settings: map[string]any{
 			"base": "/deluge", "port": 8112, "peerPort": 51413,

@@ -576,23 +576,7 @@ spec:
         {{- /* Bazarr mints its own API key and reads its base_url when it registers its blueprints,
                so both are sealed into its settings file before it reads it. It rewrites that file
                from memory on every start and save, so this runs before each one (internal/bazconf). */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - bazarr-config
-            - --conf=/config/config/config.yaml
-            - --api-key-file={{ printf "/etc/s5n/keys/%s-apikey" $inst.name }}
-            - --base-url={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "bazarr" "settings" (dict "apiKeyFile" (printf "/etc/s5n/keys/%s-apikey" $inst.name) "baseUrl" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "qui" }}
         {{- /* qui mints an API key only for a signed-in session, so an unattended install needs an
                account it owns (docs/box.md). Created when missing and set to the Secret's password

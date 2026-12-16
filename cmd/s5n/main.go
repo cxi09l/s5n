@@ -14,7 +14,6 @@ import (
 
 	"github.com/swizzin/s5n/internal/apps"
 	"github.com/swizzin/s5n/internal/atomicfile"
-	"github.com/swizzin/s5n/internal/bazconf"
 	"github.com/swizzin/s5n/internal/jackconf"
 	"github.com/swizzin/s5n/internal/jellyconf"
 	"github.com/swizzin/s5n/internal/jfaconf"
@@ -44,8 +43,6 @@ func main() {
 		err = runWiring(os.Args[2:])
 	case "qbt-config":
 		err = runQbtConfig(os.Args[2:])
-	case "bazarr-config":
-		err = runBazarrConfig(os.Args[2:])
 	case "sabnzbd-config":
 		err = runSabnzbdConfig(os.Args[2:])
 	case "nzbget-config":
@@ -92,7 +89,6 @@ commands:
   seed             write the config files an app reads at start: s5n seed <app> --settings=<json>
   wiring           connect qBittorrent, the Arrs, Prowlarr, Plex and Tautulli, and prove /data
   qbt-config       seed the qBittorrent WebUI username and password into qBittorrent.conf
-  bazarr-config    seed Bazarr's api key and URL base into config/config.yaml
   sabnzbd-config   seed SABnzbd's URL base, download paths and API key into sabnzbd.ini
   nzbget-config    seed NZBGet's download paths, login and authorized addresses into nzbget.conf
   jellyfin-config  set the interfaces Jellyfin binds and the proxies it trusts in config/network.xml
@@ -659,47 +655,6 @@ func (s *stringList) Set(v string) error {
 		return fmt.Errorf("an empty value")
 	}
 	*s = append(*s, v)
-	return nil
-}
-
-// runBazarrConfig seals the API key and URL prefix into config.yaml before Bazarr
-// reads them; neither can be set through the API. Bazarr rewrites the file from
-// memory, which holds these keys, so they survive.
-func runBazarrConfig(args []string) error {
-	fs := flag.NewFlagSet("bazarr-config", flag.ExitOnError)
-	conf := fs.String("conf", "/config/config/config.yaml", "path to Bazarr's config/config.yaml")
-	apiKeyFile := fs.String("api-key-file", "", "file holding the API key to seed")
-	baseURL := fs.String("base-url", "/bazarr", "the URL prefix the app is served under, e.g. /bazarr")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *apiKeyFile == "" {
-		return fmt.Errorf("--api-key-file is required")
-	}
-	apiKey, err := wiring.ReadSecret(*apiKeyFile)
-	if err != nil {
-		return err
-	}
-
-	existing, err := os.ReadFile(*conf)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", *conf, err)
-	}
-	out, changed, err := bazconf.Seal(existing, apiKey, *baseURL)
-	if err != nil {
-		return fmt.Errorf("%s: %w", *conf, err)
-	}
-	if !changed {
-		fmt.Printf("bazarr-config: %s already holds the sealed settings\n", *conf)
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(*conf), 0o750); err != nil { //nolint:forbidigo // cmd/s5n runs in the pod as puid: --config is the app's own file
-		return fmt.Errorf("create %s: %w", filepath.Dir(*conf), err)
-	}
-	if err := atomicfile.Write(*conf, out, 0o600); err != nil {
-		return err
-	}
-	fmt.Printf("bazarr-config: sealed %s (auth.apikey, general.base_url %s)\n", *conf, *baseURL)
 	return nil
 }
 
