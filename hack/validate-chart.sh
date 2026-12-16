@@ -388,18 +388,51 @@ if problems:
 PY
 echo "== bazarr half pair: one side wired, the other absent from the Job's config"
 
-# SABnzbd's two 403 traps are settings in a file: url_base mounts its API, and
-# X-Forwarded-For through the Gateway carries the person's address, which SAB calls external
-# and refuses. The render must carry both, the minted key and the download paths.
+# SABnzbd's 403 traps: url_base mounts its API, and forwarded headers through the Gateway
+# are refused when verify_xff_header is off, so the route strips them. The render must carry
+# the sealed settings, the minted key and the download paths.
 sab=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
 for want in '- sabnzbd-config' '--url-base=/sabnzbd'             '--complete-dir=/data/downloads' '--download-dir=/data/downloads/incomplete'             '--api-key-file=/etc/s5n/keys/sabnzbd-apikey'             '- name: SABNZBD__API_KEY' '- name: SABNZBD__HOST_WHITELIST_ENTRIES'             'sabnzbd-apikey:' '"sabnzbd":{"apiKeyFile":"/etc/s5n/keys/sabnzbd-apikey"'             'path: /sabnzbd/api?mode=version&output=json'; do
   grep -qF -- "$want" <<<"$sab" || { echo "the sabnzbd render has no ${want}"; exit 1; }
 done
+printf '%s' "$sab" | python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+routes = {d["metadata"]["name"]: d for d in docs if d["kind"] == "HTTPRoute"}
+problems = []
+sab = routes.get("sabnzbd")
+if sab is None:
+    problems.append("no sabnzbd HTTPRoute")
+else:
+    reaching = [r for r in sab["spec"]["rules"] if r.get("backendRefs")]
+    if not reaching:
+        problems.append("sabnzbd has no rule reaching its backend")
+    for rule in reaching:
+        removed = set()
+        for f in rule.get("filters") or []:
+            if f.get("type") == "RequestHeaderModifier":
+                removed.update((f.get("requestHeaderModifier") or {}).get("remove") or [])
+        for h in ("X-Forwarded-For", "Forwarded"):
+            if h not in removed:
+                problems.append("sabnzbd rule %r does not remove %s" % (rule.get("matches"), h))
+peer = routes.get("nzbget")
+if peer is None:
+    problems.append("no nzbget HTTPRoute to compare")
+else:
+    for rule in peer["spec"]["rules"]:
+        for f in rule.get("filters") or []:
+            removed = (f.get("requestHeaderModifier") or {}).get("remove") or []
+            for h in ("X-Forwarded-For", "Forwarded"):
+                if h in removed:
+                    problems.append("nzbget removes %s: only SABnzbd strips forwarded headers" % h)
+if problems:
+    print("; ".join(problems)); sys.exit(1)
+' || exit 1
 if helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml | grep -ci 'sabnzbd' >/dev/null; then
   echo "the default render mentions sabnzbd: an opt-in app must render nothing when it is off"
   exit 1
 fi
-echo "== sabnzbd render: sealed settings and key, host whitelist, readiness; nothing when off"
+echo "== sabnzbd render: sealed settings and key, host whitelist, readiness, stripped forwarded headers; nothing when off"
 
 # The image an app's default variant pins, as the render prints it: a render check names the pin
 # from variants.yaml rather than restating it, so an image bump does not fail the check.

@@ -3356,8 +3356,8 @@ print(d["sonarr"]["ip"], d["radarr"]["ip"], d["general"]["use_sonarr"], d["gener
     { echo "Bazarr is not pointed at this release's own Sonarr and Radarr: ${pair}"; fail=1; }
 
   # SABnzbd's page behind the session and its API with the sealed key. The 200s prove
-  # both 403 switches: the Host is in the image's own whitelist, and verify_xff_header
-  # off stops the Gateway's X-Forwarded-For reading as external. Its root answers a 303
+  # both 403 switches: the Host is in the image's own whitelist, and the route strips the
+  # X-Forwarded-For and Forwarded headers SABnzbd refuses. Its root answers a 303
   # to its wizard until a news server is configured, so the check follows it.
   sab_code=$(curl -sSL -o "$WORK/sabnzbd-authed.html" -w '%{http_code}' \
     -b "$JAR" --resolve "${DOMAIN}:443:${gw_addr}" --cacert "$WORK/pebble-root.pem" \
