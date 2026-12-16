@@ -161,7 +161,7 @@ func TestURLBasesMatchTheTemplates(t *testing.T) {
 			}
 			// NZBHydra2's prefix is its own main.urlBase, sealed in nzbhydra.yml
 			// before every start.
-			if app == "nzbhydra2" && !strings.Contains(workloads, `- --base-path={{ $urlBase }}`) {
+			if app == "nzbhydra2" && !strings.Contains(workloads, `"app" "nzbhydra2" "settings" (dict "port" $cfg.port "basePath" $urlBase)`) {
 				t.Error("nzbhydra2: the chart gives it /<instance>, and its init container is not told the base path")
 			}
 		case "/srv/":

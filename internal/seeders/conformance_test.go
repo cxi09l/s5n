@@ -166,6 +166,15 @@ trusted_proxies = []
 		},
 		garbageAccepted: "config.toml is the chart's whole file, rendered fresh on every start: there is no parser to refuse content, and every byte is replaced",
 	},
+	"nzbhydra2": {
+		settings: map[string]any{"port": 5076, "basePath": "/nzbhydra2"},
+		existing: map[string]string{
+			"nzbhydra.yml": "---\nauth:\n    authType: \"FORM\"\nindexers:\n    -   apiKey: \"{OBF}2sBpQBXulFmc8c4kQTLQHw==\"\n        name: \"Mock1\"\nmain:\n    port: 8081\n    updateCheckEnabled: true\n    urlBase: \"/old\"\n",
+		},
+		keep: map[string][]string{"nzbhydra.yml": {`        name: "Mock1"`, `{OBF}2sBpQBXulFmc8c4kQTLQHw==`}},
+		// An empty file is what a copy cut short leaves: the app's whole config is missing.
+		garbage: map[string]string{"nzbhydra.yml": "\n"},
+	},
 	"transmission": {
 		settings: map[string]any{
 			"port": 9091, "rpcUrl": "/transmission/", "peerPort": 30000, "downloadDir": "/data/downloads",

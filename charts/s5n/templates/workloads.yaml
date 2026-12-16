@@ -1042,20 +1042,7 @@ spec:
             - name: config
               mountPath: /config
               subPath: {{ $inst.name }}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - nzbhydra2-config
-            - --conf=/config/nzbhydra.yml
-            - --port={{ $cfg.port }}
-            - --base-path={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "nzbhydra2" "settings" (dict "port" $cfg.port "basePath" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "jfa-go" }}
         {{- /* jfa-go signs in to Jellyfin at startup and exits when that is refused
                (main.go:454-456 at v0.6.0), so the account and the file both come before
