@@ -1203,9 +1203,10 @@ dl_off=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.y
   --set apps.deluge.thinClient.enabled=false)
 dl_no_autobrr=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml \
   --set apps.autobrr.enabled=false)
-for want in 'name: deluge-daemon' 'nodePort: 30084' '--thin-client' \
+# The init container's settings are one JSON object, rendered as a quoted YAML string.
+for want in 'name: deluge-daemon' 'nodePort: 30084' '\"thinClient\":true' \
             '/etc/s5n/keys/deluge-thin-client-password' 'deluge-thin-client-password' \
-            '--thin-user=' '--autobrr' '/etc/s5n/keys/deluge-autobrr-password'; do
+            '\"thinUser\":' '\"autobrr\":true' '/etc/s5n/keys/deluge-autobrr-password'; do
   grep -qF -- "$want" <<<"$dl_on" || { echo "the deluge render with the thin client on has no ${want}"; exit 1; }
 done
 # The peer Service is the app's on either switch, on the granted port, both protocols.
@@ -1216,16 +1217,16 @@ if grep -qF 'name: deluge-daemon' <<<"$dl_off"; then
   echo "the deluge render with the thin client off still exposes the daemon's port"
   exit 1
 fi
-for want in 'deluge-thin-client-password' '--thin-client'; do
+for want in 'deluge-thin-client-password' '\"thinClient\":true'; do
   if grep -qF -- "$want" <<<"$dl_off"; then
     echo "the deluge render with the thin client off still names ${want}"
     exit 1
   fi
 done
-grep -qF -- '--thin-user=' <<<"$dl_off" ||
+grep -qF -- '\"thinUser\":' <<<"$dl_off" ||
   { echo "the deluge render with the thin client off does not name the account any more: a line it left would stay in auth"; exit 1; }
 # autobrr's account is autobrr's: neither it nor its password renders when autobrr is off.
-for want in '--autobrr' '/etc/s5n/keys/deluge-autobrr-password'; do
+for want in '\"autobrr\":true' '/etc/s5n/keys/deluge-autobrr-password'; do
   if grep -qF -- "$want" <<<"$dl_no_autobrr"; then
     echo "the deluge render with autobrr off still names ${want}"
     exit 1

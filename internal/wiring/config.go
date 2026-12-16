@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/swizzin/s5n/internal/apps"
+	"github.com/swizzin/s5n/internal/seed"
 )
 
 // The field names the component blocks share: both the JSON key the chart writes
@@ -146,7 +147,7 @@ type PlexConfig struct {
 	URL string `json:"url"`
 }
 
-// TautulliConfig points at Tautulli. APIKeyFile is seeded by the tautulli-config
+// TautulliConfig points at Tautulli. APIKeyFile is seeded by the tautulli seed
 // init container, because the Job has no mount into Tautulli's /config.
 //
 // PlexTokenFile is the optional Plex server token the PMS link uses: absent means
@@ -628,18 +629,8 @@ func requireFields(component string, fields map[string]string) error {
 	return nil
 }
 
-// ReadSecret reads a secret file, tolerating one trailing newline.
-func ReadSecret(path string) (string, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read secret %s: %w", path, err)
-	}
-	s := strings.TrimRight(string(b), "\r\n")
-	if s == "" {
-		return "", fmt.Errorf("secret %s is empty", path)
-	}
-	return s, nil
-}
+// ReadSecret reads a secret file, tolerating one trailing newline (seed.ReadSecret).
+func ReadSecret(path string) (string, error) { return seed.ReadSecret(path) }
 
 // ReadOptionalSecret reads a secret file that may legitimately be absent.
 //

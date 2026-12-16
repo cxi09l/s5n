@@ -601,3 +601,36 @@ seccompProfile:
 {{- range .Values.networkPolicy.apiServerCIDRs }}{{ $api = append $api . }}{{ end }}
 {{- toJson $api -}}
 {{- end -}}
+
+{{- /* s5n.seed is an app's config init container: `s5n seed <app>` with the chart's settings
+       as one JSON object (internal/seeders). Settings are inline, so a changed setting is a
+       changed pod spec and the app rolls. A secret is a setting naming a file under
+       /etc/s5n/keys, and the keys volume is mounted exactly when one does.
+       dict: root, inst (the instance), app (the seeder's name), settings, mounts (optional). */}}
+{{- define "s5n.seed" -}}
+{{- $keys := false }}
+{{- range $k, $v := .settings }}
+{{- if and (kindIs "string" $v) (hasPrefix "/etc/s5n/keys/" $v) }}{{ $keys = true }}{{ end }}
+{{- end }}
+- name: seed
+  image: {{ include "s5n.image" (dict "root" .root "app" "s5n" "path" "wiring.image" "image" .root.Values.wiring.image) }}
+  imagePullPolicy: IfNotPresent
+  args:
+    - seed
+    - {{ .app }}
+    - {{ printf "--settings=%s" (toJson .settings) | quote }}
+  securityContext:
+    {{- include "s5n.containerSecurity" .root | nindent 4 }}
+  volumeMounts:
+    - name: config
+      mountPath: /config
+      subPath: {{ .inst.name }}
+    {{- if $keys }}
+    - name: keys
+      mountPath: /etc/s5n/keys
+      readOnly: true
+    {{- end }}
+    {{- with .mounts }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

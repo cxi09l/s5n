@@ -139,7 +139,7 @@ func TestURLBasesMatchTheTemplates(t *testing.T) {
 			// Tautulli's base is its own http_root, which the init container
 			// seals on every start: it is a file setting, not an environment
 			// variable, and the route keeps the prefix instead of stripping it.
-			if app == "tautulli" && !strings.Contains(workloads, "--http-root={{ $urlBase }}") {
+			if app == "tautulli" && !strings.Contains(workloads, `"httpRoot" $urlBase`) {
 				t.Error("tautulli: the chart gives it /<instance>, and the init container does not seal http_root to it")
 			}
 			// FileBrowser Quantum's prefix is its http.baseURL, in the ConfigMap

@@ -26,7 +26,6 @@ import (
 	"github.com/swizzin/s5n/internal/sabconf"
 	"github.com/swizzin/s5n/internal/stconf"
 	"github.com/swizzin/s5n/internal/trconf"
-	"github.com/swizzin/s5n/internal/ttlconf"
 	"github.com/swizzin/s5n/internal/wiring"
 )
 
@@ -39,12 +38,12 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "seed":
+		err = runSeed(os.Args[2:])
 	case "wiring":
 		err = runWiring(os.Args[2:])
 	case "qbt-config":
 		err = runQbtConfig(os.Args[2:])
-	case "tautulli-config":
-		err = runTautulliConfig(os.Args[2:])
 	case "bazarr-config":
 		err = runBazarrConfig(os.Args[2:])
 	case "sabnzbd-config":
@@ -67,8 +66,6 @@ func main() {
 		err = runTransmissionConfig(os.Args[2:])
 	case "rtorrent-config":
 		err = runRtorrentConfig(os.Args[2:])
-	case "deluge-config":
-		err = runDelugeConfig(os.Args[2:])
 	case "wait-login":
 		err = runWaitLogin(os.Args[2:])
 	case "rpc-filter":
@@ -92,9 +89,9 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: s5n <command> [flags]
 
 commands:
+  seed             write the config files an app reads at start: s5n seed <app> --settings=<json>
   wiring           connect qBittorrent, the Arrs, Prowlarr, Plex and Tautulli, and prove /data
   qbt-config       seed the qBittorrent WebUI username and password into qBittorrent.conf
-  tautulli-config  seed Tautulli's api_key into config.ini
   bazarr-config    seed Bazarr's api key and URL base into config/config.yaml
   sabnzbd-config   seed SABnzbd's URL base, download paths and API key into sabnzbd.ini
   nzbget-config    seed NZBGet's download paths, login and authorized addresses into nzbget.conf
@@ -107,7 +104,6 @@ commands:
   transmission-config write the RPC prefix, peer port and download paths into settings.json
   rpc-filter       forward rTorrent's XML-RPC requests, allowing only the methods a profile's clients send
   rtorrent-config  seed the person's rc, the tuning preset and ruTorrent's config.local.php
-  deluge-config    write the web prefix and login, the daemon's account and the download paths into Deluge's config
   wait-login       wait until the box's login answers its discovery document before an app starts
   probe            dial an address and report whether it opened, or listen on a port, for box's network proofs
   api              serve the dashboard's read-only API: the app list, who signed in, and each app's status
@@ -237,44 +233,6 @@ func loginBypassFromEnv() []string {
 		}
 	}
 	return list
-}
-
-// runTautulliConfig seals config.ini before the first start: seeding the API key
-// is how the wiring Job authenticates, since it cannot read one back. The URL
-// root and login are re-sealed every start (internal/ttlconf).
-func runTautulliConfig(args []string) error {
-	fs := flag.NewFlagSet("tautulli-config", flag.ExitOnError)
-	conf := fs.String("conf", "/config/config.ini", "path to Tautulli's config.ini")
-	apiKeyFile := fs.String("api-key-file", "", "file holding the api_key to seed")
-	httpRoot := fs.String("http-root", "/tautulli", "the URL prefix the app is served under, e.g. /tautulli")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *apiKeyFile == "" {
-		return fmt.Errorf("--api-key-file is required")
-	}
-	apiKey, err := wiring.ReadSecret(*apiKeyFile)
-	if err != nil {
-		return err
-	}
-
-	existing, err := os.ReadFile(*conf)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", *conf, err)
-	}
-	out, changed := ttlconf.Seal(existing, apiKey, *httpRoot)
-	if !changed {
-		fmt.Printf("tautulli-config: %s already holds the sealed settings\n", *conf)
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(*conf), 0o750); err != nil { //nolint:forbidigo // cmd/s5n runs in the pod as puid: --config is the app's own file
-		return fmt.Errorf("create %s: %w", filepath.Dir(*conf), err)
-	}
-	if err := atomicfile.Write(*conf, out, 0o600); err != nil {
-		return err
-	}
-	fmt.Printf("tautulli-config: sealed %s (api_key, http_root %s, its own login off)\n", *conf, *httpRoot)
-	return nil
 }
 
 // runJellyfinConfig writes network.xml before Jellyfin reads its bind list and

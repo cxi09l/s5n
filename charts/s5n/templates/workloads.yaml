@@ -331,54 +331,32 @@ spec:
                person to press Connect (apps/deluge/README.md, "A first start"). This writes
                both files before either starts, with the login skip, the route's prefix, the
                peer port and the data claim's downloads. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - deluge-config
-            - --config-dir=/config
-            - --base={{ $urlBase }}
-            - --port={{ $cfg.port }}
-            - --peer-port={{ $torrentPort }}
-            - --download-dir=/data/downloads
-            - --torrentfiles-dir=/config/torrentfiles
-            - --web-password-file=/etc/s5n/keys/deluge-web-password
-            - --daemon-password-file=/etc/s5n/keys/deluge-daemon-password
-            {{- /* The desktop client's account is named after the box login on every
-                   start, so a release that turned the switch off loses it; the port
-                   itself is the Service's on either switch. */}}
-            - --thin-user={{ required "login: Deluge's thin client account is named after the box login; box writes it into the release values" $root.Values.login }}
-            {{- if $cfg.thinClient.enabled }}
-            - --thin-client
-            - --thin-password-file=/etc/s5n/keys/deluge-thin-client-password
-            {{- end }}
-            {{- if and $root.Values.apps.autobrr $root.Values.apps.autobrr.enabled }}
-            {{- /* autobrr's Deluge downloader dials the daemon's own RPC port with this
-                   account, which is NORMAL: adding a torrent and setting a label need no
-                   more. */}}
-            - --autobrr
-            - --autobrr-password-file=/etc/s5n/keys/deluge-autobrr-password
-            {{- end }}
-            {{- with $cfg.preset }}
-            - {{ printf "--preset=%s" . | quote }}
-            - --libtorrent={{ include "s5n.delugeLibtorrent" (dict "root" $root "image" $cfg.image) }}
-            {{- end }}
-            {{- with $root.Values.apps.qbittorrent }}
-            {{- with .authBypass }}
-          env:
-            - name: S5N_DELUGE_AUTH_BYPASS
-              value: {{ join "," . | quote }}
-            {{- end }}
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- $settings := dict "base" $urlBase "port" $cfg.port "peerPort" $torrentPort
+              "downloadDir" "/data/downloads" "torrentFilesDir" "/config/torrentfiles"
+              "webPasswordFile" "/etc/s5n/keys/deluge-web-password"
+              "daemonPasswordFile" "/etc/s5n/keys/deluge-daemon-password" }}
+        {{- /* The desktop client's account is named after the box login on every start, so a
+               release that turned the switch off loses it; the port itself is the Service's on
+               either switch. */}}
+        {{- $_ := set $settings "thinUser" (required "login: Deluge's thin client account is named after the box login; box writes it into the release values" $root.Values.login) }}
+        {{- if $cfg.thinClient.enabled }}
+        {{- $_ := set $settings "thinClient" true }}
+        {{- $_ := set $settings "thinPasswordFile" "/etc/s5n/keys/deluge-thin-client-password" }}
+        {{- end }}
+        {{- if and $root.Values.apps.autobrr $root.Values.apps.autobrr.enabled }}
+        {{- /* autobrr's Deluge downloader dials the daemon's own RPC port with this account,
+               which is NORMAL: adding a torrent and setting a label need no more. */}}
+        {{- $_ := set $settings "autobrr" true }}
+        {{- $_ := set $settings "autobrrPasswordFile" "/etc/s5n/keys/deluge-autobrr-password" }}
+        {{- end }}
+        {{- with $cfg.preset }}
+        {{- $_ := set $settings "preset" . }}
+        {{- $_ := set $settings "libtorrent" (include "s5n.delugeLibtorrent" (dict "root" $root "image" $cfg.image)) }}
+        {{- end }}
+        {{- with $root.Values.apps.qbittorrent }}{{ with .authBypass }}
+        {{- $_ := set $settings "authBypass" . }}
+        {{- end }}{{ end }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "deluge" "settings" $settings) | nindent 8 }}
         {{- end }}
         {{- if eq $inst.app "transmission" }}
         {{- /* Transmission reads settings.json at start, and the keys box owns are the ones
@@ -591,25 +569,9 @@ spec:
               mountPath: /etc/s5n/keys
               readOnly: true
         {{- else if eq $inst.app "tautulli" }}
-        - name: api-credentials
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - tautulli-config
-            - --conf=/config/config.ini
-            - --api-key-file=/etc/s5n/keys/tautulli-apikey
-            {{- /* The prefix the route keeps: the app builds its redirects from it, so the value and the
-                   route are one decision (rewritePath is false for this app in values.yaml). */}}
-            - --http-root={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- /* httpRoot is the prefix the route keeps: the app builds its redirects from it, so the
+               value and the route are one decision (rewritePath is false for this app in values.yaml). */}}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "tautulli" "settings" (dict "apiKeyFile" "/etc/s5n/keys/tautulli-apikey" "httpRoot" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "bazarr" }}
         {{- /* Bazarr mints its own API key and reads its base_url when it registers its blueprints,
                so both are sealed into its settings file before it reads it. It rewrites that file
