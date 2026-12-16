@@ -243,6 +243,22 @@ trusted_proxies = []
 		},
 		garbage: map[string]string{"sabnzbd.ini": "not json"},
 	},
+	"syncthing": {
+		settings: map[string]any{"guiPort": 8384, "syncPort": 32437, "folder": "/data/sync"},
+		existing: map[string]string{
+			"config.xml": `<configuration version="52">
+    <device id="AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH" name="box"></device>
+    <gui enabled="false"><address>127.0.0.1:8384</address><apikey>keepthiskey</apikey></gui>
+    <options><listenAddress>default</listenAddress><relaysEnabled>true</relaysEnabled><localAnnounceEnabled>true</localAnnounceEnabled><natEnabled>true</natEnabled><startBrowser>true</startBrowser></options>
+    <defaults><folder id="" label="" path="" type="sendreceive"></folder></defaults>
+</configuration>
+`,
+		},
+		keep: map[string][]string{
+			"config.xml": {`id="AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH"`, `<apikey>keepthiskey</apikey>`, `<relaysEnabled>true</relaysEnabled>`},
+		},
+		garbage: map[string]string{"config.xml": "<not-xml"},
+	},
 }
 
 func TestEverySeederHasAConformanceEntry(t *testing.T) {

@@ -1420,7 +1420,7 @@ if grep -qF 'name: syncthing-sync' <<<"$closed_sync"; then
   echo "apps.syncthing.sync.enabled=false still renders syncthing-sync"
   exit 1
 fi
-grep -qF -- '--sync-port=30081' <<<"$closed_sync" ||
+grep -qF -- '\"syncPort\":30081' <<<"$closed_sync" ||
   { echo "apps.syncthing.sync.enabled=false took the sync port the app listens on"; exit 1; }
 echo "== apps.<app>.<block>.enabled: a closed granted port renders no node Service, keeps the app's own port and the release's ClusterIP path; peer and sync ports start open, Deluge's daemon port closed"
 

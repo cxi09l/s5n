@@ -973,26 +973,13 @@ spec:
         {{- /* Syncthing's listen addresses, announce and NAT switches and its GUI address are
                config.xml elements with no flag, so this writes those and nothing else before the
                app reads the file (internal/stconf). The GUI gets no account: only the edge's login. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - syncthing-config
-            - --conf=/config/config.xml
-            - --gui-port={{ $cfg.port }}
-            - --sync-port={{ $syncPort }}
-            {{- /* The data contract's directory for this app. The wiring Job's data step walks
-                   Arr instances, and Syncthing has none, so the step that runs for every start
-                   makes it. */}}
-            - --folder=/data/sync
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: data
-              mountPath: /data
+        {{- /* The data contract's directory for this app. The wiring Job's data step walks
+               Arr instances, and Syncthing has none, so the step that runs for every start
+               makes it. */}}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "syncthing"
+              "settings" (dict "guiPort" $cfg.port "syncPort" $syncPort "folder" "/data/sync")
+              "roots" (dict "srv" "/data")
+              "mounts" (list (dict "name" "data" "mountPath" "/data"))) | nindent 8 }}
         {{- else if eq $inst.app "netronome" }}
         {{- /* The chart owns its config.toml, and only `generate-config` and `update` write it:
                every setting a person changes in its UI is a database row. An init container
