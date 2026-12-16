@@ -38,7 +38,7 @@ func files(in Input) ([]seed.File, error) {
 			},
 		},
 		{
-			Root: "srv",
+			Root: "data",
 			Name: strings.TrimPrefix(in.Folder, dataRoot+"/"),
 			Dir:  true,
 			Mode: 0o755,

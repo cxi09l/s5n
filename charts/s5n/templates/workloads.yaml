@@ -951,7 +951,7 @@ spec:
                makes it. */}}
         {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "syncthing"
               "settings" (dict "guiPort" $cfg.port "syncPort" $syncPort "folder" "/data/sync")
-              "roots" (dict "srv" "/data")
+              "roots" (dict "data" "/data")
               "mounts" (list (dict "name" "data" "mountPath" "/data"))) | nindent 8 }}
         {{- else if eq $inst.app "netronome" }}
         {{- /* The chart owns its config.toml, and only `generate-config` and `update` write it:

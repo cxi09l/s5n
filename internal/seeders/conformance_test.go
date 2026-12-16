@@ -301,8 +301,10 @@ trusted_proxies = []
 		garbageAccepted: "qBittorrent.conf is line-preserving INI: unreadable lines are kept as they are, and Seal, SeedPreset and Seed edit only their own keys",
 	},
 	"rtorrent": {
-		settings: map[string]any{"preset": "1g"},
+		settings: map[string]any{"preset": "1g", "login": "liara"},
 		existing: map[string]string{
+			// The image's default, copied once into the login's own plugins.ini.
+			"srv:conf/plugins.ini":      "[default]\nenabled = user-defined\n",
 			"rtorrent.rc":               "# mine\nthrottle.max_peers.normal.set = 42\n",
 			"rtorrent.preset.rc":        "# box preset light: seeded once, then yours to edit.\nthrottle.max_peers.normal.set = 7\n",
 			"srv:conf/config.local.php": "<?php\n// old\n",
@@ -339,7 +341,9 @@ type subject struct {
 	declared    map[string]fs.FileMode
 	once        map[string]bool
 	imageWrites map[string]bool
-	files       int
+	// rootNames is every root the app's files name, its copy sources' roots included.
+	rootNames []string
+	files     int
 }
 
 func TestConformance(t *testing.T) {
@@ -369,6 +373,12 @@ func TestConformance(t *testing.T) {
 				if f.Existing {
 					s.imageWrites[label(f)] = true
 				}
+				// A copy's source is the image's, there before the seeder runs.
+				if f.CopyFrom != nil {
+					s.imageWrites[label(seed.File{Root: f.CopyFrom.Root, Name: f.CopyFrom.Name})] = true
+					s.rootNames = appendRoot(s.rootNames, f.CopyFrom.Root)
+				}
+				s.rootNames = appendRoot(s.rootNames, f.Root)
 			}
 			s.files = len(files)
 			for _, c := range checks {
@@ -536,11 +546,11 @@ func pathOf(dir, label string) string {
 	return filepath.Join(dir, root, filepath.FromSlash(name))
 }
 
-// roots gives every root a seeder may name its directory under dir, created.
-func roots(t *testing.T, dir string) seed.Roots {
+// roots gives each root the app names its own directory under dir, created.
+func roots(t *testing.T, dir string, names []string) seed.Roots {
 	t.Helper()
 	r := seed.Roots{}
-	for _, name := range []string{seed.Config, "srv"} {
+	for _, name := range appendRoot(names, seed.Config) {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(p, 0o750); err != nil {
 			t.Fatal(err)
@@ -548,6 +558,18 @@ func roots(t *testing.T, dir string) seed.Roots {
 		r[name] = p
 	}
 	return r
+}
+
+func appendRoot(names []string, name string) []string {
+	if name == "" {
+		name = seed.Config
+	}
+	for _, n := range names {
+		if n == name {
+			return names
+		}
+	}
+	return append(names, name)
 }
 
 // json renders the entry's settings with each secret written to a file.
@@ -575,22 +597,22 @@ func (c conformance) json(t *testing.T, extra map[string]any) []byte {
 	return b
 }
 
-func (c conformance) run(t *testing.T, name, dir string, settings []byte) string {
+func (c subject) run(t *testing.T, name, dir string, settings []byte) string {
 	t.Helper()
 	app, _ := Find(name)
 	var out bytes.Buffer
-	if err := app.Run(roots(t, dir), settings, &out); err != nil {
+	if err := app.Run(roots(t, dir, c.rootNames), settings, &out); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	c.noSecret(t, out.String())
 	return out.String()
 }
 
-func (c conformance) runErr(t *testing.T, name, dir string, settings []byte) error {
+func (c subject) runErr(t *testing.T, name, dir string, settings []byte) error {
 	t.Helper()
 	app, _ := Find(name)
 	var out bytes.Buffer
-	err := app.Run(roots(t, dir), settings, &out)
+	err := app.Run(roots(t, dir, c.rootNames), settings, &out)
 	c.noSecret(t, out.String())
 	return err
 }

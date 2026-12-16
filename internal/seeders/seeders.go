@@ -20,21 +20,21 @@ import (
 	"github.com/swizzin/s5n/internal/ttlconf"
 )
 
-// All is every seeder, by name.
+// All is every seeder, in order of the app's name.
 var All = []seed.App{
 	bazconf.App,
 	delconf.App,
 	jackconf.App,
 	jellyconf.App,
+	jfaconf.App,
 	netconf.App,
 	nzhconf.App,
-	trconf.App,
-	jfaconf.App,
-	sabconf.App,
-	stconf.App,
 	qbtconf.App,
 	rtconf.App,
+	sabconf.App,
+	stconf.App,
 	ttlconf.App,
+	trconf.App,
 }
 
 // Find returns the seeder called name.

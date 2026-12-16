@@ -37,7 +37,7 @@ func runSeed(t *testing.T, dir string, extra map[string]any) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return App.Run(seed.Roots{seed.Config: conf, "srv": data}, raw, io.Discard)
+	return App.Run(seed.Roots{seed.Config: conf, "data": data}, raw, io.Discard)
 }
 
 func TestSeedWritesTheSettingsAndMakesTheFolder(t *testing.T) {
