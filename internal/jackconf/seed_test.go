@@ -1,18 +1,39 @@
-package main
+package jackconf
 
-// jackettconfig_test.go drives the Jackett init container: the chart owns the port,
-// the URL base, the listen bind, the update switch and the empty dashboard password,
-// so a pod start writes them over whatever the claim held (a migrated source's file
+// seed_test.go drives Jackett's init container: the chart owns the port, the URL
+// base, the listen bind, the update switch and the empty dashboard password, so a
+// pod start writes them over whatever the claim held (a migrated source's file
 // included), leaves the app's API key and indexers alone, and a second start writes
 // nothing.
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/swizzin/s5n/internal/seed"
 )
+
+func runSeed(t *testing.T, dir string, extra map[string]any) error {
+	t.Helper()
+	conf := filepath.Join(dir, "config")
+	if err := os.MkdirAll(conf, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{"port": 9117, "basePath": "/jackett"}
+	for k, v := range extra {
+		settings[k] = v
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return App.Run(seed.Roots{seed.Config: conf}, raw, io.Discard)
+}
 
 // The file the app leaves behind: the keys the operator owns, among the chart's.
 const jackettConfig = `{
@@ -30,16 +51,16 @@ const jackettConfig = `{
 }
 `
 
-func TestJackettConfigOwnsTheChartsKeysAndNothingElse(t *testing.T) {
-	conf := filepath.Join(t.TempDir(), "Jackett", "ServerConfig.json")
+func TestSeedOwnsTheChartsKeysAndNothingElse(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "config", "Jackett", "ServerConfig.json")
 	if err := os.MkdirAll(filepath.Dir(conf), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(conf, []byte(jackettConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--conf", conf, "--port", "9117", "--base-path", "/jackett"}
-	if err := runJackettConfig(args); err != nil {
+	if err := runSeed(t, dir, nil); err != nil {
 		t.Fatal(err)
 	}
 	first, err := os.ReadFile(conf)
@@ -70,7 +91,7 @@ func TestJackettConfigOwnsTheChartsKeysAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runJackettConfig(args); err != nil {
+	if err := runSeed(t, dir, nil); err != nil {
 		t.Fatal(err)
 	}
 	second, err := os.ReadFile(conf)
@@ -89,12 +110,12 @@ func TestJackettConfigOwnsTheChartsKeysAndNothingElse(t *testing.T) {
 	}
 }
 
-func TestJackettConfigMakesTheFileOnAFreshClaim(t *testing.T) {
-	conf := filepath.Join(t.TempDir(), "Jackett", "ServerConfig.json")
-	if err := runJackettConfig([]string{"--conf", conf, "--port", "9117", "--base-path", "/jackett"}); err != nil {
+func TestSeedMakesTheFileOnAFreshConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := runSeed(t, dir, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := os.ReadFile(conf)
+	out, err := os.ReadFile(filepath.Join(dir, "config", "Jackett", "ServerConfig.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,9 +124,8 @@ func TestJackettConfigMakesTheFileOnAFreshClaim(t *testing.T) {
 	}
 }
 
-func TestJackettConfigNeedsAPort(t *testing.T) {
-	conf := filepath.Join(t.TempDir(), "ServerConfig.json")
-	if err := runJackettConfig([]string{"--conf", conf}); err == nil {
+func TestSeedNeedsAPort(t *testing.T) {
+	if err := runSeed(t, t.TempDir(), map[string]any{"port": 0}); err == nil {
 		t.Fatal("a run with no port was accepted: the Service and the app would disagree")
 	}
 }

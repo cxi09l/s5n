@@ -88,6 +88,28 @@ sonarr:
 		},
 		garbage: map[string]string{"core.conf": "not json"},
 	},
+	"jackett": {
+		settings: map[string]any{"port": 9117, "basePath": "/jackett"},
+		existing: map[string]string{
+			"Jackett/ServerConfig.json": `{
+  "APIKey": "0123456789abcdef0123456789abcdef",
+  "InstanceId": "3b1e8f4a2c",
+  "Port": 9118,
+  "BlackholeDir": "",
+  "CacheEnabled": true,
+  "CacheTtl": 2100
+}
+`,
+		},
+		keep: map[string][]string{
+			"Jackett/ServerConfig.json": {
+				`"APIKey": "0123456789abcdef0123456789abcdef"`,
+				`"InstanceId": "3b1e8f4a2c"`,
+				`"CacheTtl": 2100`,
+			},
+		},
+		garbage: map[string]string{"Jackett/ServerConfig.json": "{not json"},
+	},
 	"tautulli": {
 		settings: map[string]any{"httpRoot": "/tautulli"},
 		secrets:  map[string]string{"apiKeyFile": "apikey-MARK"},

@@ -1058,20 +1058,7 @@ spec:
         {{- /* The chart owns the port, the URL base, the listen bind, the update switch and an
                empty dashboard password in the app's settings file; the API key and Indexers/
                are the operator's and are left alone (internal/jackconf). */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - jackett-config
-            - --conf=/config/Jackett/ServerConfig.json
-            - --port={{ $cfg.port }}
-            - --base-path={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "jackett" "settings" (dict "port" $cfg.port "basePath" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "nzbhydra2" }}
         {{- /* NZBHydra2 loads its whole settings file and writes the whole object back at
                every start (BaseConfigHandler.java:60-65 at v9.4.0), so the chart edits the

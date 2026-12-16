@@ -156,7 +156,7 @@ func TestURLBasesMatchTheTemplates(t *testing.T) {
 			}
 			// Jackett's prefix is its own BasePathOverride in ServerConfig.json,
 			// sealed by the init container and read as the app mounts its routes.
-			if app == "jackett" && !strings.Contains(workloads, `- --base-path={{ $urlBase }}`) {
+			if app == "jackett" && !strings.Contains(workloads, `"basePath" $urlBase`) {
 				t.Error("jackett: the chart gives it /<instance>, and its init container is not told the base path")
 			}
 			// NZBHydra2's prefix is its own main.urlBase, sealed in nzbhydra.yml
