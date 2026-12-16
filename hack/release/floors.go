@@ -16,11 +16,11 @@ import (
 
 // The chart's two version floors and the files that state them (docs/box.md, "A minimum box
 // version"). Both are raised by hand at a cut, so each is checked: upgrade-from against the
-// release hack/e2e-box.sh's upgrade scenario installs, and min-box by running the box it
-// names against this release's catalog.
+// release the e2e's upgrade scenario (hack/e2e/scenarios/upgrade.sh) installs, and min-box
+// by running the box it names against this release's catalog.
 const (
 	chartFile = "charts/s5n/Chart.yaml"
-	e2eFile   = "hack/e2e-box.sh"
+	e2eFile   = "hack/e2e/scenarios/upgrade.sh"
 
 	minBoxKey      = "box.s5n/min-box"
 	upgradeFromKey = "box.s5n/upgrade-from"
@@ -53,7 +53,7 @@ func readChartFloors(path string) (chartFloors, error) {
 	return f, nil
 }
 
-// e2eUpgradeFrom reads the release hack/e2e-box.sh's upgrade scenario installs. It is the
+// e2eUpgradeFrom reads the release the e2e's upgrade scenario installs. It is the
 // file's one UPGRADE_FROM= assignment, beside the comment that ties it to the chart's floor.
 var upgradeFromLine = regexp.MustCompile(`(?m)^UPGRADE_FROM=["']?([^"'\s]+)["']?[ \t]*$`)
 

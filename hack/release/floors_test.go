@@ -14,7 +14,7 @@ func chartYAML(upgradeFrom string) []byte {
 		"  " + upgradeFromKey + ": \"" + upgradeFrom + "\"\n")
 }
 
-// e2eSh with one UPGRADE_FROM= assignment, the way hack/e2e-box.sh's upgrade scenario has it.
+// e2eSh with one UPGRADE_FROM= assignment, the way hack/e2e/scenarios/upgrade.sh has it.
 func e2eSh(upgradeFrom string) []byte {
 	return []byte("#!/usr/bin/env bash\nset -euo pipefail\n\nUPGRADE_FROM=" + upgradeFrom + "\n")
 }
