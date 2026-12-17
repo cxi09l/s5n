@@ -107,6 +107,15 @@ wiring:
   resources: {}
   podAnnotations: {}
 
+# Every app pod's own binary (seed, probe, wait-login, jfa-account, rpc-filter): a variant
+# from variants.yaml whose tag is its content hash, so a release leaves app pod templates
+# unchanged and only the wiring Job and the dashboard API roll.
+prep:
+  image:
+    # The s5n-prep image (this repo), by blessed variant from variants.yaml. The repository
+    # is chart-owned; tag/digest may be pinned within it.
+    variant: default
+
 # Arr API keys live here, generated once and preserved across upgrades (lookup).
 secrets:
   existingSecret: ""

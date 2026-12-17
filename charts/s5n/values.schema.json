@@ -237,6 +237,16 @@
         }
       }
     },
+    "prep": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Every app pod's own binary, the content-tagged s5n-prep image, by blessed variant from variants.yaml.",
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/image"
+        }
+      }
+    },
     "secrets": {
       "type": "object",
       "additionalProperties": false,

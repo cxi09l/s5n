@@ -113,6 +113,10 @@ SECOND_LOGIN=bob
 # store is the machine's.
 IMAGE_TAG="e2e-${E2E_ID}"
 IMAGE="ghcr.io/swizzin/s5n:${IMAGE_TAG}"
+# The app pods' image, tagged by its content: the chart's variants.yaml names this tag, so
+# the local build is loaded under the same reference without a values override.
+PREP_TAG=$(go run ./hack/release prep-tag)
+PREP_IMAGE="ghcr.io/swizzin/s5n-prep:${PREP_TAG}"
 # The platform versions come from charts/s5n/platform.yaml, printed by hack/versions
 # through the parser box uses, so the plan box prints is asserted against the pin of
 # the release it pulled. MetalLB's manifest tag has a leading "v" and its chart pin
@@ -252,8 +256,9 @@ all_run() {
     echo "charts/s5n/Chart.yaml declares no version"
     exit 1
   }
-  log "building the s5n image, box ${chart_version} and the chart package once for all ${#ALL_SCENARIOS[@]} scenarios"
+  log "building the s5n and s5n-prep images, box ${chart_version} and the chart package once for all ${#ALL_SCENARIOS[@]} scenarios"
   docker build -q -t "$IMAGE" .
+  docker build -q -f Dockerfile.prep -t "$PREP_IMAGE" .
   # The key every scenario's chart is signed with, compiled into the one box they run.
   signing_setup "$prebuilt/signing"
   export S5N_E2E_SIGNING_DIR=$SIGN_DIR
@@ -263,8 +268,9 @@ all_run() {
     echo "helm package wrote no s5n-${chart_version}.tgz into ${prebuilt}"
     exit 1
   }
-  # The image is in docker's store, so the directory names its tag.
+  # The images are in docker's store, so the directory names their tags.
   printf '%s\n' "$IMAGE" >"$prebuilt/image"
+  printf '%s\n' "$PREP_IMAGE" >"$prebuilt/prep-image"
   export S5N_E2E_PREBUILT=$prebuilt
 
   # One log per scenario, kept: a failure's reason is in its own log.
@@ -462,14 +468,15 @@ prebuilt() { # prebuilt <file>: its path in the directory, or a refusal
   }
   printf '%s' "$file"
 }
-# The image is in docker's store, so the directory names the tag instead.
+# The images are in docker's store, so the directory names their tags instead.
 prebuilt_image() {
-  local tag
+  local tag prep_tag
   tag=$(cat "${PREBUILT}/image" 2>/dev/null || true)
-  [ "$tag" = "$IMAGE" ] || {
-    echo "S5N_E2E_PREBUILT=${PREBUILT} carries image '${tag}', not ${IMAGE}: a scenario given that directory builds nothing, so run it without S5N_E2E_PREBUILT or run all" >&2
+  prep_tag=$(cat "${PREBUILT}/prep-image" 2>/dev/null || true)
+  if [ "$tag" != "$IMAGE" ] || [ "$prep_tag" != "$PREP_IMAGE" ]; then
+    echo "S5N_E2E_PREBUILT=${PREBUILT} carries images '${tag}' and '${prep_tag}', not ${IMAGE} and ${PREP_IMAGE}: a scenario given that directory builds nothing, so run it without S5N_E2E_PREBUILT or run all" >&2
     exit 1
-  }
+  fi
 }
 # Refused before the registry or the cluster exists: another checkout's image.
 [ -z "$PREBUILT" ] || prebuilt_image
@@ -601,12 +608,14 @@ log "creating kind cluster ${CLUSTER}"
 $KIND create cluster --name "$CLUSTER" --config "$KIND_CONFIG" --wait 120s
 
 if [ -n "$PREBUILT" ]; then
-  log "loading the s5n image all built once into ${CLUSTER}"
+  log "loading the s5n and s5n-prep images all built once into ${CLUSTER}"
 else
-  log "building the s5n image (the wiring Job and the qBittorrent credential seed)"
+  log "building the s5n and s5n-prep images (the wiring Job, dashboard API and the app pods' init commands)"
   docker build -q -t "$IMAGE" .
+  docker build -q -f Dockerfile.prep -t "$PREP_IMAGE" .
 fi
 $KIND load docker-image --name "$CLUSTER" "$IMAGE"
+$KIND load docker-image --name "$CLUSTER" "$PREP_IMAGE"
 
 if [ -n "$PREBUILT" ]; then
   # Copied, not run from where it was built: --keep promises the binary that wrote the logs.

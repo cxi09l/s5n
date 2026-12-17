@@ -343,10 +343,19 @@ toolbox:
     tag: "1.0.0"
     digest: sha256:c249b509a55d6e068749e2fa0a9ac6dc19cb4fcb462ac36158bdecfe86fc43bf
 
-# The s5n image itself: the wiring Job and the credential init containers. An empty tag
-# means the chart's appVersion, the tag this repo publishes the image under.
+# The s5n image itself: the wiring Job and the dashboard API. An empty tag means the
+# chart's appVersion, the tag this repo publishes the image under.
 s5n:
   default:
     repository: ghcr.io/swizzin/s5n
     tag: ""
+    digest: ""
+
+# The app pods' own binary: seed, probe, wait-login, jfa-account and rpc-filter. Its tag is
+# the content hash `go run ./hack/release prep-tag` computes, so it moves only when what the
+# image runs does; Renovate and `hack/release bump` leave it alone (no version, no digest).
+s5n-prep:
+  default:
+    repository: ghcr.io/swizzin/s5n-prep
+    tag: "c-4aa95804f5de25de"
     digest: ""

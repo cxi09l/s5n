@@ -2200,8 +2200,8 @@ rehearsal_box() {
   mkdir -p "$rconfig" || return 1
   $KIND create cluster --name "$rcluster" --config "$KIND_CONFIG" --wait 120s >/dev/null 2>&1 || {
     echo "could not create the rehearsal cluster"; return 1; }
-  $KIND load docker-image --name "$rcluster" "$IMAGE" >/dev/null 2>&1 || {
-    echo "could not load the s5n image into the rehearsal cluster"; return 1; }
+  $KIND load docker-image --name "$rcluster" "$IMAGE" "$PREP_IMAGE" >/dev/null 2>&1 || {
+    echo "could not load the s5n and s5n-prep images into the rehearsal cluster"; return 1; }
   $KIND get kubeconfig --name "$rcluster" >"$WORK/rehearsal-kubeconfig" || return 1
   # What `box configure` leaves behind: the config root owned by the seedbox's user.
   node_root "$rcluster" "chown '$puid:$pgid' '$rconfig'" || {
@@ -2831,7 +2831,7 @@ migrate_box() {
   log "deleting the source cluster (the host directories stay) and creating a fresh one"
   $KIND delete cluster --name "$CLUSTER" >/dev/null
   $KIND create cluster --name "$CLUSTER" --config "$KIND_CONFIG" --wait 120s
-  $KIND load docker-image --name "$CLUSTER" "$IMAGE" >/dev/null
+  $KIND load docker-image --name "$CLUSTER" "$IMAGE" "$PREP_IMAGE" >/dev/null
   $KIND get kubeconfig --name "$CLUSTER" >"$WORK/kubeconfig"
   # The login's state directory lives on this node's filesystem, new a minute ago:
   # the same seeding the scenario preamble does.

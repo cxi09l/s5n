@@ -206,8 +206,8 @@ func TestTheSelectionRule(t *testing.T) {
 		{"a config seeder", "internal/bazconf/conf.go", []string{"bazarr"}, false},
 		{"the rpc filter's package", "internal/rpcfilter/policy.go", []string{"flood", "rtorrent"}, false},
 		{"the rpc filter's own test", "internal/rpcfilter/filter_test.go", []string{"flood", "rtorrent"}, false},
-		{"the rpc filter's command", "cmd/s5n/rpc_filter.go", []string{"flood", "rtorrent"}, false},
-		{"the rpc filter's command test", "cmd/s5n/rpc_filter_test.go", []string{"flood", "rtorrent"}, false},
+		{"the rpc filter's command", "internal/prep/rpc_filter.go", []string{"flood", "rtorrent"}, false},
+		{"the rpc filter's command test", "internal/prep/rpc_filter_test.go", []string{"flood", "rtorrent"}, false},
 		{"the wiring Job itself", "internal/wiring/wiring.go", nil, true},
 		{"the one pod spec", "charts/s5n/templates/workloads.yaml", nil, true},
 		{"the platform", "internal/platform/envoy.go", nil, true},
@@ -609,7 +609,7 @@ func TestTheRPCFilterSelectsItsTwoApps(t *testing.T) {
 	}
 
 	gitIn(t, dir, "checkout", "-q", "-b", "the-filter-command", seed)
-	writeFile(t, dir, "cmd/s5n/rpc_filter.go", "package main\n")
+	writeFile(t, dir, "internal/prep/rpc_filter.go", "package prep\n")
 	commitAll(t, dir, "s5n: the filter command")
 	if v, err := r.pr(seed, headOf(t, dir)); err != nil || !v.Run || v.All || strings.Join(v.Apps, " ") != "flood rtorrent" {
 		t.Fatalf("a pull request of the filter command = %+v, %v; want flood and rtorrent", v, err)

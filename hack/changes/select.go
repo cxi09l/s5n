@@ -40,8 +40,8 @@ var migrateDirs = map[string][]string{
 // the torrent group they run, carry the arrs and flood profiles' callers. The toolbox
 // profile has no caller in any e2e: its unit tables are all that prove it.
 const (
-	rpcFilterFile     = "cmd/s5n/rpc_filter.go"
-	rpcFilterTestFile = "cmd/s5n/rpc_filter_test.go"
+	rpcFilterFile     = "internal/prep/rpc_filter.go"
+	rpcFilterTestFile = "internal/prep/rpc_filter_test.go"
 	rpcFilterDir      = "internal/rpcfilter/"
 )
 

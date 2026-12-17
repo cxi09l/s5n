@@ -184,7 +184,7 @@ EOF
   log "deleting the source cluster (the host directories stay) and creating a fresh one"
   $KIND delete cluster --name "$CLUSTER" >/dev/null
   $KIND create cluster --name "$CLUSTER" --config "$KIND_CONFIG" --wait 120s
-  $KIND load docker-image --name "$CLUSTER" "$IMAGE" >/dev/null
+  $KIND load docker-image --name "$CLUSTER" "$IMAGE" "$PREP_IMAGE" >/dev/null
   $KIND get kubeconfig --name "$CLUSTER" >"$WORK/kubeconfig"
   # The login's state directory is on this node's filesystem, new a minute ago.
   docker exec -i "${CLUSTER}-control-plane" bash -c '

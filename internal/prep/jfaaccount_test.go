@@ -1,4 +1,4 @@
-package main
+package prep
 
 // jfaaccount_test.go drives jfa-account's required flags and the Jellyfin account
 // step it runs: it signs in as the Person account on a fresh box, creates the
@@ -15,7 +15,7 @@ import (
 )
 
 func TestJfaAccountRequiresItsFlags(t *testing.T) {
-	err := runJfaAccount(nil)
+	err := JfaAccount(nil)
 	if err == nil {
 		t.Fatal("jfa-account accepted a run with none of its required flags")
 	}

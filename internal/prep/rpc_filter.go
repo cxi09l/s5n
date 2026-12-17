@@ -2,7 +2,7 @@
 // rTorrent's XML-RPC socket. The chart runs it beside rTorrent, points its
 // /RPC2 at it, and gives each client group the address its own profile answers
 // on (internal/rpcfilter holds the lists and the reasoning).
-package main
+package prep
 
 import (
 	"context"
@@ -18,7 +18,8 @@ import (
 	"github.com/swizzin/s5n/internal/rpcfilter"
 )
 
-func runRPCFilter(args []string) error {
+// RPCFilter is `s5n rpc-filter`: the method filter in front of rTorrent's socket.
+func RPCFilter(args []string) error {
 	opts, err := rpcFilterOptions(args)
 	if err != nil {
 		return err
@@ -71,6 +72,19 @@ func rpcFilterOptions(args []string) (rpcfilter.Options, error) {
 		}
 	}
 	return rpcfilter.Options{Socket: *socket, MaxBody: size, Listeners: ls}, nil
+}
+
+// stringList is a flag that may be given more than once, in order.
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("an empty value")
+	}
+	*s = append(*s, v)
+	return nil
 }
 
 // parseSize reads a byte count with an optional KiB, MiB or GiB suffix: the

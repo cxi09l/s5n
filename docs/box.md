@@ -1384,6 +1384,16 @@ republishes the chart.
 - A `box-v<version>` tag publishes box's binaries with a `sha256sums.txt` as assets of a
   GitHub release, which is marked latest, so `releases/latest` always means box.
 
+**The app pods' commands are a content-tagged image (decided).** `ghcr.io/swizzin/s5n-prep`
+carries `seed`, `probe`, `wait-login`, `jfa-account` and `rpc-filter`, the commands an app
+pod runs beside its own image. Its tag is `c-` followed by the first 16 hex digits of a
+SHA-256 over what the Dockerfile builds from (the module source of `cmd/s5n-prep`'s
+dependencies, `go.mod`, `go.sum`, `Dockerfile.prep` and its Go builder image), printed by
+`go run ./hack/release prep-tag`; CI refuses a chart whose `s5n-prep` tag is not that
+value. A release pushes the tag only when the registry does not already have it, and the
+image is neither signed nor attested, as the s5n image is not. The wiring Job and the
+dashboard API keep `ghcr.io/swizzin/s5n`, tagged by the release version.
+
 Because the platform pins ship in the chart (see "The platform layer"), a platform patch
 is a chart release too, and a `box-v*` release only ever carries box's own code.
 

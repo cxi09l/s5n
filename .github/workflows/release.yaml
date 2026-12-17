@@ -1,15 +1,17 @@
 # Two tag families, one workflow (docs/box.md, "Where a release lives").
 #
-#   s5n-v<version>  publishes the image ghcr.io/swizzin/s5n:<version> and the
-#                   chart at oci://ghcr.io/swizzin/charts/s5n, version and
-#                   appVersion both <version>, the image named by tag and
-#                   digest. An image whose inputs did not change since the
-#                   previous release is not built: the chart names that
-#                   release's tag and digest. Its GitHub release lists the app
-#                   images and the platform pins that moved since the last
-#                   s5n-v* tag, and is never marked latest. It also carries
-#                   chart.sig: the signature over the chart manifest digest box
-#                   pulls, which box checks before it installs a chart.
+#   s5n-v<version>  publishes the image ghcr.io/swizzin/s5n:<version>, the
+#                   content-tagged image ghcr.io/swizzin/s5n-prep:<tag> when
+#                   the registry does not have that tag yet, and the chart at
+#                   oci://ghcr.io/swizzin/charts/s5n, version and appVersion
+#                   both <version>, the s5n image named by tag and digest. An
+#                   image whose inputs did not change since the previous
+#                   release is not built: the chart names that release's tag
+#                   and digest. Its GitHub release lists the app images and
+#                   the platform pins that moved since the last s5n-v* tag,
+#                   and is never marked latest. It also carries chart.sig: the
+#                   signature over the chart manifest digest box pulls, which
+#                   box checks before it installs a chart.
 #   box-v<version>  publishes box's binaries, sha256sums.txt and the signature
 #                   over it as the assets of a GitHub release marked latest, so
 #                   releases/latest always means box. Only a maintainer's tag
@@ -94,6 +96,7 @@ env:
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883 # kubeconform-linux-amd64.tar.gz
   IMAGE: ghcr.io/swizzin/s5n
+  PREP_IMAGE: ghcr.io/swizzin/s5n-prep
   CHART_REPO: oci://ghcr.io/swizzin/charts
 
 jobs:
@@ -289,8 +292,105 @@ jobs:
           grep -q "linux/amd64" <<<"$out" || { echo "${IMAGE}:${VERSION} has no linux/amd64 image" >&2; exit 1; }
           grep -q "linux/arm64" <<<"$out" || { echo "${IMAGE}:${VERSION} has no linux/arm64 image" >&2; exit 1; }
 
+  s5n-prep-image:
+    needs: [route, s5n-verify]
+    if: needs.route.outputs.family == 's5n'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.route.outputs.ref }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: the content tag, and whether the registry already has it
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(go run ./hack/release prep-tag)
+          chart_tag=$(awk '
+            /^s5n-prep:/ { in_app = 1; next }
+            in_app && /^[^ #]/ { in_app = 0 }
+            in_app && /^  default:/ { in_def = 1; next }
+            in_app && /^  [^ ]/ { in_def = 0 }
+            in_app && in_def && $1 == "tag:" {
+              gsub(/"/, "", $2); print $2; exit
+            }' charts/s5n/variants.yaml)
+          if [[ "$chart_tag" != "$tag" ]]; then
+            echo "charts/s5n/variants.yaml: s5n-prep.default.tag is '${chart_tag}', but the tree's prep image is '${tag}': run 'go run ./hack/release prep-tag' and update variants.yaml" >&2
+            exit 1
+          fi
+          # 200 means an earlier release published these bytes: a content tag must never
+          # move. 404 is the only answer that builds; any other status fails the release.
+          token=$(curl -fsSL -u "${GITHUB_ACTOR}:${GITHUB_TOKEN}" \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:swizzin/s5n-prep:pull" |
+            jq -r '.token // empty' || true)
+          if [[ -z "$token" ]]; then
+            echo "no pull token for swizzin/s5n-prep" >&2
+            exit 1
+          fi
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${token}" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/swizzin/s5n-prep/manifests/${tag}")
+          case "$status" in
+            200) build=false; echo "${PREP_IMAGE}:${tag} is already published: not rebuilding" ;;
+            404) build=true ;;
+            *) echo "${PREP_IMAGE}:${tag}: registry answered HTTP ${status}" >&2; exit 1 ;;
+          esac
+          {
+            echo "tag=${tag}"
+            echo "build=${build}"
+          } >> "$GITHUB_OUTPUT"
+      - name: build and push linux/amd64 and linux/arm64
+        if: steps.plan.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # The s5n image is neither signed nor attested; this image follows it.
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --tag "${PREP_IMAGE}:${TAG}" \
+            --push \
+            -f Dockerfile.prep .
+      - name: the tag is a two-platform list
+        if: steps.plan.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          err=""
+          for wait in 0 1 2 4; do
+            sleep "${wait}"
+            if out=$(docker buildx imagetools inspect "${PREP_IMAGE}:${TAG}" 2>&1); then
+              err=""
+              break
+            fi
+            err="${out}"
+          done
+          if [[ -n "${err}" ]]; then
+            echo "${PREP_IMAGE}:${TAG}: ${err}" >&2
+            exit 1
+          fi
+          grep -q "linux/amd64" <<<"$out" || { echo "${PREP_IMAGE}:${TAG} has no linux/amd64 image" >&2; exit 1; }
+          grep -q "linux/arm64" <<<"$out" || { echo "${PREP_IMAGE}:${TAG} has no linux/arm64 image" >&2; exit 1; }
+
   s5n-chart:
-    needs: [route, s5n-verify, s5n-image]
+    needs: [route, s5n-verify, s5n-image, s5n-prep-image]
     runs-on: ubuntu-latest
     permissions:
       contents: read

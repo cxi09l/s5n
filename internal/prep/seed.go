@@ -1,4 +1,4 @@
-package main
+package prep
 
 import (
 	"flag"
@@ -10,8 +10,8 @@ import (
 	"github.com/swizzin/s5n/internal/seeders"
 )
 
-// runSeed is every app's config init container: s5n seed <app> --settings=<json>.
-func runSeed(args []string) error {
+// Seed is every app's config init container: s5n seed <app> --settings=<json>.
+func Seed(args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("usage: s5n seed <app> --settings=<json> [--root=name=path] [--check]; apps: %s", strings.Join(seeders.Names(), ", "))
 	}

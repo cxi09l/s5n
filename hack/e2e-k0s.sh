@@ -41,12 +41,15 @@ CHART_VERSION=$(awk '$1 == "version:" { print $2; exit }' charts/s5n/Chart.yaml)
   echo "e2e-k0s: charts/s5n/Chart.yaml declares no version" >&2
   exit 1
 }
-# The release runs s5n itself -- the wiring Job, the credential init containers and the
-# network-policy proof pods -- so it runs this tree's build, named by the values file below
-# the way every other e2e names its own. The tag is one no registry serves, so a pod that
-# starts before the import cannot pull a published image in its place.
+# The release runs s5n itself -- the wiring Job, the dashboard API, the network-policy proof
+# pods and, with the content-tagged s5n-prep, the app pods' init containers -- so it runs
+# this tree's builds, named by the values file below the way every other e2e names its own.
+# The s5n tag is one no registry serves, so a pod that starts before the import cannot pull
+# a published image in its place.
 IMAGE_TAG="e2e-${CHART_VERSION}"
 WIRING_IMAGE="ghcr.io/swizzin/s5n:${IMAGE_TAG}"
+PREP_TAG=$(go run ./hack/release prep-tag)
+PREP_IMAGE="ghcr.io/swizzin/s5n-prep:${PREP_TAG}"
 
 WORK=$(mktemp -d)
 REGISTRY="s5n-e2e-k0s-$$"
@@ -144,14 +147,18 @@ chart_digest=$(curl -fsSI -H 'Accept: application/vnd.oci.image.manifest.v1+json
   "$SIGN_DIR/sign" sign-chart "$CHART_VERSION" "$chart_digest" "$RELEASES/releases/download/s5n-v${CHART_VERSION}" >/dev/null) ||
   fatal "could not sign s5n ${CHART_VERSION} (${chart_digest})"
 
-# ---- the s5n image this run installs ----------------------------------------
+# ---- the s5n images this run installs ---------------------------------------
 # The Dockerfile's VERSION is the binary's, the same build flag a release passes, so the
-# image's `s5n version` names this tag. `docker save` then holds the one artifact k0s's
-# containerd is given; nothing publishes it.
-log "the s5n image: docker build ${WIRING_IMAGE}, then save it for the node's containerd"
+# image's `s5n version` names this tag. The prep image's tag is its content hash, the same
+# tag the chart's variants.yaml names. `docker save` then holds both artifacts k0s's
+# containerd is given; nothing publishes them.
+log "the s5n and s5n-prep images: docker build ${WIRING_IMAGE} and ${PREP_IMAGE}, then save them for the node's containerd"
 docker build -q --build-arg "VERSION=${IMAGE_TAG}" -t "$WIRING_IMAGE" . >/dev/null ||
   fatal "could not build ${WIRING_IMAGE}"
-docker save "$WIRING_IMAGE" -o "$WORK/s5n-image.tar"
+docker build -q -f Dockerfile.prep -t "$PREP_IMAGE" . >/dev/null ||
+  fatal "could not build ${PREP_IMAGE}"
+docker save "$WIRING_IMAGE" "$PREP_IMAGE" -o "$WORK/s5n-image.tar" ||
+  fatal "could not save the s5n images"
 chmod 0644 "$WORK/s5n-image.tar"
 
 # ---- the k0s a hop starts from ----------------------------------------------
@@ -316,9 +323,9 @@ fi
 getent hosts "$DOMAIN" >/dev/null || fatal "${DOMAIN} does not resolve after the /etc/hosts entry"
 echo "  $(getent hosts "$DOMAIN" | head -1)"
 mkdir -p /root/.config/box
-# The operator's own values file: the issuer, and the image this run built. Every s5n pod
-# in the release reads the second key -- the wiring Job, the init containers and the
-# network-policy proof -- so one line names the tree's build for all of them.
+# The operator's own values file: the issuer, and the version-tagged image this run built.
+# The wiring Job, the dashboard API and the network-policy proof read the second key; the
+# app pods' init containers run the chart's s5n-prep content tag, imported under that tag.
 printf 'tls:\n  issuer: selfsigned\nwiring:\n  image:\n    tag: %s\n' "$IMAGE_TAG" >/root/.config/box/values.yaml
 
 openssl rand -hex 16 >"$WORK/password"
@@ -336,7 +343,7 @@ chown -R 1000:1000 "$DATA_PATH" "$CONFIG_PATH"
 # answers, and it lands long before the platform layer is done. A pod that starts first
 # waits in ImagePullBackOff: the tag is one no registry serves, so nothing else can be
 # pulled in its place.
-log "importing ${WIRING_IMAGE} into k0s's containerd as soon as k0s starts it"
+log "importing ${WIRING_IMAGE} and ${PREP_IMAGE} into k0s's containerd as soon as k0s starts it"
 ( until /usr/local/bin/k0s ctr -n k8s.io images import "$WORK/s5n-image.tar" >/dev/null 2>&1; do sleep 5; done ) &
 IMAGE_IMPORT_PID=$!
 

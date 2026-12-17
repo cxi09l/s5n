@@ -26,7 +26,7 @@
     {
       "customType": "regex",
       "datasourceTemplate": "docker",
-      "description": "Every app image the chart blesses: charts/s5n/variants.yaml. The chart owns the file, ships it inside the archive, and generates the admission policy's blessed-repository list from it, so a bump here is how a new app image reaches a seedbox. Renovate's helm-values manager reads only values.yaml, so nothing else watches this file: one app per block, repository/tag/digest on three lines, and the digest is captured too so a tag and its digest move together. The s5n entry does not match: its digest is empty (the chart stamps it at packaging), so it never looks like a sha256 to bump.",
+      "description": "Every app image the chart blesses: charts/s5n/variants.yaml. The chart owns the file, ships it inside the archive, and generates the admission policy's blessed-repository list from it, so a bump here is how a new app image reaches a seedbox. Renovate's helm-values manager reads only values.yaml, so nothing else watches this file: one app per block, repository/tag/digest on three lines, and the digest is captured too so a tag and its digest move together. The s5n and s5n-prep entries do not match: their digests are empty (the chart stamps s5n at packaging and s5n-prep's tag is a content hash, not a version), so neither looks like a sha256 to bump.",
       "managerFilePatterns": ["/^charts/s5n/variants\\.yaml$/"],
       "matchStrings": [
         "repository:[ \\t]*(?<depName>[^\\s#]+)[^\\n]*\\n[ \\t]*tag:[ \\t]*\"?(?<currentValue>[^\"\\n]*)\"?\\n[ \\t]*digest:[ \\t]*\"?(?<currentDigest>sha256:[a-f0-9]{64})\"?"

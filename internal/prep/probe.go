@@ -8,7 +8,7 @@
 //
 // `listen` is the target half: it listens on --port until the pod is deleted, so
 // a client that opens a connection reached it whatever the policies say.
-package main
+package prep
 
 import (
 	"flag"
@@ -28,12 +28,13 @@ const (
 	exitBroken   = 4
 )
 
-func runProbe(args []string) error {
+// Probe is `s5n probe`: the network proof's dialler and target.
+func Probe(args []string) error {
 	os.Exit(probeArgs(args, os.Stdout, os.Stderr))
 	return nil
 }
 
-// probeArgs is runProbe without the exit, so a test can drive every answer.
+// probeArgs is Probe without the exit, so a test can drive every answer.
 func probeArgs(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		probeUsage(stderr)

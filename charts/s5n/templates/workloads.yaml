@@ -289,7 +289,7 @@ spec:
                moment (an announce, an IRC join, plex.tv) would reach the internet as the live box.
                box proved the lock with the same address and records it in the grant. */}}
         - name: rehearsal-gate
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
             - probe
@@ -306,7 +306,7 @@ spec:
                and after a reboot the Gateway can take a minute: the pod waits here instead of
                crash-looping, and the pod's own hostAliases and NetworkPolicy cover it. */}}
         - name: wait-for-login
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
             - wait-login
@@ -983,7 +983,7 @@ spec:
                ready: an app that waited for it would keep the release unready
                (internal/jfaconf). */}}
         - name: jfa-account
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
             - jfa-account
@@ -1277,7 +1277,7 @@ spec:
           {{- /* The chart's own binary: every method a client sends is checked before it
                  reaches the socket, and the two listeners are told apart by the port the
                  NetworkPolicy decides (rpc-filter's contract). */}}
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
             - rpc-filter

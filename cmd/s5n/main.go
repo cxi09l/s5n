@@ -8,8 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 
+	"github.com/swizzin/s5n/internal/prep"
 	"github.com/swizzin/s5n/internal/wiring"
 )
 
@@ -23,17 +23,17 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "jfa-account":
-		err = runJfaAccount(os.Args[2:])
+		err = prep.JfaAccount(os.Args[2:])
 	case "seed":
-		err = runSeed(os.Args[2:])
+		err = prep.Seed(os.Args[2:])
 	case "wiring":
 		err = runWiring(os.Args[2:])
 	case "wait-login":
-		err = runWaitLogin(os.Args[2:])
+		err = prep.WaitLogin(os.Args[2:])
 	case "rpc-filter":
-		err = runRPCFilter(os.Args[2:])
+		err = prep.RPCFilter(os.Args[2:])
 	case "probe":
-		err = runProbe(os.Args[2:])
+		err = prep.Probe(os.Args[2:])
 	case "api":
 		err = runAPI(os.Args[2:])
 	case "version":
@@ -103,17 +103,4 @@ func runWiring(args []string) error {
 	res, err := runner.Run(ctx)
 	fmt.Print(wiring.Summary(res))
 	return err
-}
-
-// stringList is a flag that may be given more than once, in order.
-type stringList []string
-
-func (s *stringList) String() string { return strings.Join(*s, ",") }
-
-func (s *stringList) Set(v string) error {
-	if strings.TrimSpace(v) == "" {
-		return fmt.Errorf("an empty value")
-	}
-	*s = append(*s, v)
-	return nil
 }

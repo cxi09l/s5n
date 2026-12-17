@@ -61,6 +61,8 @@ func main() {
 			usage()
 		}
 		err = floorsCmd()
+	case "prep-tag":
+		err = prepTagCmd()
 	default:
 		usage()
 	}

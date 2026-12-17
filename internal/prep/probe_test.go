@@ -1,4 +1,4 @@
-package main
+package prep
 
 // probe_test.go drives the exit codes `s5n probe` reports: they are the whole
 // contract internal/netproof reads, so "as asked" and "the other way" must

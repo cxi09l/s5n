@@ -26,10 +26,10 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 app.kubernetes.io/name: {{ .inst.name }}
 {{- end -}}
 
-{{- /* s5n.image: the image reference for one app (or for s5n itself), resolved from the
-       chart's variants.yaml. A value chooses a variant by name and may pin a tag or a digest
-       inside that variant's repository, never a repository, so a release cannot be pointed
-       at an image the chart has not seen.
+{{- /* s5n.image: the image reference for one app (or for s5n and s5n-prep themselves),
+       resolved from the chart's variants.yaml. A value chooses a variant by name and may pin
+       a tag or a digest inside that variant's repository, never a repository, so a release
+       cannot be pointed at an image the chart has not seen.
 
          include "s5n.image" (dict "root" $ "app" "sonarr" "path" "apps.sonarr.image" "image" $cfg.image)
 
@@ -615,7 +615,7 @@ seccompProfile:
 {{- if and (kindIs "string" $v) (hasPrefix "/etc/s5n/keys/" $v) }}{{ $keys = true }}{{ end }}
 {{- end }}
 - name: seed
-  image: {{ include "s5n.image" (dict "root" .root "app" "s5n" "path" "wiring.image" "image" .root.Values.wiring.image) }}
+  image: {{ include "s5n.image" (dict "root" .root "app" "s5n-prep" "path" "prep.image" "image" .root.Values.prep.image) }}
   imagePullPolicy: IfNotPresent
   args:
     - seed

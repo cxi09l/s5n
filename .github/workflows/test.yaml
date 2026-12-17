@@ -104,12 +104,12 @@ jobs:
       # standard library and this module alone -- a Helm SDK or client-go import would
       # ship a dependency the image cannot carry (AGENTS.md, "Boundaries") -- and
       # `-deps` is transitive, so an import three packages down fails here too.
-      - name: cmd/s5n reaches nothing outside the standard library and this module
+      - name: cmd/s5n and cmd/s5n-prep reach nothing outside the standard library and this module
         run: |
           set -euo pipefail
-          outside=$(go list -deps ./cmd/s5n | grep -vE '^(github\.com/swizzin/s5n(/|$)|[^./]+(/|$))' || true)
+          outside=$(go list -deps ./cmd/s5n ./cmd/s5n-prep | grep -vE '^(github\.com/swizzin/s5n(/|$)|[^./]+(/|$))' || true)
           if [ -n "$outside" ]; then
-            echo "cmd/s5n depends on packages outside the standard library and github.com/swizzin/s5n/:"
+            echo "cmd/s5n and cmd/s5n-prep depend on packages outside the standard library and github.com/swizzin/s5n/:"
             echo "$outside" | sed 's/^/  /'
             exit 1
           fi

@@ -1,4 +1,4 @@
-package main
+package prep
 
 // rpc_filter_test.go holds the flags the chart passes: one address per profile
 // and a body limit that rTorrent can actually read.

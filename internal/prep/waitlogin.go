@@ -1,7 +1,7 @@
 // waitlogin.go is `s5n wait-login`: the wait for the box's login before an app that treats an
 // unreachable one as fatal. A wait that runs out exits 0 with one line for the pod: Helm's wait
 // and box's crash gate read only a Running pod's app containers, so a stuck wait says nothing.
-package main
+package prep
 
 import (
 	"encoding/json"
@@ -28,7 +28,8 @@ const (
 	loginMessageMax = 200
 )
 
-func runWaitLogin(args []string) error {
+// WaitLogin is `s5n wait-login`: wait for the login's discovery document.
+func WaitLogin(args []string) error {
 	return waitLogin(args, os.Stdout, os.Stderr, loginClient(), loginEvery)
 }
 
@@ -39,7 +40,7 @@ func loginClient() *http.Client {
 	return &http.Client{Timeout: loginTimeout, Transport: &http.Transport{Proxy: nil}}
 }
 
-// waitLogin is runWaitLogin without the process: a test hands it a client it trusts and a
+// waitLogin is WaitLogin without the process: a test hands it a client it trusts and a
 // pause between asks, so the retry path runs in milliseconds.
 func waitLogin(args []string, stdout, stderr io.Writer, client *http.Client, every time.Duration) error {
 	fs := flag.NewFlagSet("wait-login", flag.ContinueOnError)

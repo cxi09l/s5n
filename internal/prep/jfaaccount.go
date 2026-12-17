@@ -1,4 +1,4 @@
-package main
+package prep
 
 import (
 	"context"
@@ -11,11 +11,11 @@ import (
 	"github.com/swizzin/s5n/internal/wiring"
 )
 
-// runJfaAccount is jfa-go's account init container: it makes the Jellyfin
+// JfaAccount is jfa-go's account init container: it makes the Jellyfin
 // administrator jfa-go creates users with. jfa-go exits when its Jellyfin sign-in
 // is refused, and the account is the wiring Job's, which runs only after this pod
 // is ready (internal/jfaconf).
-func runJfaAccount(args []string) error {
+func JfaAccount(args []string) error {
 	fs := flag.NewFlagSet("jfa-account", flag.ExitOnError)
 	jellyfinURL := fs.String("jellyfin-url", "", "Jellyfin's in-cluster address")
 	user := fs.String("jellyfin-user", "s5n", "the Jellyfin administrator jfa-go signs in as")

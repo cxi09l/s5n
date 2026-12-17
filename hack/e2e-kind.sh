@@ -105,6 +105,9 @@ HELM="helm --kube-context ${CTX}"
 # tag carries the checkout's id: the docker store is the machine's.
 IMAGE_TAG="e2e-${E2E_ID}"
 IMAGE="ghcr.io/swizzin/s5n:${IMAGE_TAG}"
+# The app pods' image, tagged by its content and named by the chart's variants.yaml.
+PREP_TAG=$(go run ./hack/release prep-tag)
+PREP_IMAGE="ghcr.io/swizzin/s5n-prep:${PREP_TAG}"
 WORK=$(mktemp -d)
 # The last line of every log is the run's own answer, whatever the cleanup says.
 trap 'code=$?; rm -rf "$WORK"; printf "E2E EXIT: %s\n" "$code"' EXIT
@@ -183,19 +186,22 @@ fi
 
 if [ -n "${S5N_E2E_PREBUILT:-}" ]; then
   # The directory hack/e2e-box.sh all builds into and passes its scenarios: it
-  # holds the image's tag, not the image, so this only refuses a directory with
+  # holds the images' tags, not the images, so this only refuses a directory with
   # no tag or another one. This script needs nothing else from it.
   prebuilt_tag=$(cat "${S5N_E2E_PREBUILT}/image" 2>/dev/null || true)
-  [ "$prebuilt_tag" = "$IMAGE" ] || {
-    echo "S5N_E2E_PREBUILT=${S5N_E2E_PREBUILT} carries image '${prebuilt_tag}', not ${IMAGE}"
+  prebuilt_prep_tag=$(cat "${S5N_E2E_PREBUILT}/prep-image" 2>/dev/null || true)
+  if [ "$prebuilt_tag" != "$IMAGE" ] || [ "$prebuilt_prep_tag" != "$PREP_IMAGE" ]; then
+    echo "S5N_E2E_PREBUILT=${S5N_E2E_PREBUILT} carries images '${prebuilt_tag}' and '${prebuilt_prep_tag}', not ${IMAGE} and ${PREP_IMAGE}" >&2
     exit 1
-  }
-  log "loading the s5n image all built once (wiring Job + qBittorrent credential seed)"
+  fi
+  log "loading the s5n and s5n-prep images all built once"
 else
-  log "building the s5n image (wiring Job + qBittorrent credential seed)"
+  log "building the s5n and s5n-prep images"
   docker build -q -t "$IMAGE" .
+  docker build -q -f Dockerfile.prep -t "$PREP_IMAGE" .
 fi
 $KIND load docker-image --name "$CLUSTER" "$IMAGE"
+$KIND load docker-image --name "$CLUSTER" "$PREP_IMAGE"
 
 # Only what `box configure` creates on a real host, repeated inside the node because
 # this host is not the node: the two volume roots and one /config/<instance>

@@ -60,37 +60,64 @@ if helm template t charts/s5n -n seedbox --set auth.edge=true --set gateway.host
 fi
 echo "== default render: no PLEX_NO_AUTH_NETWORKS"
 
-# A chart bump restarts only the apps it changed: a pod template carries no label naming the
-# chart version, because Kubernetes rolls a pod when its template changes and a new version
-# in every template would restart every app on an update that changed nothing they run.
-# Secrets are re-minted by a render with no cluster (`lookup` answers nothing) and are no
-# part of a pod template.
-pods_of() { # pods_of <render>: every pod template, Secret documents left out
-  awk '/^---$/ { kind = ""; want = 0 }
-       /^kind: / { kind = $2 }
-       /^  template:$/ && kind != "Secret" { want = 1; print; next }
-       want { if ($0 ~ /^ ? ?[^ ]/) { want = 0; next } print }' "$1"
+# A chart bump restarts only the pods that run the version-tagged s5n image: the wiring Job
+# and dashboard Deployment. App pods' init containers and rpc-filter run the content-tagged
+# s5n-prep image, so a version and appVersion bump leaves every app pod template identical.
+# Secrets are re-minted by a render with no cluster (`lookup` answers nothing).
+pods_of() { # pods_of <render> <all|apps>: pod templates, Secrets left out; apps drops the two that may roll
+  awk -v mode="$2" '
+    /^---$/ { kind = ""; name = ""; want = 0; meta = 0; next }
+    /^kind: / { kind = $2 }
+    /^metadata:$/ { meta = 1; next }
+    meta && /^  name: / { name = $2; meta = 0; next }
+    meta && !/^  / { meta = 0 }
+    /^  template:$/ && kind != "Secret" {
+      keep = 1
+      if (mode == "apps" && ((kind == "Job" && name == "t-wiring") ||
+                             (kind == "Deployment" && name == "t-dashboard-api"))) keep = 0
+      if (keep) { want = 1; print } else { want = 0 }
+      next
+    }
+    want { if ($0 ~ /^ ? ?[^ ]/) { want = 0; next } print }
+  ' "$1"
+}
+pod_template_of() { # pod_template_of <render> <kind> <name>: one pod's template block
+  awk -v want_kind="$2" -v want_name="$3" '
+    /^---$/ { kind = ""; name = ""; want = 0; meta = 0 }
+    /^kind: / { kind = $2 }
+    /^metadata:$/ { meta = 1; next }
+    meta && /^  name: / { name = $2; meta = 0; next }
+    meta && !/^  / { meta = 0 }
+    /^  template:$/ && kind == want_kind && name == want_name { want = 1; print; next }
+    want { if ($0 ~ /^ ? ?[^ ]/) { want = 0; next } print }
+  ' "$1"
 }
 tmp=$(mktemp -d)
 cp -a charts/s5n "$tmp/chart"
-sed -i 's/^version: .*/version: 999.999.999/' "$tmp/chart/Chart.yaml"
+sed -i -e 's/^version: .*/version: 999.999.999/' \
+       -e 's/^appVersion: .*/appVersion: "999.999.999"/' "$tmp/chart/Chart.yaml"
 helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
   --set gateway.host=box.example.com >"$tmp/now.yaml"
 helm template t "$tmp/chart" -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
   --set gateway.host=box.example.com >"$tmp/bumped.yaml"
-pods_of "$tmp/now.yaml" >"$tmp/now.pods"
-pods_of "$tmp/bumped.yaml" >"$tmp/bumped.pods"
+pods_of "$tmp/now.yaml" apps >"$tmp/now.pods"
+pods_of "$tmp/bumped.yaml" apps >"$tmp/bumped.pods"
 if [ "$(grep -c '^  template:$' "$tmp/now.pods")" -lt 10 ]; then
-  echo "the version-bump render carries no pod templates: nothing was compared"
+  echo "the version-bump render carries no app pod templates: nothing was compared"
   rm -rf "$tmp"; exit 1
 fi
 if ! diff "$tmp/now.pods" "$tmp/bumped.pods" >"$tmp/pods.diff"; then
   changed=$(grep -c '^[<>]' "$tmp/pods.diff" || true)
-  echo "a chart version bump changes ${changed} lines of a pod template: every app would restart, not only the ones it changed"
+  echo "a chart version and appVersion bump changes ${changed} lines of an app pod template, other than the wiring Job and the dashboard Deployment: every app would restart, not only the ones it changed"
   rm -rf "$tmp"; exit 1
 fi
+for pair in "Job:t-wiring" "Deployment:t-dashboard-api"; do
+  kind=${pair%%:*}; name=${pair#*:}
+  [ -n "$(pod_template_of "$tmp/now.yaml" "$kind" "$name")" ] ||
+    { echo "the render has no ${kind} ${name} pod template: the exception names a pod that is not there"; rm -rf "$tmp"; exit 1; }
+done
 rm -rf "$tmp"
-echo "== a chart version bump: every pod template is byte-identical, so no app restarts"
+echo "== a chart version and appVersion bump: every app pod template is byte-identical, only the wiring Job and the dashboard Deployment roll"
 
 # A client path is exempt from the login (catalog.yaml's clientPaths), so the route must
 # remove every header the login forwards on it: on a bypassed path the login adds none,
