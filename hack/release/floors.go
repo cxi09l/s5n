@@ -6,12 +6,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/swizzin/s5n/internal/release"
+	"github.com/swizzin/s5n/internal/update"
 )
 
 // The chart's two version floors and the files that state them (docs/box.md, "A minimum box
@@ -110,9 +112,9 @@ func cutInProgress(version string, tags []string) (bool, error) {
 	return true, nil
 }
 
-// floorsCmd checks the chart's three floors. The first is cheap and runs on every pull
-// request, the second is a file against the tag before it, and the third builds the box
-// the floor names, so it runs only at a cut.
+// floorsCmd checks the chart's three floors and box's install floor. The first is cheap and
+// runs on every pull request, the second is a file against the tag before it, and the third
+// builds the box the floor names, so it runs only at a cut.
 func floorsCmd() error {
 	f, err := checkUpgradeFrom(chartFile, e2eFile)
 	if err != nil {
@@ -134,6 +136,14 @@ func floorsCmd() error {
 	if err != nil {
 		return err
 	}
+	boxOut, err := p.git("tag", "--list", boxTagPrefix+"*")
+	if err != nil {
+		return err
+	}
+	if err := checkInstallFloor(f, strings.Fields(boxOut), cut); err != nil {
+		return err
+	}
+	fmt.Printf("install floor %s is at or below upgrade-from %s\n", update.InstallFloor, f.UpgradeFrom)
 	if !cut {
 		fmt.Fprintf(os.Stderr, "min-box: no cut in progress: %s is tagged or behind a tag above it\n", f.Version)
 		return nil
@@ -152,6 +162,46 @@ func floorsCmd() error {
 		return err
 	}
 	fmt.Printf("min-box %s reads this release's catalog\n", f.MinBox)
+	return nil
+}
+
+// checkInstallFloor checks box's compiled-in install floor table against the chart and its
+// published box tags.
+func checkInstallFloor(f chartFloors, boxTags []string, cut bool) error {
+	return checkFloorTable(update.FloorHistory, update.InstallFloor, f, boxTags, cut)
+}
+
+// checkFloorTable validates a floor table, holds the floor at or below the chart's
+// upgrade-from, and requires each stone to be a published box tag outside a cut.
+func checkFloorTable(history []update.FloorRaise, installFloor string, f chartFloors, boxTags []string, cut bool) error {
+	if err := update.ValidateFloorHistory(history, installFloor); err != nil {
+		return fmt.Errorf("box's install floor table: %w", err)
+	}
+	floor, err := semver.NewVersion(installFloor)
+	if err != nil {
+		return fmt.Errorf("box's install floor %q is not a version: %w", installFloor, err)
+	}
+	if f.UpgradeFrom == "" {
+		return fmt.Errorf("%s has no %s annotation", chartFile, upgradeFromKey)
+	}
+	upgradeFrom, err := semver.NewVersion(f.UpgradeFrom)
+	if err != nil {
+		return fmt.Errorf("%s: %s %q is not a version: %v", chartFile, upgradeFromKey, f.UpgradeFrom, err)
+	}
+	if floor.GreaterThan(upgradeFrom) {
+		return fmt.Errorf("box's install floor %s is above %s's %s %s: box would refuse an install the chart says it upgrades from",
+			installFloor, chartFile, upgradeFromKey, f.UpgradeFrom)
+	}
+	if cut {
+		return nil
+	}
+	for _, row := range history {
+		tag := boxTagPrefix + row.Stone
+		if !slices.Contains(boxTags, tag) {
+			return fmt.Errorf("box's install floor table names stepping-stone box %s, but there is no %s tag: a stone is a published box release",
+				row.Stone, tag)
+		}
+	}
 	return nil
 }
 
