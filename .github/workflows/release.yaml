@@ -334,7 +334,8 @@ jobs:
             exit 1
           fi
           # 200 means an earlier release published these bytes: a content tag must never
-          # move. 404 is the only answer that builds; any other status fails the release.
+          # move. 404 or any other status whose body names NAME_UNKNOWN (GHCR before the
+          # package exists) builds; any other answer fails the release.
           token=$(curl -fsSL -u "${GITHUB_ACTOR}:${GITHUB_TOKEN}" \
             "https://ghcr.io/token?service=ghcr.io&scope=repository:swizzin/s5n-prep:pull" |
             jq -r '.token // empty' || true)
@@ -342,14 +343,21 @@ jobs:
             echo "no pull token for swizzin/s5n-prep" >&2
             exit 1
           fi
-          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+          body="${RUNNER_TEMP}/manifest.json"
+          status=$(curl -sS -o "$body" -w '%{http_code}' \
             -H "Authorization: Bearer ${token}" \
             -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
             "https://ghcr.io/v2/swizzin/s5n-prep/manifests/${tag}")
           case "$status" in
             200) build=false; echo "${PREP_IMAGE}:${tag} is already published: not rebuilding" ;;
             404) build=true ;;
-            *) echo "${PREP_IMAGE}:${tag}: registry answered HTTP ${status}" >&2; exit 1 ;;
+            *) if jq -e '[.errors[]? | select(.code == "NAME_UNKNOWN")] | length > 0' "$body" >/dev/null; then
+                 echo "${PREP_IMAGE}:${tag}: package does not exist yet (HTTP ${status} NAME_UNKNOWN): building"
+                 build=true
+               else
+                 echo "${PREP_IMAGE}:${tag}: registry answered HTTP ${status}: $(cat "$body")" >&2
+                 exit 1
+               fi ;;
           esac
           {
             echo "tag=${tag}"

@@ -40,11 +40,11 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `usage: s5n-prep <command> [flags]
 
 commands:
-  seed             write the config files an app reads at start: s5n seed <app> --settings=<json>
+  seed             write the config files an app reads at start: s5n-prep seed <app> --settings=<json>
   jfa-account      make the Jellyfin account jfa-go signs in as
   rpc-filter       forward rTorrent's XML-RPC requests, allowing only the methods a profile's clients send
-  wait-login       wait until the box's login answers its discovery document before an app starts
-  probe            dial an address and report whether it opened, or listen on a port, for box's network proofs
+  wait-login       wait for the login to answer before an app starts
+  probe            dial an address, or listen on a port, for box's network checks
 `)
 	os.Exit(2)
 }
