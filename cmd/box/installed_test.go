@@ -92,13 +92,13 @@ func TestBareApplyKeepsTheInstalledRelease(t *testing.T) {
 	flags := applyFlagsFor(t, "--chart-repo", testChartRepo)
 	order := &applyOrder{}
 	charts := &recordingCharts{}
-	state := release.ReleaseState{Exists: true, ChartVersion: "0.5.0", Revision: 4, Status: "deployed"}
+	state := release.ReleaseState{Exists: true, ChartVersion: "0.6.0", Revision: 4, Status: "deployed"}
 
 	opts, err := runApplyPlan(t, flags.options(), order, charts, state)
 	if err != nil {
 		t.Fatalf("applyRelease: %v", err)
 	}
-	if got, want := opts.ChartRef(), (release.ChartRef{Repo: testChartRepo, Version: "0.5.0"}); got != want {
+	if got, want := opts.ChartRef(), (release.ChartRef{Repo: testChartRepo, Version: "0.6.0"}); got != want {
 		t.Fatalf("apply asks for %+v, want the installed release %+v", got, want)
 	}
 	if len(charts.refs) != 1 || charts.refs[0] != opts.ChartRef() {
@@ -130,16 +130,16 @@ func TestBareApplyWithNothingInstalledAsksForTheNewest(t *testing.T) {
 }
 
 func TestApplyAcceptsTheInstalledReleaseItNames(t *testing.T) {
-	flags := applyFlagsFor(t, "--chart-repo", testChartRepo, "--chart-version", "0.5.0")
+	flags := applyFlagsFor(t, "--chart-repo", testChartRepo, "--chart-version", "0.6.0")
 	order := &applyOrder{}
 	charts := &recordingCharts{}
-	state := release.ReleaseState{Exists: true, ChartVersion: "0.5.0", Revision: 4, Status: "deployed"}
+	state := release.ReleaseState{Exists: true, ChartVersion: "0.6.0", Revision: 4, Status: "deployed"}
 
 	opts, err := runApplyPlan(t, flags.options(), order, charts, state)
 	if err != nil {
 		t.Fatalf("the installed release was refused: %v", err)
 	}
-	if got, want := opts.ChartRef(), (release.ChartRef{Repo: testChartRepo, Version: "0.5.0"}); got != want {
+	if got, want := opts.ChartRef(), (release.ChartRef{Repo: testChartRepo, Version: "0.6.0"}); got != want {
 		t.Fatalf("apply asks for %+v, want %+v", got, want)
 	}
 	if got, want := order.got(), "release chart confirm write"; got != want {
@@ -148,15 +148,15 @@ func TestApplyAcceptsTheInstalledReleaseItNames(t *testing.T) {
 }
 
 func TestApplyRefusesAChartVersionThatWouldMoveTheRelease(t *testing.T) {
-	flags := applyFlagsFor(t, "--chart-repo", testChartRepo, "--chart-version", "0.6.0")
+	flags := applyFlagsFor(t, "--chart-repo", testChartRepo, "--chart-version", "0.7.0")
 	order := &applyOrder{}
-	state := release.ReleaseState{Exists: true, ChartVersion: "0.5.0", Revision: 4, Status: "deployed"}
+	state := release.ReleaseState{Exists: true, ChartVersion: "0.6.0", Revision: 4, Status: "deployed"}
 
 	_, err := runApplyPlan(t, flags.options(), order, &recordingCharts{}, state)
 	if err == nil {
 		t.Fatal("a --chart-version that moves the release was accepted")
 	}
-	if got, want := err.Error(), "apply keeps the installed release (0.5.0): box update moves it to 0.6.0"; got != want {
+	if got, want := err.Error(), "apply keeps the installed release (0.6.0): box update moves it to 0.7.0"; got != want {
 		t.Fatalf("refusal = %q, want %q", got, want)
 	}
 	// The log is everything a run reached: the release read, and not the chart

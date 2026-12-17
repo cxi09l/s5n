@@ -129,6 +129,7 @@ func runRollback(ctx context.Context, args []string) {
 		Holds:   update.FileHolds{},
 		Confirm: confirmer(out, *o.yes),
 		Say:     out,
+		Floor:   update.InstallFloor,
 	}
 	if _, err := rb.Run(ctx, opts); err != nil {
 		if errors.Is(err, release.ErrCancelled) {

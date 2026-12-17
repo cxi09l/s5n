@@ -400,6 +400,22 @@ func TestRollbackRefusesBeforeAnythingStops(t *testing.T) {
 			},
 			want: "sonarr is pinned in your values (5.0.0); remove the pin, or pass --pin to replace it",
 		},
+		{
+			name: "the installed release is below the install floor",
+			tweak: func(h *rollbackHarness) {
+				h.r.Floor = InstallFloor
+			},
+			want: "installed release 0.5.0 is below the install floor 0.6.0. Run `sudo box update` first",
+		},
+		{
+			name: "the snapshot returns the app to a release below the floor",
+			tweak: func(h *rollbackHarness) {
+				h.r.Floor = InstallFloor
+				h.charts.publishVariants("0.6.0", "", "", rollbackVariants())
+				h.rel.state.ChartVersion = "0.6.0"
+			},
+			want: "sonarr can't roll back to release 0.4.0. It is below the install floor 0.6.0",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
