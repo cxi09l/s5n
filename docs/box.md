@@ -1341,6 +1341,27 @@ platform version every release back to its floor pins. That isn't hypothetical:
 release between those two steps, and for longer when the chart step fails. A release
 older than box's floor is one box will only update.
 
+**An install floor (decided).** box carries an install floor in code: the oldest installed
+release it updates, applies or rolls back from, matching the chart's current
+`upgrade-from`. Below the floor, `box update` steps the install over it with a
+stepping-stone box: an older published box that still reads installs from the previous
+floor, verified over its tag and checksums exactly as a self-update is, written by root
+to a fresh 0700 directory under `/var/lib/s5n` (never `$TMPDIR`, which hardened hosts
+may mount `noexec`) and run as `<stone> update --hold-box --chart-version <reach>` for
+the newest chart it meets `min-box` for. The stone pass runs before box parses the rest
+of the install's state and reads only two floor-stable values, the kubeconfig path in
+the cluster record and the grant's `namespace`; raising the floor may never change the
+shape of either. Each stone re-reads the installed release, so an install several
+raises behind takes one stone per raise; a packaged box still runs stones, stones need
+root, and `--check` lists them without running any. `box apply` and `box rollback`
+below the floor refuse before writing anything and name `box update`.
+
+box compiles the raises in oldest-first: each row gives the new floor and the newest box
+that still reads the previous floor. Raising the floor is one change: delete the
+compatibility code and add its row, naming a published box release, in the same commit.
+`hack/release floors` checks the table, keeps the floor at or below the chart's
+`upgrade-from`, and requires each stone's box tag outside a cut.
+
 **box only uses published charts (decided).** It pulls a released chart by version from
 the OCI registry and reads the schema, manifest and annotations from that artifact. It
 never loads `charts/` from its own tree, so a box built from main can't depend on
