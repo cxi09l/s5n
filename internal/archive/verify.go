@@ -117,13 +117,13 @@ func checkEntry(archive string, w io.Writer, m *Manifest, tr *tar.Reader, hdr *t
 		return Seen{}, fmt.Errorf("%s: %s: mode %q is not octal", archive, name, e.Mode)
 	}
 	if uint32(hdr.Mode)&0o7777 != uint32(want) {
-		return Seen{}, fmt.Errorf("%s: %s is %04o and its manifest says %04o", archive, name, hdr.Mode, want)
+		return Seen{}, fmt.Errorf("%s: %s is %04o and its manifest says %04o, so it does not match its manifest%s", archive, name, hdr.Mode, want, editedHint(name))
 	}
 	seen := Seen{Name: name, Kind: EntryFile, Size: e.Size}
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		if e.Size != 0 || e.SHA256 != digest(nil) {
-			return Seen{}, fmt.Errorf("%s does not match its manifest", name)
+			return Seen{}, fmt.Errorf("%s does not match its manifest%s", name, editedHint(name))
 		}
 		seen.Kind = EntryDir
 		return seen, nil
@@ -138,15 +138,15 @@ func checkEntry(archive string, w io.Writer, m *Manifest, tr *tar.Reader, hdr *t
 			return Seen{}, fmt.Errorf("read %s: %w", name, err)
 		}
 		if n != e.Size {
-			return Seen{}, fmt.Errorf("%s is %d bytes and its manifest says %d", name, n, e.Size)
+			return Seen{}, fmt.Errorf("%s is %d bytes and its manifest says %d, so it does not match its manifest%s", name, n, e.Size, editedHint(name))
 		}
 		if got := hex.EncodeToString(h.Sum(nil)); got != e.SHA256 {
-			return Seen{}, fmt.Errorf("%s does not match its manifest: sha256 %s, want %s", name, got, e.SHA256)
+			return Seen{}, fmt.Errorf("%s does not match its manifest: sha256 %s, want %s%s", name, got, e.SHA256, editedHint(name))
 		}
 		return seen, nil
 	case tar.TypeSymlink:
 		if int64(len(hdr.Linkname)) != e.Size || digest([]byte(hdr.Linkname)) != e.SHA256 {
-			return Seen{}, fmt.Errorf("%s does not match its manifest", name)
+			return Seen{}, fmt.Errorf("%s does not match its manifest%s", name, editedHint(name))
 		}
 		seen.Kind = EntryLink
 		return seen, nil
@@ -154,4 +154,13 @@ func checkEntry(archive string, w io.Writer, m *Manifest, tr *tar.Reader, hdr *t
 		return Seen{}, fmt.Errorf("%s holds a hardlink, %s -> %s: box writes none, so this is not an archive box wrote", archive, name, hdr.Linkname)
 	}
 	return Seen{}, fmt.Errorf("%s holds %s, which is a %s: an archive carries files, directories and links", archive, name, typeName(hdr.Typeflag))
+}
+
+// editedHint names drift as a hand edit or damage: the plan in an unpacked
+// directory is the one entry a person may edit, and the archive file refuses it.
+func editedHint(name string) string {
+	if name == PlanName {
+		return ". To apply an edited plan, unpack the snapshot with `tar xzf` and pass the directory"
+	}
+	return ". The snapshot was changed or damaged after it was written. Only " + PlanName + " may be edited"
 }

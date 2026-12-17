@@ -131,11 +131,22 @@ func openSnapshot(file string, out say.Reporter) (*bundle.Opened, func(), error)
 		}
 		file = newest
 	}
-	// Read the plan first: an unparseable plan refuses before extraction, and
-	// whole-travelling bulk stays in the snapshot for staging.
-	p, err := snapshotPlan(file)
-	if err != nil {
-		return nil, func() {}, err
+	info, statErr := os.Stat(file)
+	unpacked := statErr == nil && info.IsDir()
+	if unpacked {
+		// A trailing slash would put the working copy and report inside the
+		// snapshot directory.
+		file = filepath.Clean(file)
+	}
+	var p *plan.Plan
+	if !unpacked {
+		// Read the plan first: an unparseable plan refuses before extraction, and
+		// whole-travelling bulk stays in the snapshot for staging.
+		var err error
+		p, err = snapshotPlan(file, file)
+		if err != nil {
+			return nil, func() {}, err
+		}
 	}
 	// Work beside the snapshot, never /tmp, which is RAM on Fedora and Arch.
 	dir, done, err := work.New(filepath.Dir(file))
@@ -143,22 +154,57 @@ func openSnapshot(file string, out say.Reporter) (*bundle.Opened, func(), error)
 		return nil, func() {}, fmt.Errorf("a private directory for the snapshot: %w", err)
 	}
 	cleanup := done
+	source := file
+	if unpacked {
+		m, err := archive.ReadDirManifest(file)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+		// Refuse here, naming the directory, not the archive packed from it.
+		if _, ok := m.Entries[archive.PlanName]; !ok {
+			cleanup()
+			return nil, func() {}, fmt.Errorf("%s: %s lists no %s. Unpack the snapshot again", file, archive.ManifestName, archive.PlanName)
+		}
+		if err := bundle.CheckRoomForPack(dir, m, nil); err != nil {
+			cleanup()
+			return nil, func() {}, fmt.Errorf("%s: %w", file, err)
+		}
+		file = filepath.Join(dir, "snapshot.tar.gz")
+		if err := archive.Pack(source, file, func(name string) bool { return name == archive.PlanName }); err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+		p, err = snapshotPlan(file, source)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, err
+		}
+	}
 	opened, err := bundle.Open(file, filepath.Join(dir, "snapshot"), keepFor(p), nil)
 	if err != nil {
 		cleanup()
+		if unpacked {
+			err = fmt.Errorf("%s: %w", source, err)
+		}
 		return nil, func() {}, err
+	}
+	if unpacked {
+		// The report and later working copies stay beside the directory, not
+		// beside the temporary archive the run made.
+		opened.Path = source
 	}
 	switch opened.Mode {
 	case archive.ModeFinal, archive.ModeRehearsal:
 	case archive.ModeSurvey:
 		cleanup()
-		return nil, func() {}, fmt.Errorf("%s holds no configs: it is a survey of the source, and `box migrate cutover` writes the snapshot apply runs", file)
+		return nil, func() {}, fmt.Errorf("%s is a survey and holds no configs. Run `box migrate cutover` to write a final snapshot", source)
 	default:
 		cleanup()
-		return nil, func() {}, fmt.Errorf("%s is a %q snapshot, and apply runs a final one: `box migrate cutover` writes it", file, opened.Mode)
+		return nil, func() {}, fmt.Errorf("%s is a %s snapshot; apply needs a final one. Run `box migrate cutover` to write it", source, opened.Mode)
 	}
 	// The file goes to the log: a refusal's command already names it (rule 1).
-	out.Detail(fmt.Sprintf("snapshot: %s (%s)", file, opened.Mode))
+	out.Detail(fmt.Sprintf("snapshot: %s (%s)", source, opened.Mode))
 	return opened, cleanup, nil
 }
 
@@ -183,12 +229,12 @@ func keepFor(p *plan.Plan) archive.Filter {
 }
 
 // snapshotPlan reads the plan before extraction, to decide what to keep.
-func snapshotPlan(file string) (*plan.Plan, error) {
+func snapshotPlan(file, name string) (*plan.Plan, error) {
 	raw, err := archive.ReadEntry(file, archive.PlanName)
 	if err != nil {
 		return nil, err
 	}
-	return parsePlan(raw, file)
+	return parsePlan(raw, name)
 }
 
 // parsePlan names the snapshot and entry a refusal is about.

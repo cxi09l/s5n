@@ -1689,7 +1689,8 @@ data. Everything it will change is written down before it changes anything.
 
 - **Three verbs (decided).** `box migrate discover [--rehearsal]` reads a source and
   writes the plan, `box migrate cutover [--replace-cluster]` takes the final snapshot on
-  the source host, and `box migrate apply [file]` installs or adopts from a snapshot.
+  the source host, and `box migrate apply [file]` installs or adopts from a snapshot
+  file or an unpacked snapshot directory.
   Each of them takes `--values`, and applies exactly that file's values.
 - **One place for snapshots (decided).** They live in `/var/lib/s5n/migrate/`; discover
   writes there, or where `--out` names a file, and `box migrate apply` with no file
@@ -1712,8 +1713,10 @@ data. Everything it will change is written down before it changes anything.
   rewriter's check pass, which writes nothing, against the draft plan. An address or a
   path that cannot be settled becomes a plan entry with a default and a one-line reason
   rather than a refusal after install; a guided run asks those questions, an unattended
-  one writes the defaults and says so. apply refuses only for drift: a plan edited by
-  hand, or an adoption into a box that already runs something the plan names.
+  one writes the defaults and says so. apply refuses only for drift: a snapshot entry
+  edited or damaged since it was taken, or an adoption into a box that already runs
+  something the plan names. A plan edited by hand is the exception: unpack the snapshot
+  and apply the directory.
 - **box never stops or resets a source (decided).** It prints the command for the
   platform it found — `kubectl scale`, `docker stop`, `systemctl stop`, the reset recipe
   for a cluster it didn't install — shown as one to double-check, and the operator runs
@@ -1796,7 +1799,10 @@ data. Everything it will change is written down before it changes anything.
   are inside it, and its mode says which of those apply may run. It holds secrets — API keys, the Plex token, qBittorrent's password
   hash — so it is root-only, 0600. `box backup` (planned) writes the same file from box
   itself, and `restore` (planned) is `migrate apply` of that snapshot: one format, one
-  apply path.
+  apply path. A snapshot may be unpacked with `tar xzf` and passed to `box migrate
+  apply` as a directory; that is how a plan edited by hand is applied. Every entry but
+  `plan.yaml` is checked against the manifest, and `plan.yaml` may be edited and is
+  parsed as usual.
 - **A config travels as what the app cannot rebuild (decided, hers).** Every app's config
   directory is copied whole — apply rewrites the copy and a file a rewriter never reads
   still has to come across — except the media servers whose config is mostly a library.
@@ -2081,9 +2087,10 @@ data. Everything it will change is written down before it changes anything.
   changes with counts per file and table and asks once. Unattended,
   `box migrate apply <snapshot> --yes` runs the plan and nothing else. The snapshot
   carries the configs apply will rewrite, so the checks discover and cutover ran are the
-  checks apply repeats: what apply refuses for is drift — a plan or a config that
-  changed since the snapshot was taken — and it refuses before its first write, naming
-  the app, the file and the plan key that would settle it.
+  checks apply repeats: what apply refuses for is drift — a config or other entry that
+  changed since the snapshot was taken (except `plan.yaml` when the unpacked directory
+  is applied) — and it refuses before its first write, naming the app, the file and the
+  plan key that would settle it.
 - **The path table is per app (proposed).** Each app saw its own paths: an Arr may see
   the library at `/library` while qBittorrent sees the same downloads at `/downloads`.
   So the plan maps paths per app, from the mounts discovery found:

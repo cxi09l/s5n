@@ -336,7 +336,7 @@ func instanceName(name string) bool {
 
 // Opened is a snapshot extracted into a private directory, with each part's path.
 type Opened struct {
-	// Path is the file it was opened from.
+	// Path is the snapshot file or unpacked directory it was opened from.
 	Path string
 	// Dir is the private directory it was extracted into.
 	Dir string
@@ -360,6 +360,9 @@ type Opened struct {
 	Contents map[string]Contents
 	// manifest is the verified entry list, which Stage writes from.
 	manifest *archive.Manifest
+	// archive is the snapshot file Stage extracts from: a directory was packed
+	// into a temporary one beside the extraction.
+	archive string
 }
 
 // Contents is what a snapshot holds of one app's config.
@@ -371,13 +374,13 @@ type Contents struct {
 	Tree bool
 }
 
-// Open verifies a snapshot and extracts it into dir, which must not exist yet and
-// belongs to the caller afterwards. A snapshot with no plan is refused. keep
-// decides what is extracted now, nil extracting everything: a run leaves the bulk
-// of a config that is also a library (Plex's artwork) for Stage, extracting the
-// state alone so the checks read it. disk is where room is asked about, nil
-// meaning the host's own, and the extraction is refused before its first write
-// when the manifest's bytes do not fit.
+// Open verifies a snapshot file and extracts what a run reads into dir, which
+// must not exist yet and belongs to the caller afterwards. A snapshot with no
+// plan is refused. keep decides what is extracted now, nil extracting
+// everything: a run leaves the bulk of a config that is also a library (Plex's
+// artwork) for Stage, extracting the state alone so the checks read it. disk is
+// where room is asked about, nil meaning the host's own, and the extraction is
+// refused before its first write when the manifest's bytes do not fit.
 func Open(file, dir string, keep archive.Filter, disk space.Disk) (*Opened, error) {
 	m, held, err := verify(file, keep)
 	if err != nil {
@@ -389,13 +392,21 @@ func Open(file, dir string, keep archive.Filter, disk space.Disk) (*Opened, erro
 	if err := archive.Extract(file, dir, m, keep, nil); err != nil {
 		return nil, err
 	}
-	o := &Opened{Path: file, Dir: dir, Mode: m.Mode, Box: m.Box, Source: map[string][]byte{}, Configs: map[string]string{}, Contents: held, manifest: m}
+	return finishOpen(file, dir, m, held)
+}
+
+// finishOpen reads the plan, report, sources and config directories a run reads
+// out of the private copy.
+func finishOpen(file, dir string, m *archive.Manifest, held map[string]Contents) (*Opened, error) {
+	o := &Opened{Path: file, Dir: dir, Mode: m.Mode, Box: m.Box, Source: map[string][]byte{}, Configs: map[string]string{}, Contents: held, manifest: m, archive: file}
 	if at, err := time.Parse(time.RFC3339, m.Created); err == nil {
 		o.Taken = at.UTC()
 	}
-	if o.Plan, err = readPart(dir, archive.PlanName); err != nil {
+	plan, err := readPart(dir, archive.PlanName)
+	if err != nil {
 		return nil, err
 	}
+	o.Plan = plan
 	if len(o.Plan) == 0 {
 		return nil, fmt.Errorf("%s holds no %s: a snapshot is the plan apply runs, and this one has none", file, archive.PlanName)
 	}
@@ -473,13 +484,13 @@ func (o *Opened) parts() error {
 	return nil
 }
 
-// Stage writes one instance's whole tree out of the snapshot into name, inside the
-// config root the caller holds, owned by uid:gid: the other half of Open's filter,
-// straight from the archive, so the bulk is never a second copy on the host. Bytes
-// are checked against the manifest again.
+// Stage writes one instance's whole tree out of the snapshot into name, inside
+// the config root the caller holds, owned by uid:gid: the other half of Open's
+// filter, straight from the archive, so the bulk is never a second copy on the
+// host. Bytes are checked against the manifest again.
 func (o *Opened) Stage(instance string, config *safefs.Anchor, name string, uid, gid int) (Contents, error) {
 	prefix := archive.ConfigPrefix + "/" + instance
-	if err := archive.ExtractTree(config, name, o.Path, prefix, o.manifest, &archive.Owner{UID: uid, GID: gid}); err != nil {
+	if err := archive.ExtractTree(config, name, o.archive, prefix, o.manifest, &archive.Owner{UID: uid, GID: gid}); err != nil {
 		return Contents{}, err
 	}
 	return o.Contents[instance], nil
@@ -511,6 +522,20 @@ func roomFor(dir string, m *archive.Manifest, keep archive.Filter, disk space.Di
 		}
 		need += e.Size
 	}
+	return checkRoom(dir, need, disk, "extracting the snapshot's plan, report and state")
+}
+
+// CheckRoomForPack refuses an unpacked snapshot whose temporary archive will not
+// fit at dir: the packed size is about the sum of the manifest's entry sizes.
+func CheckRoomForPack(dir string, m *archive.Manifest, disk space.Disk) error {
+	var need int64
+	for _, e := range m.Entries {
+		need += e.Size
+	}
+	return checkRoom(dir, need, disk, "packing the unpacked snapshot")
+}
+
+func checkRoom(dir string, need int64, disk space.Disk, what string) error {
 	if need == 0 {
 		return nil
 	}
@@ -522,8 +547,8 @@ func roomFor(dir string, m *archive.Manifest, keep archive.Filter, disk space.Di
 		return fmt.Errorf("the room %s needs: %w", dir, err)
 	}
 	if free < need {
-		return fmt.Errorf("extracting the snapshot's plan, report and state needs %s and %s is free at %s: box extracts it beside the snapshot, so the room has to be there",
-			space.Human(need), space.Human(free), dir)
+		return fmt.Errorf("%s needs %s, and %s has only %s free. Free up space and run this again",
+			what, space.Human(need), dir, space.Human(free))
 	}
 	return nil
 }

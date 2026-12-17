@@ -494,7 +494,7 @@ var (
 	migrateApplyHelp = helpPage{
 		summary: "Set up a box from a snapshot, or adopt the snapshot into this one.",
 		usage:   []string{"sudo box migrate apply [<snapshot>] [flags]"},
-		args:    []helpRow{{"<snapshot>", "the snapshot to apply (default: the newest in " + bundle.Dir + "/)"}},
+		args:    []helpRow{{"<snapshot>", "the snapshot file or unpacked directory to apply (default: the newest in " + bundle.Dir + "/)"}},
 		groups: []helpGroup{
 			{"Answers", []string{"domain", "login", "password-file", "config-path", "box-namespace"}},
 			{"Options", []string{"details", "yes", "plain", "trust-network-policy"}},
@@ -503,6 +503,7 @@ var (
 		examples: []helpRow{
 			{"sudo box migrate apply", "set up from the newest snapshot"},
 			{"sudo box migrate apply ./migrate-final.tar.gz", "set up from a snapshot carried from another host"},
+			{"sudo box migrate apply ./migrate-final/", "set up from an unpacked snapshot whose plan you edited"},
 		},
 		docs: "/guides/migrate/",
 	}
