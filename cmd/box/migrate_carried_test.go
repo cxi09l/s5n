@@ -8,12 +8,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/swizzin/s5n/internal/archive"
 	"github.com/swizzin/s5n/internal/migrate/bundle"
+	"github.com/swizzin/s5n/internal/migrate/discover"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/say"
 )
@@ -81,5 +84,94 @@ func TestCutoverCarriesTheEarlierReadsAnswers(t *testing.T) {
 	}
 	if found == nil || found.Default || found.Leave || found.App != "qbittorrent" {
 		t.Fatalf("the plan's rule for the carried address = %+v, want it answered with qbittorrent", found)
+	}
+}
+
+func TestCutoverCarriesASurveysAnswerAfterARefusedRun(t *testing.T) {
+	manifests, root := unsettledSource(t)
+	writePbhFixture(t, root)
+	manifests = addPbhWorkload(t, manifests)
+	dir := t.TempDir()
+	at := time.Date(2026, 11, 23, 4, 0, 0, 0, time.UTC)
+	// The survey answered the one question this source asks.
+	do := readOf(t)
+	do.Out, do.FromDir, do.Root = filepath.Join(dir, bundle.FileName(archive.ModeSurvey, at)), manifests, root
+	do.Now = func() time.Time { return at }
+	ask := &fakeSelect{answers: []string{"sonarr"}}
+	do.Prompt = ask
+	if _, err := migrateDiscover(context.Background(), do, &say.Plain{W: &bytes.Buffer{}}); err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if len(ask.asked) != 1 {
+		t.Fatalf("the survey asked %d questions, want one", len(ask.asked))
+	}
+	// A cutover while the app still runs keeps its read as a survey.
+	running := discover.Running{App: "pbh", Kind: "Deployment", Namespace: "media", Name: "pbh", Replicas: 1, Pods: []string{"pbh-abc"}}
+	o := cutoverOptionsFor(t, manifests)
+	o.Root = root
+	o.Out = filepath.Join(dir, "final.tar.gz")
+	o.Replace = true
+	o.Now = func() time.Time { return at.Add(time.Minute) }
+	o.Prompt = &fakeSelect{}
+	if err := cutover(context.Background(), o, &say.Plain{W: &bytes.Buffer{}}, proofOf(running)); !errors.Is(err, errCutoverStillRunning) {
+		t.Fatalf("the refused cutover = %v, want the still-running refusal", err)
+	}
+	// The next cutover carries the survey's answer instead of asking again.
+	o.Now = func() time.Time { return at.Add(2 * time.Minute) }
+	asker := &fakeSelect{}
+	o.Prompt = asker
+	reporter, text := recording()
+	if err := cutover(context.Background(), o, reporter, proofOf()); !errors.Is(err, errCutoverStopped) {
+		t.Fatalf("cutover = %v\n%s", err, text.String())
+	}
+	if len(asker.asked) != 0 {
+		t.Errorf("cutover asked %d questions after a survey had answered: %v", len(asker.asked), asker.asked)
+	}
+	if !strings.Contains(text.String(), "example.com:443 → sonarr") {
+		t.Errorf("the run does not say what it carried:\n%s", text.String())
+	}
+}
+
+func TestCutoverAsksAgainWhenTheSourceMovedAnAnsweredAddress(t *testing.T) {
+	manifests, root := unsettledSource(t)
+	writePbhFixture(t, root)
+	manifests = addPbhWorkload(t, manifests)
+	dir := t.TempDir()
+	o := cutoverOptionsFor(t, manifests)
+	o.Root = root
+	o.Out = filepath.Join(dir, "final.tar.gz")
+	o.Replace = true
+	// The earlier read answered example.com:443 for the source that kept
+	// PeerBanHelper's config at /srv/apps/pbh.
+	prior := readPlan(t, o)
+	for i := range prior.Hosts {
+		if prior.Hosts[i].Default && prior.Hosts[i].App != "" {
+			prior.Hosts[i].Default = false
+			prior.Hosts[i].Why = "you chose qbittorrent"
+		}
+	}
+	writePrior(t, dir, time.Date(2026, 11, 23, 4, 0, 0, 0, time.UTC), prior)
+	// The source moved PeerBanHelper's config, so that answer was about a
+	// different question.
+	old := filepath.Join(root, "srv/apps/pbh")
+	if err := os.Rename(old, filepath.Join(root, "srv/apps/pbh-new")); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(manifests, "source.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(raw), "path: /srv/apps/pbh", "path: /srv/apps/pbh-new", 1)
+	if err := os.WriteFile(filepath.Join(manifests, "source.yaml"), []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asker := &fakeSelect{}
+	o.Prompt = asker
+	reporter, text := recording()
+	if err := cutover(context.Background(), o, reporter, proofOf()); !errors.Is(err, errCutoverStopped) {
+		t.Fatalf("cutover = %v\n%s", err, text.String())
+	}
+	if len(asker.asked) != 1 {
+		t.Fatalf("cutover asked %d questions, want the changed address asked again:\n%s", len(asker.asked), text.String())
 	}
 }

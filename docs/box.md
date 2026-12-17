@@ -1730,6 +1730,9 @@ data. Everything it will change is written down before it changes anything.
   same source -- the host in its `source` block and the namespaces it was read for -- and
   the run says which one it compared against. An app this read has and the earlier one did
   not is new, listed and kept. A read the cutover stops on is kept as a survey either way.
+  If the same app at the same path asks the same question, cutover reuses the earlier
+  read's answer and lists the answers it reused. If the source changed, the question is
+  asked again.
 - **The source's cluster is kept by default (decided).** A kept cluster is self-managed:
   box installs onto it, manages none of its version, and the whole cutover runs in one
   go — platform, install, adoption — with the source's workloads left at 0. Before it
