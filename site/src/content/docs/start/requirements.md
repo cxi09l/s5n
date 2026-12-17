@@ -11,9 +11,9 @@ description: What s5n assumes about the server it runs on.
 - No bare IP. Every box needs a DNS name (`example.com`), and a record for each app served at its own
   name (Seerr, Plex's web app, PeerBanHelper); a wildcard covers them all (`*.example.com`).
 - Runs wherever `k0s`, `k3s` or `kubeadm` runs.
-- Hosts running firewalld (the Fedora family) work out of the box: when box installs the
-  cluster, it lets the cluster's own networks through the firewall. On a cluster you
-  already run, it prints the commands instead of guessing at its networks.
+- Servers running firewalld (the Fedora family) work out of the box. When box installs the
+  cluster, it opens the firewall for the cluster's networks. If you already run a cluster,
+  box prints the firewall commands for you to run instead.
 
 ## Supporting Software
 
