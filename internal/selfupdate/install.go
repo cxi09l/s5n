@@ -19,40 +19,13 @@ import (
 // before the old binary is copied aside, and every write is a temporary name
 // renamed into place.
 func install(ctx context.Context, o Options, version, binary string, key ed25519.PublicKey) error {
-	sums, err := get(ctx, o, o.assetURL(version, sumsAsset), sumsAsset, o.maxMetadataBytes())
-	if err != nil {
-		return err
-	}
-	signature, err := get(ctx, o, o.assetURL(version, sigAsset), sigAsset, o.maxMetadataBytes())
-	if err != nil {
-		return err
-	}
-	if err := VerifySums(key, version, sums, signature); err != nil {
-		return err
-	}
-
-	name := binaryAsset()
-	want, err := sumFor(sums, name)
-	if err != nil {
-		return err
-	}
-
 	dir := filepath.Dir(binary)
-	staged, err := download(ctx, o, o.assetURL(version, name), name, dir, o.maxBinaryBytes())
+	staged, err := verifyRelease(ctx, o, version, dir, key)
 	if err != nil {
 		return err
 	}
 	// No-op after the rename; removes the staged file on any earlier failure.
 	defer os.Remove(staged) //nolint:forbidigo // box's own binary, in the directory root installed it in: /usr/local/bin on a host, root's
-
-	// Hash the staged file, not the download count: the disk is what will run.
-	got, err := hashFile(staged)
-	if err != nil {
-		return err
-	}
-	if got != want {
-		return fmt.Errorf("the release's %s is not the binary its %s names (sha256 %s, want %s): refusing to install it", name, sumsAsset, got, want)
-	}
 
 	// Keep the old binary before the new one lands: the path must always name
 	// a working box.
@@ -66,6 +39,46 @@ func install(ctx context.Context, o Options, version, binary string, key ed25519
 	// crash. A failed sync is not a failed update: the bytes are in place.
 	_ = syncDir(dir)
 	return nil
+}
+
+// verifyRelease fetches one release's signed checksums and its binary into
+// dir, checks the signature over the tag, then the binary's sha256. It returns
+// the staged binary, mode 0755; the caller renames it into place. Self-update
+// and a stepping-stone box share this verification.
+func verifyRelease(ctx context.Context, o Options, version, dir string, key ed25519.PublicKey) (string, error) {
+	sums, err := get(ctx, o, o.assetURL(version, sumsAsset), sumsAsset, o.maxMetadataBytes())
+	if err != nil {
+		return "", err
+	}
+	signature, err := get(ctx, o, o.assetURL(version, sigAsset), sigAsset, o.maxMetadataBytes())
+	if err != nil {
+		return "", err
+	}
+	if err := VerifySums(key, version, sums, signature); err != nil {
+		return "", err
+	}
+
+	name := binaryAsset()
+	want, err := sumFor(sums, name)
+	if err != nil {
+		return "", err
+	}
+
+	staged, err := download(ctx, o, o.assetURL(version, name), name, dir, o.maxBinaryBytes())
+	if err != nil {
+		return "", err
+	}
+	// Hash the staged file, not the download count: the disk is what will run.
+	got, err := hashFile(staged)
+	if err != nil {
+		_ = os.Remove(staged) //nolint:forbidigo // box's own binary or a fresh root-owned 0700 stone directory
+		return "", err
+	}
+	if got != want {
+		_ = os.Remove(staged) //nolint:forbidigo // box's own binary or a fresh root-owned 0700 stone directory
+		return "", fmt.Errorf("the release's %s is not the binary its %s names (sha256 %s, want %s): refusing to install it", name, sumsAsset, got, want)
+	}
+	return staged, nil
 }
 
 // get fetches one small asset whole, refusing one over the cap while reading.

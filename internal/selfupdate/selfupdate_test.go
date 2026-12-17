@@ -325,7 +325,7 @@ func TestUpdateRefusesWithoutRoot(t *testing.T) {
 	if err == nil {
 		t.Fatal("a non-root update replaced the binary")
 	}
-	if !strings.Contains(err.Error(), "root's next `box update`") {
+	if !strings.Contains(err.Error(), "only as root") {
 		t.Fatalf("Update refused with %q, want the refusal naming root's update", err)
 	}
 	if len(release.asked) != 0 {
