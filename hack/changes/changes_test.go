@@ -1690,3 +1690,132 @@ func TestARenameReadsBothSides(t *testing.T) {
 		t.Fatalf("a rename between two apps' files selected %q, want both", got)
 	}
 }
+
+// TestAK0sChangeRunsThePlatformScenarios: a change to hack/e2e-k0s.sh or
+// hack/k0s-sums/** is only read by e2e-k0s and the cheap Go checks, so it selects
+// the platform scenarios and no app cell unless an app is also selected.
+func TestAK0sChangeRunsThePlatformScenarios(t *testing.T) {
+	dir, _ := newRepo(t)
+	const ciWorkflow = "name: ci\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo one\n"
+	writeFile(t, dir, "hack/e2e-k0s.sh", "#!/bin/bash\necho one\n")
+	writeFile(t, dir, "hack/k0s-sums/main.go", "package main\n\nvar one = 1\n")
+	writeFile(t, dir, "hack/k0s-sums/pins.go", "package main\n\nvar pins = 1\n")
+	writeFile(t, dir, "hack/e2e/apps/sonarr.sh", "values() { :; }\n")
+	writeFile(t, dir, ".github/workflows/ci.yaml", ciWorkflow)
+	commitAll(t, dir, "the k0s paths")
+	start := headOf(t, dir)
+	r := repo{root: dir}
+
+	nonPinWorkflow := strings.Replace(ciWorkflow, "echo one", "echo two", 1)
+
+	for _, tc := range []k0sChangeCase{{
+		name:     "e2e: the k0s script alone",
+		writes:   map[string]string{"hack/e2e-k0s.sh": "#!/bin/bash\necho two\n"},
+		platform: true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios"},
+	}, {
+		name:     "e2e: a k0s-sums package alone",
+		writes:   map[string]string{"hack/k0s-sums/main.go": "package main\n\nvar one = 2\n"},
+		platform: true,
+		reasonIn: []string{"hack/k0s-sums/main.go -> the platform scenarios"},
+	}, {
+		name:     "pr: the k0s script alone",
+		pr:       true,
+		writes:   map[string]string{"hack/e2e-k0s.sh": "#!/bin/bash\necho two\n"},
+		platform: true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios"},
+	}, {
+		name: "e2e: the k0s script beside an app's e2e file",
+		writes: map[string]string{
+			"hack/e2e-k0s.sh":         "#!/bin/bash\necho two\n",
+			"hack/e2e/apps/sonarr.sh": "values() { :; }\n# a comment\n",
+		},
+		apps:     []string{"sonarr"},
+		platform: true,
+		cells:    true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios", "hack/e2e/apps/sonarr.sh -> sonarr"},
+	}, {
+		name: "e2e: the k0s script beside a non-pin workflow change",
+		writes: map[string]string{
+			"hack/e2e-k0s.sh":           "#!/bin/bash\necho two\n",
+			".github/workflows/ci.yaml": nonPinWorkflow,
+		},
+		platform: true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios", ".github/workflows/ci.yaml -> a workflow: the lint job"},
+	}, {
+		name: "e2e: a k0s-sums package beside a path on no rule",
+		writes: map[string]string{
+			"hack/k0s-sums/pins.go": "package main\n\nvar pins = 2\n",
+			"code.go":               "package main\n\n// a line\n",
+		},
+		all:       true,
+		platform:  true,
+		scenarios: nil,
+		cells:     true,
+		reasonIn: []string{
+			"hack/k0s-sums/pins.go -> the platform scenarios",
+			"code.go -> not on the allowlist: every app",
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkK0sChange(t, dir, start, r, tc)
+		})
+	}
+}
+
+// k0sChangeCase is one row of the k0s selection table.
+type k0sChangeCase struct {
+	name      string
+	pr        bool // a pull request rather than a push to develop
+	writes    map[string]string
+	apps      []string
+	all       bool
+	platform  bool
+	scenarios []string
+	cells     bool
+	reasonIn  []string
+}
+
+// checkK0sChange applies one row's writes to the fixture and asserts the verdict.
+func checkK0sChange(t *testing.T, dir, start string, r repo, tc k0sChangeCase) {
+	t.Helper()
+	gitIn(t, dir, "checkout", "-q", "-B", "a-k0s-change", start)
+	for path, body := range tc.writes {
+		writeFile(t, dir, path, body)
+	}
+	commitAll(t, dir, "ci: a k0s change")
+	head := headOf(t, dir)
+	var v Verdict
+	var err error
+	if tc.pr {
+		v, err = r.pr(start, head)
+	} else {
+		v, err = r.e2e(start, head)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Run {
+		t.Errorf("Run=false, want the e2e to run (%s)", v.Reason)
+	}
+	if v.All != tc.all {
+		t.Errorf("All=%t, want %t (%s)", v.All, tc.all, v.Reason)
+	}
+	if got := strings.Join(v.Apps, " "); got != strings.Join(tc.apps, " ") {
+		t.Errorf("selected apps %q, want %q", got, strings.Join(tc.apps, " "))
+	}
+	if v.Platform != tc.platform {
+		t.Errorf("Platform=%t, want %t", v.Platform, tc.platform)
+	}
+	if got := strings.Join(v.Scenarios, " "); got != strings.Join(tc.scenarios, " ") {
+		t.Errorf("selected scenarios %q, want %q", got, strings.Join(tc.scenarios, " "))
+	}
+	if v.Cells != tc.cells {
+		t.Errorf("Cells=%t, want %t", v.Cells, tc.cells)
+	}
+	for _, line := range tc.reasonIn {
+		if !strings.Contains(v.Reason, line) {
+			t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
+		}
+	}
+}

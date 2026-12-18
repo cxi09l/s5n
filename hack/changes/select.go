@@ -71,6 +71,18 @@ const (
 // through the portal and reads the app list, the person's own row and the status stream.
 var apiScenarios = []string{"fresh"}
 
+// k0sScript and k0sSumsDir are the e2e-k0s job's own paths: only e2e-k0s runs the
+// script, and only e2e-k0s and the cheap Go checks read hack/k0s-sums. A change to
+// either runs the platform scenarios and no app cell unless an app is also selected.
+const (
+	k0sScript  = "hack/e2e-k0s.sh"
+	k0sSumsDir = "hack/k0s-sums/"
+)
+
+func isK0sPath(path string) bool {
+	return path == k0sScript || strings.HasPrefix(path, k0sSumsDir)
+}
+
 // confPackages maps a pre-start config seeder to the app whose file it writes. These
 // directories are named for the file they write, not for the app that reads it.
 var confPackages = map[string][]string{
@@ -202,6 +214,11 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 			paths = append(paths, c.old)
 		}
 		for _, path := range paths {
+			if isK0sPath(path) {
+				rows = append(rows, path+" -> the platform scenarios")
+				pins = true
+				continue
+			}
 			if isAPI(path) {
 				rows = append(rows, path+" -> the dashboard API: "+strings.Join(apiScenarios, " "))
 				api = true
