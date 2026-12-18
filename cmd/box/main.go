@@ -41,9 +41,9 @@ import (
 
 // The operator-visible AppArmor lines, shared by configure, apply and update.
 const (
-	appArmorExternalWarning   = "AppArmor: this host restricts unprivileged unconfined tasks and box does not manage this cluster's runtime; a host path profile such as transmission-daemon's can stack inside a pod and deny its config. Confine that runtime's containerd and runc (upgrade k0s to a release with containerd AppArmor management, confine k3s's or kubeadm's containerd), or use a host where box installs k0s"
-	appArmorStaleWarning      = "AppArmor: this host restricts unprivileged unconfined tasks and the s5n-runtime profile is not in place; run `sudo box update` to install it, restart k0s and recreate the apps"
-	appArmorConfiguredWarning = "AppArmor: installed the s5n-runtime profile and k0scontroller drop-in; k0s runs its old profile until it restarts, so run `sudo box update` to restart it and recreate the apps"
+	appArmorExternalWarning   = "AppArmor: box doesn't manage this cluster's runtime, so a host profile such as Transmission's can deny an app its config. Confine the cluster's containerd and runc, or run s5n on a k0s that box installs."
+	appArmorStaleWarning      = "AppArmor: the s5n-runtime profile isn't in place. Run `sudo box update` to install it; update restarts k0s and recreates the apps."
+	appArmorConfiguredWarning = "AppArmor: installed the s5n-runtime profile. k0s keeps its old profile until it restarts. Run `sudo box update` to restart it and recreate the apps."
 )
 
 // hostAppArmorRoot is the filesystem root AppArmor host reads use; a test points
