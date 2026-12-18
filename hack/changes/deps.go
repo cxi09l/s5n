@@ -98,9 +98,11 @@ func (s selector) dependency(c change, base, head string) (depKind, string) {
 	return notDep, ""
 }
 
-// jobs is which cheap jobs a diff can reach, by the same paths: go's module files need the
-// build and the linter, the chart's two release files need the chart validation and the
-// rehearsal, that validation's own script needs those two and shellcheck, a pin and Renovate's config need none (golangci-lint's version needs lint), and a path on no rule needs all five.
+// jobs is which cheap jobs a diff can reach, by the same paths: go's module files and Go
+// test files need the build and the linter, the chart's two release files need the chart
+// validation and the rehearsal, that validation's own script needs those two and
+// shellcheck, a non-pin workflow outside test.yaml needs lint, a pin and Renovate's config
+// need none (golangci-lint's version needs lint), and a path on no rule needs all five.
 // The union of the rows: a module bump beside a pin runs go, lint, chart and the rehearsal.
 func (s selector) jobs(changed []change, base, head string) Jobs {
 	if len(changed) == 0 {
@@ -110,6 +112,8 @@ func (s selector) jobs(changed []change, base, head string) Jobs {
 	chart := false
 	for _, c := range changed {
 		switch {
+		case isTestFileChange(c):
+			jobs.Go, jobs.Lint = true, true
 		case strings.HasPrefix(c.path, "site/") && (c.old == "" || strings.HasPrefix(c.old, "site/")):
 			// The docs site, which docs.yaml builds on its own and path-filters: the
 			// website's manifest is all a Renovate PR there touches.
@@ -123,6 +127,10 @@ func (s selector) jobs(changed []change, base, head string) Jobs {
 			chart, jobs.Shellcheck = true, true // the script both run, and the linter over it
 		case releasefiles.Inert[c.path] && c.old == "":
 			// Renovate reads its config; nothing ships it and no job reads it.
+		case isOtherWorkflowChange(c):
+			if !s.addNonTestWorkflowJobs(&jobs, c, base, head) {
+				return allJobs()
+			}
 		case workflowPath(c.path) && c.status == 'M' && s.patch != nil:
 			raw, err := s.patch(base, head, c.path)
 			if err != nil {
@@ -145,6 +153,31 @@ func (s selector) jobs(changed []change, base, head string) Jobs {
 		jobs.Chart, jobs.Rehearsal = true, true
 	}
 	return jobs
+}
+
+// addNonTestWorkflowJobs is what one non-test workflow change adds: Renovate's pin bump
+// keeps its line, any other workflow change is actionlint's, in the lint job. False
+// means the diff could not be read and every job runs.
+func (s selector) addNonTestWorkflowJobs(jobs *Jobs, c change, base, head string) bool {
+	if c.status != 'M' || s.patch == nil {
+		jobs.Lint = true
+		return true
+	}
+	raw, err := s.patch(base, head, c.path)
+	if err != nil {
+		return false
+	}
+	keys, ok := workflowPinKeys(raw)
+	if !ok {
+		jobs.Lint = true
+		return true
+	}
+	// The one literal `version:` in the workflows is golangci-lint's: a new linter
+	// release can fail the tree, and only the lint job finds out.
+	if keys["version"] {
+		jobs.Lint = true
+	}
+	return true
 }
 
 // workflowPath is a workflow file: one file directly under .github/workflows/.

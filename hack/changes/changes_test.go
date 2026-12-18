@@ -83,6 +83,8 @@ const testCatalog = `apps:
     description: films
   rtorrent:
     description: a torrent client
+  sabnzbd:
+    description: usenet
   sonarr:
     description: tv
 `
@@ -178,8 +180,8 @@ func fakeFiles(files map[string]string) selector {
 }
 
 // TestTheSelectionRule is the case table for the allowlist itself: a path selects the
-// apps it belongs to, one on no rule selects everything, and documentation selects
-// nothing.
+// apps it belongs to, one on no rule or a Go test selects nothing or everything as the
+// rule says, and documentation selects nothing.
 func TestTheSelectionRule(t *testing.T) {
 	files := map[string]string{
 		"base:charts/s5n/catalog.yaml": testCatalog,
@@ -193,21 +195,21 @@ func TestTheSelectionRule(t *testing.T) {
 	}{
 		{"an app's e2e file", "hack/e2e/apps/sonarr.sh", []string{"sonarr"}, false},
 		{"an app's wiring step", "internal/wiring/bazarr.go", []string{"bazarr"}, false},
-		{"an app's wiring test", "internal/wiring/bazarr_test.go", []string{"bazarr"}, false},
+		{"an app's wiring test", "internal/wiring/bazarr_test.go", nil, false},
 		{"an app's client", "internal/apps/sonarr.go", []string{"sonarr"}, false},
-		{"an app's client test", "internal/apps/sonarr_test.go", []string{"sonarr"}, false},
+		{"an app's client test", "internal/apps/sonarr_test.go", nil, false},
 		{"the shared client code", "internal/apps/http.go", nil, true},
-		{"a shared client test", "internal/apps/clients_test.go", nil, true},
-		{"a test named for no app", "internal/wiring/_test.go", nil, true},
+		{"a shared client test", "internal/apps/clients_test.go", nil, false},
+		{"a test named for no app", "internal/wiring/_test.go", nil, false},
 		{"the chart's validation", "hack/validate-chart.sh", nil, false},
 		{"an app's migration", "internal/migrate/deluge/rewrite.go", []string{"deluge"}, false},
 		{"a renamed migration directory", "internal/migrate/qbit/read.go", []string{"qbittorrent"}, false},
 		{"a shared migration", "internal/migrate/arr/arr.go", []string{"lidarr", "prowlarr", "radarr", "sonarr"}, false},
 		{"a config seeder", "internal/bazconf/conf.go", []string{"bazarr"}, false},
 		{"the rpc filter's package", "internal/rpcfilter/policy.go", []string{"flood", "rtorrent"}, false},
-		{"the rpc filter's own test", "internal/rpcfilter/filter_test.go", []string{"flood", "rtorrent"}, false},
+		{"the rpc filter's own test", "internal/rpcfilter/filter_test.go", nil, false},
 		{"the rpc filter's command", "internal/prep/rpc_filter.go", []string{"flood", "rtorrent"}, false},
-		{"the rpc filter's command test", "internal/prep/rpc_filter_test.go", []string{"flood", "rtorrent"}, false},
+		{"the rpc filter's command test", "internal/prep/rpc_filter_test.go", nil, false},
 		{"the wiring Job itself", "internal/wiring/wiring.go", nil, true},
 		{"the one pod spec", "charts/s5n/templates/workloads.yaml", nil, true},
 		{"the platform", "internal/platform/envoy.go", nil, true},
@@ -235,6 +237,82 @@ func TestTheSelectionRule(t *testing.T) {
 	}
 }
 
+// TestGoTestsAndNonTestWorkflowsSelectNoE2E: a Go test selects no e2e and runs go and
+// lint; a workflow outside test.yaml selects no e2e and runs lint; test.yaml and
+// testdata/ keep their rules.
+func TestGoTestsAndNonTestWorkflowsSelectNoE2E(t *testing.T) {
+	files := map[string]string{
+		"base:charts/s5n/catalog.yaml": testCatalog,
+		"head:charts/s5n/catalog.yaml": testCatalog,
+	}
+	for _, tc := range []struct {
+		name     string
+		changed  []change
+		run      bool
+		all      bool
+		apps     []string
+		jobs     string
+		reasonIn []string
+	}{{
+		name:     "a platform test alone",
+		changed:  []change{{status: 'M', path: "internal/platform/platform_test.go"}},
+		jobs:     goJobsLine,
+		reasonIn: []string{"internal/platform/platform_test.go -> a Go test: the go job"},
+	}, {
+		name:     "an app's own test alone",
+		changed:  []change{{status: 'M', path: "internal/apps/sabnzbd_test.go"}},
+		jobs:     goJobsLine,
+		reasonIn: []string{"internal/apps/sabnzbd_test.go -> a Go test: the go job"},
+	}, {
+		name: "an app's code and an unrelated platform test",
+		changed: []change{
+			{status: 'M', path: "internal/apps/sonarr.go"},
+			{status: 'M', path: "internal/platform/platform_test.go"},
+		},
+		run:  true,
+		apps: []string{"sonarr"},
+		jobs: allJobsLine,
+	}, {
+		name:     "a workflow outside test.yaml",
+		changed:  []change{{status: 'M', path: ".github/workflows/ci.yaml"}},
+		jobs:     lintJobsLine,
+		reasonIn: []string{".github/workflows/ci.yaml -> a workflow: the lint job"},
+	}, {
+		name:    "test.yaml defines the e2e",
+		changed: []change{{status: 'M', path: ".github/workflows/test.yaml"}},
+		run:     true,
+		all:     true,
+		jobs:    allJobsLine,
+	}, {
+		name:    "a testdata file stays on its rule",
+		changed: []change{{status: 'M', path: "internal/platform/testdata/x.yaml"}},
+		run:     true,
+		all:     true,
+		jobs:    allJobsLine,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := fakeFiles(files).decide(tc.changed, "base", "head")
+			if v.Run != tc.run {
+				t.Fatalf("Run=%t, want %t (%s)", v.Run, tc.run, v.Reason)
+			}
+			if v.All != tc.all {
+				t.Errorf("All=%t, want %t (%s)", v.All, tc.all, v.Reason)
+			}
+			if got := strings.Join(v.Apps, " "); got != strings.Join(tc.apps, " ") {
+				t.Errorf("selected apps %q, want %q", got, strings.Join(tc.apps, " "))
+			}
+			if got := jobsLine(v.Jobs); got != tc.jobs {
+				t.Errorf("jobs are\n%swant\n%s", got, tc.jobs)
+			}
+			for _, line := range tc.reasonIn {
+				if !strings.Contains(v.Reason, line) {
+					t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
+				}
+			}
+		})
+	}
+}
+
 // TestTheAPIRuleSelectsTheFreshScenario: the dashboard API's own paths run the one e2e
 // that signs in and reads it -- e2e-box's fresh -- with no app cell and no other scenario.
 // An app's path beside one is the union, a shared path is everything, and a file beside
@@ -251,28 +329,29 @@ func TestTheAPIRuleSelectsTheFreshScenario(t *testing.T) {
 		scenario []string
 		all      bool
 		cells    bool
+		skip     bool
 	}{
-		{"the API's package", []change{{status: 'M', path: "internal/boxapi/server.go"}}, nil, []string{"fresh"}, false, false},
-		{"the API's command", []change{{status: 'M', path: "cmd/s5n/api.go"}}, nil, []string{"fresh"}, false, false},
-		{"the API's command test", []change{{status: 'M', path: "cmd/s5n/api_test.go"}}, nil, []string{"fresh"}, false, false},
-		{"the contract", []change{{status: 'M', path: "contract/box-api-v1.schema.json"}}, nil, []string{"fresh"}, false, false},
-		{"a second contract version", []change{{status: 'A', path: "contract/box-api-v2.schema.json"}}, nil, []string{"fresh"}, false, false},
-		{"the dashboard template", []change{{status: 'M', path: "charts/s5n/templates/dashboard.yaml"}}, nil, []string{"fresh"}, false, false},
-		{"the dashboard's values", []change{{status: 'M', path: "charts/s5n/ci/dashboard-values.yaml"}}, nil, []string{"fresh"}, false, false},
+		{"the API's package", []change{{status: 'M', path: "internal/boxapi/server.go"}}, nil, []string{"fresh"}, false, false, false},
+		{"the API's command", []change{{status: 'M', path: "cmd/s5n/api.go"}}, nil, []string{"fresh"}, false, false, false},
+		{"the API's command test", []change{{status: 'M', path: "cmd/s5n/api_test.go"}}, nil, nil, false, false, true},
+		{"the contract", []change{{status: 'M', path: "contract/box-api-v1.schema.json"}}, nil, []string{"fresh"}, false, false, false},
+		{"a second contract version", []change{{status: 'A', path: "contract/box-api-v2.schema.json"}}, nil, []string{"fresh"}, false, false, false},
+		{"the dashboard template", []change{{status: 'M', path: "charts/s5n/templates/dashboard.yaml"}}, nil, []string{"fresh"}, false, false, false},
+		{"the dashboard's values", []change{{status: 'M', path: "charts/s5n/ci/dashboard-values.yaml"}}, nil, []string{"fresh"}, false, false, false},
 		{"the API beside its documentation", []change{
 			{status: 'M', path: "internal/boxapi/hub.go"},
 			{status: 'M', path: "docs/box.md"},
-		}, nil, []string{"fresh"}, false, false},
+		}, nil, []string{"fresh"}, false, false, false},
 		{"the API beside an app's wiring step", []change{
 			{status: 'M', path: "cmd/s5n/api.go"},
 			{status: 'M', path: "internal/wiring/sonarr.go"},
-		}, []string{"sonarr"}, []string{"fresh"}, false, true},
+		}, []string{"sonarr"}, []string{"fresh"}, false, true, false},
 		{"the API beside a shared path", []change{
 			{status: 'M', path: "cmd/s5n/api.go"},
 			{status: 'M', path: "cmd/s5n/main.go"},
-		}, nil, nil, true, true},
-		{"a file beside the API's command the rule does not name", []change{{status: 'M', path: "cmd/s5n/api_stream.go"}}, nil, nil, true, true},
-		{"a contract that is not the API's", []change{{status: 'M', path: "contract/other.schema.json"}}, nil, nil, true, true},
+		}, nil, nil, true, true, false},
+		{"a file beside the API's command the rule does not name", []change{{status: 'M', path: "cmd/s5n/api_stream.go"}}, nil, nil, true, true, false},
+		{"a contract that is not the API's", []change{{status: 'M', path: "contract/other.schema.json"}}, nil, nil, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := fakeFiles(files).decide(tc.changed, "base", "head")
@@ -285,8 +364,8 @@ func TestTheAPIRuleSelectsTheFreshScenario(t *testing.T) {
 			if got := strings.Join(v.Scenarios, " "); got != strings.Join(tc.scenario, " ") {
 				t.Errorf("selected scenarios %q, want %q", got, strings.Join(tc.scenario, " "))
 			}
-			if !v.Run {
-				t.Errorf("the e2e is skipped")
+			if v.Run == tc.skip {
+				t.Errorf("Run=%t, want %t", v.Run, !tc.skip)
 			}
 			if v.Cells != tc.cells {
 				t.Errorf("Cells=%t, want %t", v.Cells, tc.cells)
@@ -294,6 +373,9 @@ func TestTheAPIRuleSelectsTheFreshScenario(t *testing.T) {
 			// Every API path says why in the log, and an unnamed one says that.
 			if tc.scenario != nil && !strings.Contains(v.Reason, "-> the dashboard API: fresh") {
 				t.Errorf("the log does not name the API rule:\n%s", v.Reason)
+			}
+			if tc.skip && !strings.Contains(v.Reason, "a Go test: the go job") {
+				t.Errorf("the log does not say the API test is a Go test:\n%s", v.Reason)
 			}
 			if tc.all && !strings.Contains(v.Reason, "selection: every app") {
 				t.Errorf("the log does not say the selection is every app:\n%s", v.Reason)
@@ -1237,7 +1319,10 @@ func TestADependencyUpdateRunsNoE2EOnDevelop(t *testing.T) {
 	}, {
 		name:   "a pin and a new step in the same workflow",
 		writes: map[string]string{".github/workflows/docs.yaml": newStep},
-		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+		want:   "e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n" + lintJobsLine,
+		reasonIn: []string{
+			".github/workflows/docs.yaml -> a workflow: the lint job",
+		},
 	}, {
 		name:     "a pin beside a Go module bump",
 		writes:   map[string]string{"go.mod": goModBumped, ".github/workflows/docs.yaml": pinned},
@@ -1284,7 +1369,11 @@ func TestADependencyUpdateRunsNoE2EOnDevelop(t *testing.T) {
 		push: true,
 		writes: map[string]string{"go.mod": goModBumped,
 			".github/workflows/docs.yaml": newStep},
-		want: "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+		want: "e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n" + goJobsLine,
+		reasonIn: []string{
+			"go.mod -> a dependency update",
+			".github/workflows/docs.yaml -> a workflow: the lint job",
+		},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			gitIn(t, dir, "checkout", "-q", "-B", "a-dependency-update", start)
@@ -1373,7 +1462,7 @@ func TestTheCheapJobsFollowTheDiff(t *testing.T) {
 		{
 			name:   "a workflow pin and a new step",
 			writes: map[string]string{".github/workflows/docs.yaml": pinned + "      - run: echo hi\n"},
-			want:   allJobsLine,
+			want:   lintJobsLine,
 		},
 		{
 			name:   "go.mod and go.sum",
