@@ -25,6 +25,7 @@ import (
 	"github.com/swizzin/s5n/internal/authelia"
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/catalog"
+	"github.com/swizzin/s5n/internal/hostapparmor"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/login"
 	"github.com/swizzin/s5n/internal/platform"
@@ -37,6 +38,108 @@ import (
 	"github.com/swizzin/s5n/internal/setup"
 	"github.com/swizzin/s5n/internal/tui"
 )
+
+// The operator-visible AppArmor lines, shared by configure, apply and update.
+const (
+	appArmorExternalWarning   = "AppArmor: this host restricts unprivileged unconfined tasks and box does not manage this cluster's runtime; a host path profile such as transmission-daemon's can stack inside a pod and deny its config. Confine that runtime's containerd and runc (upgrade k0s to a release with containerd AppArmor management, confine k3s's or kubeadm's containerd), or use a host where box installs k0s"
+	appArmorStaleWarning      = "AppArmor: this host restricts unprivileged unconfined tasks and the s5n-runtime profile is not in place; run `sudo box update` to install it, restart k0s and recreate the apps"
+	appArmorConfiguredWarning = "AppArmor: installed the s5n-runtime profile and k0scontroller drop-in; k0s runs its old profile until it restarts, so run `sudo box update` to restart it and recreate the apps"
+)
+
+// hostAppArmorRoot is the filesystem root AppArmor host reads use; a test points
+// it at a temporary root instead of the host.
+var hostAppArmorRoot = ""
+
+// hostAppArmorEnsure installs the runtime profile and k0s drop-in; a test
+// replaces it to watch configure's call.
+var hostAppArmorEnsure = hostapparmor.Ensure
+
+// hostAppArmorAnswer is the grant's global.appArmor answer for this host: AppArmor
+// is enforced and these are not a test node's paths.
+func hostAppArmorAnswer(pathsInNode bool) bool {
+	return !pathsInNode && hostapparmor.Enabled(hostAppArmorRoot)
+}
+
+// grantAppArmor reads the grant's global.appArmor answer; a missing or non-bool
+// value is false.
+func grantAppArmor(sb *seedbox.Seedbox) bool {
+	global, _ := sb.Grant.Map()["global"].(map[string]any)
+	on, _ := global["appArmor"].(bool)
+	return on
+}
+
+// warnExternalAppArmor prints the external-cluster warning when the host
+// restricts unprivileged unconfined tasks and box does not own the runtime.
+func warnExternalAppArmor(recordPath string, pathsInNode bool, out say.Reporter) error {
+	rec, err := bootstrap.FilesystemRecords{Path: recordPath}.Load()
+	if err != nil {
+		return fmt.Errorf("read cluster record: %w", err)
+	}
+	warnExternalAppArmorRecord(rec, pathsInNode, out)
+	return nil
+}
+
+func warnExternalAppArmorRecord(rec *bootstrap.Record, pathsInNode bool, out say.Reporter) {
+	if pathsInNode || rec == nil || rec.Source != bootstrap.SourceExternal {
+		return
+	}
+	state := hostapparmor.Probe(hostAppArmorRoot)
+	if state.Enabled && state.Restricted {
+		out.Warn(appArmorExternalWarning)
+	}
+}
+
+// warnApplyAppArmor prints apply's one warning line, if any: the external notice,
+// or the managed stale notice when the profile, drop-in or grant answer is missing.
+// It only reads host state and writes nothing.
+func warnApplyAppArmor(recordPath string, pathsInNode bool, sb *seedbox.Seedbox, out say.Reporter) error {
+	if pathsInNode {
+		return nil
+	}
+	rec, err := bootstrap.FilesystemRecords{Path: recordPath}.Load()
+	if err != nil {
+		return fmt.Errorf("read cluster record: %w", err)
+	}
+	if rec == nil {
+		return nil
+	}
+	state := hostapparmor.Probe(hostAppArmorRoot)
+	if !state.Enabled || !state.Restricted {
+		return nil
+	}
+	switch rec.Source {
+	case bootstrap.SourceExternal:
+		out.Warn(appArmorExternalWarning)
+	case bootstrap.SourceK0sManaged:
+		if !grantAppArmor(sb) || !hostapparmor.Loaded(hostAppArmorRoot) || !hostapparmor.DropInPresent(hostAppArmorRoot) {
+			out.Warn(appArmorStaleWarning)
+		}
+	}
+	return nil
+}
+
+// ensureConfigureAppArmor installs the runtime profile and drop-in during
+// configure on a restricted k0s-managed host, as root and outside a test node.
+func ensureConfigureAppArmor(ctx context.Context, recordPath string, pathsInNode bool, out say.Reporter) error {
+	if pathsInNode || geteuid() != 0 {
+		return nil
+	}
+	rec, err := bootstrap.FilesystemRecords{Path: recordPath}.Load()
+	if err != nil {
+		return fmt.Errorf("read cluster record: %w", err)
+	}
+	if rec == nil || rec.Source != bootstrap.SourceK0sManaged {
+		return nil
+	}
+	changed, err := hostAppArmorEnsure(ctx, hostapparmor.Options{Root: hostAppArmorRoot})
+	if err != nil {
+		return fmt.Errorf("install the AppArmor runtime profile: %w", err)
+	}
+	if changed {
+		out.Warn(appArmorConfiguredWarning)
+	}
+	return nil
+}
 
 // isTerminal is the check a dialog needs: /dev/null is a character device, and
 // a form on it waits for keys nobody can press.
@@ -958,6 +1061,9 @@ func applyRoot(ctx context.Context, o *applyFlags, recordPath string, resolver s
 	// No host-CA step: this run writes no Certificate and must not read
 	// cert-manager's namespace. init keeps the anchor right.
 	reads.Done("")
+	if err := warnApplyAppArmor(recordPath, o.pathsInNode, sb, out); err != nil {
+		return res, err
+	}
 	return applyThenSettle(ctx, app.Apply, opts, holds, pins)
 }
 
@@ -1153,6 +1259,9 @@ func (o *initFlags) run(ctx context.Context, kubeconfig string, yes, plain bool,
 	if *o.valuesPath == "" {
 		return errors.New("no values file: pass --values")
 	}
+	if err := warnExternalAppArmor(o.recordPath, o.pathsInNode, out); err != nil {
+		return err
+	}
 	// Check box's old file locations before the chart or the first question.
 	// Read the chart before asking: its catalog is the questions and its values
 	// the defaults. The same value goes to the apply, so one release is asked
@@ -1244,12 +1353,14 @@ func (o *initFlags) run(ctx context.Context, kubeconfig string, yes, plain bool,
 			holds := newBoxHolds(out)
 			pins := newBoxPins(out, release.Registry{})
 			applied, err = applyThenSettle(ctx, app.Apply, release.Options{
-				Chart:         &chart,
-				GrantPath:     req.GrantPath,
-				ValuesPath:    req.ValuesPath,
-				PathsInNode:   req.PathsInNode,
-				Dirs:          settingsdirs.LinuxHost{},
-				AfterConfirm:  afterConfirm(req),
+				Chart:       &chart,
+				GrantPath:   req.GrantPath,
+				ValuesPath:  req.ValuesPath,
+				PathsInNode: req.PathsInNode,
+				Dirs:        settingsdirs.LinuxHost{},
+				AfterConfirm: afterConfirm(req, func(ctx context.Context) error {
+					return ensureConfigureAppArmor(ctx, o.recordPath, o.pathsInNode, out)
+				}),
 				TransientKeys: req.TransientKeys,
 				BoxValues:     boxValues(kc),
 				// init's apply proves the cluster too: `box bootstrap` on a cluster
@@ -1382,13 +1493,19 @@ func initApplyConfirmer(alreadyAnswered bool, out say.Reporter, yes bool) asker 
 	return confirmer(out, yes)
 }
 
-// afterConfirm runs after apply's confirm and before its first write. The login
-// goes first: a release behind a broken login would be served unauthenticated.
-func afterConfirm(req setup.ApplyOptions) func(context.Context) (map[string]any, error) {
-	if req.Login == nil && req.AfterConfirm == nil {
+// afterConfirm runs after apply's confirm and before its first write. The
+// AppArmor profile installs first, then the login: a release behind a broken
+// login would be served unauthenticated.
+func afterConfirm(req setup.ApplyOptions, ensureHost func(context.Context) error) func(context.Context) (map[string]any, error) {
+	if ensureHost == nil && req.Login == nil && req.AfterConfirm == nil {
 		return nil
 	}
 	return func(ctx context.Context) (map[string]any, error) {
+		if ensureHost != nil {
+			if err := ensureHost(ctx); err != nil {
+				return nil, err
+			}
+		}
 		if req.Login != nil {
 			if err := req.Login(ctx); err != nil {
 				return nil, err

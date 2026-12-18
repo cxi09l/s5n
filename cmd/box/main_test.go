@@ -144,7 +144,7 @@ func TestAStepsApplyIsTheOptionsUpdateRuns(t *testing.T) {
 		return nil, nil
 	}
 	step := release.Options{GrantPath: "/tmp/grant.yaml", ValuesPath: "/tmp/values.yaml", Holds: held}
-	run := flags.runOptions(step)
+	run := flags.runOptions(step, false)
 	if !run.Check {
 		t.Fatal("--check did not reach the options the steps run with")
 	}
@@ -163,7 +163,7 @@ func TestUpdatePassesItsFlagsToTheOptions(t *testing.T) {
 		"--grant", "/tmp/grant.yaml", "--values", "/tmp/values.yaml", "--check")
 
 	step := flags.stepOptions("", &say.Plain{W: io.Discard}, setup.NetResolver{}, &boxHolds{})
-	opts := flags.runOptions(step)
+	opts := flags.runOptions(step, false)
 	if got, want := opts.Apply.ChartRef(), (release.ChartRef{Repo: testChartRepo, Version: testChartVersion}); got != want {
 		t.Fatalf("update asked for %+v, want %+v", got, want)
 	}

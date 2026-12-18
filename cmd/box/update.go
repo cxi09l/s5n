@@ -79,8 +79,31 @@ func (o *updateFlags) stepOptions(kc string, out say.Reporter, resolver setup.Re
 
 // runOptions keeps stepOptions: plain options would install default claims, no
 // listener, and the image a rollback avoided.
-func (o *updateFlags) runOptions(step release.Options) update.Options {
-	return update.Options{Apply: step, Check: *o.check, Retry: *o.retry}
+func (o *updateFlags) runOptions(step release.Options, grantAnswerChanged bool) update.Options {
+	return update.Options{
+		Apply:              step,
+		Check:              *o.check,
+		Retry:              *o.retry,
+		GrantAnswerChanged: grantAnswerChanged,
+	}
+}
+
+// updateSeedbox loads the grant and values and splices the host's AppArmor answer
+// when it differs. A check writes nothing and reports no change, leaving the
+// re-apply to the next real run.
+func updateSeedbox(grantPath, valuesPath string, pathsInNode, check bool) (*seedbox.Seedbox, bool, error) {
+	sb, err := seedbox.Load(grantPath, valuesPath)
+	if err != nil {
+		return nil, false, err
+	}
+	answer := hostAppArmorAnswer(pathsInNode)
+	if grantAppArmor(sb) == answer || check {
+		return sb, false, nil
+	}
+	if err := sb.SetGrant("global.appArmor", answer); err != nil {
+		return nil, false, fmt.Errorf("write the AppArmor answer to %s: %w", grantPath, err)
+	}
+	return sb, true, nil
 }
 
 // selfUpdateOptions is the version, release page, package and hold.
@@ -299,11 +322,18 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		return err
 	}
 
-	// The grant gives the notices the namespace and the box's name.
-	sb, err := seedbox.Load(*o.grantPath, *o.valuesPath)
+	// The cluster record and the host's AppArmor answer are read before the
+	// plan: the plan and every step's apply must see the modified grant.
+	rec, err := bootstrap.FilesystemRecords{Path: *o.record}.Load()
+	if err != nil {
+		return fmt.Errorf("read cluster record: %w", err)
+	}
+	sb, answerChanged, err := updateSeedbox(*o.grantPath, *o.valuesPath, o.pathsInNode, *o.check)
 	if err != nil {
 		return err
 	}
+	warnExternalAppArmorRecord(rec, o.pathsInNode, out)
+	// The grant gives the notices the namespace and the box's name.
 	namespace, err := sb.Namespace()
 	if err != nil {
 		return err
@@ -429,7 +459,7 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		BoxVersion: version,
 		Say:        out,
 	}
-	res, err := up.Run(ctx, o.runOptions(stepOpts))
+	res, err := up.Run(ctx, o.runOptions(stepOpts, answerChanged))
 	if err != nil {
 		if errors.Is(err, release.ErrCancelled) {
 			return err

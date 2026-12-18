@@ -1,9 +1,6 @@
 package setup
 
-import (
-	"os"
-	"path/filepath"
-)
+import "github.com/swizzin/s5n/internal/hostapparmor"
 
 // appArmorEnabled is the sysfs file a kernel with AppArmor exports; it reads "Y\n"
 // when AppArmor is on.
@@ -19,11 +16,5 @@ const appArmorSecurityFS = "sys/kernel/security/apparmor"
 // has kubelet refuse any pod naming a profile; on one with it, an unconfined pod is
 // taken by a path-attached profile and denied its config path.
 func AppArmorEnabled(root string) bool {
-	if _, err := os.Stat(filepath.Join(root, appArmorSecurityFS)); err != nil {
-		return false
-	}
-	// Kubelet needs more than the first byte: the parameter is read whole and must
-	// hold the newline after "Y", so a bare "Y" is not enabled for it either.
-	data, err := os.ReadFile(filepath.Join(root, appArmorEnabled))
-	return err == nil && len(data) > 1 && data[0] == 'Y'
+	return hostapparmor.Enabled(root)
 }

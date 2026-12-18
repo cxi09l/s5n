@@ -9,6 +9,7 @@ import (
 
 	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/notice"
+	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/update"
 )
 
@@ -16,6 +17,16 @@ import (
 func updateFlagsFor(t *testing.T) *updateFlags {
 	t.Helper()
 	return addUpdateFlags(flag.NewFlagSet("update", flag.ContinueOnError))
+}
+
+func TestRunOptionsCarriesAChangedGrantAnswer(t *testing.T) {
+	o := updateFlagsFor(t)
+	if o.runOptions(release.Options{}, false).GrantAnswerChanged {
+		t.Fatal("an unchanged grant answer reached the updater as changed")
+	}
+	if !o.runOptions(release.Options{}, true).GrantAnswerChanged {
+		t.Fatal("a changed grant answer did not reach the updater")
+	}
 }
 
 func TestRetryRefusesAVersionACheckAndATimer(t *testing.T) {
