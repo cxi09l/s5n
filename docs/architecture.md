@@ -110,7 +110,7 @@ Optional Tailscale exposure is a later add-on.
 Every pod mounts the same data claim at the same path, `/data`:
 
 ```
-/data/downloads/{tv,movies,tv-4k,movies-4k,music,misc}
+/data/downloads/{tv,movies,tv-4k,movies-4k,music,prowlarr}
 /data/media/{tv,movies,tv-4k,movies-4k,music}
 ```
 
