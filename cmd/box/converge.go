@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -746,7 +746,7 @@ func (c converge) recreateSeedboxWorkloads(ctx context.Context, seam hostAppArmo
 	if err != nil {
 		return nil, fmt.Errorf("workload client for %s: %w", namespace, err)
 	}
-	return recreateStackedWorkloads(ctx, cs, namespace, stackedCgroups("/proc"), time.Now(), update.DefaultHealthWait, 2*time.Second)
+	return recreateStackedWorkloads(ctx, cs, namespace, stackedCgroups("/proc"), update.DefaultHealthWait, 2*time.Second)
 }
 
 // seedboxNamespace is the namespace whose workloads the confinement recreates:
@@ -835,9 +835,9 @@ func allDigits(s string) bool {
 }
 
 const (
-	restartedAtAnnotation = "kubectl.kubernetes.io/restartedAt"
-	kindDeployment        = "deployment"
-	kindStatefulSet       = "statefulset"
+	kindDeployment      = "deployment"
+	kindStatefulSet     = "statefulset"
+	ownerKindDeployment = "Deployment"
 )
 
 type workloadTarget struct {
@@ -845,10 +845,16 @@ type workloadTarget struct {
 	name string
 }
 
-// recreateStackedWorkloads stamps kubectl's restartedAt annotation on the
-// Deployment or StatefulSet owning each offending pod, then waits for those
-// workloads to roll out. It returns the sorted app names it recreated.
-func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, namespace string, cgroups []string, now time.Time, budget, poll time.Duration) ([]string, error) {
+type stackedPod struct {
+	name string
+	uid  types.UID
+}
+
+// recreateStackedWorkloads deletes every pod in namespace whose process
+// carries a stacked host profile, then waits until each owning Deployment or
+// StatefulSet has a Ready replacement pod with a new UID. It returns the
+// sorted app names it recreated.
+func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, namespace string, cgroups []string, budget, poll time.Duration) ([]string, error) {
 	if len(cgroups) == 0 {
 		return nil, nil
 	}
@@ -856,8 +862,9 @@ func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, name
 	if err != nil {
 		return nil, fmt.Errorf("list pods in %s: %w", namespace, err)
 	}
-	targets := map[string]workloadTarget{}
+	targets := map[workloadTarget]map[types.UID]bool{}
 	apps := map[string]bool{}
+	var stacked []stackedPod
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if !podInCgroups(pod.UID, cgroups) {
@@ -869,10 +876,14 @@ func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, name
 		}
 		if !ok {
 			// A Job or bare pod is short-lived: its next run starts under the
-			// confined runtime, so there is nothing to roll here.
+			// confined runtime, so there is nothing to recreate here.
 			continue
 		}
-		targets[target.kind+"/"+target.name] = target
+		if targets[target] == nil {
+			targets[target] = map[types.UID]bool{}
+		}
+		targets[target][pod.UID] = true
+		stacked = append(stacked, stackedPod{name: pod.Name, uid: pod.UID})
 		if app == "" {
 			app = target.name
 		}
@@ -881,32 +892,19 @@ func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, name
 	if len(targets) == 0 {
 		return nil, nil
 	}
-	keys := make([]string, 0, len(targets))
-	for key := range targets {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	stamp := now.UTC().Format(time.RFC3339)
-	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{%q:%q}}}}}`, restartedAtAnnotation, stamp))
-	var deployments, sets []string
-	for _, key := range keys {
-		target := targets[key]
-		switch target.kind {
-		case kindDeployment:
-			if _, err := cs.AppsV1().Deployments(namespace).Patch(ctx, target.name, types.StrategicMergePatchType, patch, metav1.PatchOptions{}); err != nil {
-				return nil, fmt.Errorf("restart Deployment %s in %s: %w", target.name, namespace, err)
-			}
-			deployments = append(deployments, target.name)
-		case kindStatefulSet:
-			if _, err := cs.AppsV1().StatefulSets(namespace).Patch(ctx, target.name, types.StrategicMergePatchType, patch, metav1.PatchOptions{}); err != nil {
-				return nil, fmt.Errorf("restart StatefulSet %s in %s: %w", target.name, namespace, err)
-			}
-			sets = append(sets, target.name)
+	sort.Slice(stacked, func(i, j int) bool { return stacked[i].name < stacked[j].name })
+	for _, pod := range stacked {
+		uid := pod.uid
+		err := cs.CoreV1().Pods(namespace).Delete(ctx, pod.name, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid},
+		})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("delete stacked pod %s in %s: %w", pod.name, namespace, err)
 		}
 	}
 	var notReady []string
 	waited, err := wait.Until(ctx, budget, poll, func(ctx context.Context) (bool, error) {
-		ready, not, err := selectedWorkloadsRolledOut(ctx, cs, namespace, deployments, sets)
+		ready, not, err := replacementsReady(ctx, cs, namespace, targets)
 		if err != nil {
 			return false, err
 		}
@@ -927,12 +925,106 @@ func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, name
 	return names, nil
 }
 
+// replacementsReady reports whether every target has at least as many Ready
+// pods with new UIDs as pods deleted for it.
+func replacementsReady(ctx context.Context, cs kubernetes.Interface, namespace string, old map[workloadTarget]map[types.UID]bool) (bool, []string, error) {
+	pods, err := cs.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false, nil, fmt.Errorf("list pods in %s: %w", namespace, err)
+	}
+	needDeployments := false
+	for target := range old {
+		if target.kind == kindDeployment {
+			needDeployments = true
+			break
+		}
+	}
+	replicaOwners := map[string]string{}
+	if needDeployments {
+		sets, err := cs.AppsV1().ReplicaSets(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, nil, fmt.Errorf("list ReplicaSets in %s: %w", namespace, err)
+		}
+		for i := range sets.Items {
+			rs := &sets.Items[i]
+			for _, ref := range rs.OwnerReferences {
+				if ref.Kind == ownerKindDeployment {
+					replicaOwners[rs.Name] = ref.Name
+					break
+				}
+			}
+		}
+	}
+	ready := map[workloadTarget]int{}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.DeletionTimestamp != nil || !podRunningAndReady(pod) {
+			continue
+		}
+		target, ok := podWorkloadTarget(pod, replicaOwners)
+		if !ok {
+			continue
+		}
+		oldUIDs, tracked := old[target]
+		if !tracked || oldUIDs[pod.UID] {
+			continue
+		}
+		ready[target]++
+	}
+	keys := make([]workloadTarget, 0, len(old))
+	for target := range old {
+		keys = append(keys, target)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return keys[i].kind+"/"+keys[i].name < keys[j].kind+"/"+keys[j].name
+	})
+	var notReady []string
+	for _, target := range keys {
+		if ready[target] < len(old[target]) {
+			notReady = append(notReady, target.kind+"/"+target.name)
+		}
+	}
+	return len(notReady) == 0, notReady, nil
+}
+
+// podWorkloadTarget maps a live pod to its Deployment or StatefulSet through
+// its owner references; replicaOwners maps ReplicaSet names to their Deployment.
+func podWorkloadTarget(pod *corev1.Pod, replicaOwners map[string]string) (workloadTarget, bool) {
+	for _, ref := range pod.OwnerReferences {
+		switch ref.Kind {
+		case "StatefulSet":
+			return workloadTarget{kind: kindStatefulSet, name: ref.Name}, true
+		case ownerKindDeployment:
+			return workloadTarget{kind: kindDeployment, name: ref.Name}, true
+		case "ReplicaSet":
+			if name, ok := replicaOwners[ref.Name]; ok {
+				return workloadTarget{kind: kindDeployment, name: name}, true
+			}
+		}
+	}
+	return workloadTarget{}, false
+}
+
 func podInCgroups(uid types.UID, cgroups []string) bool {
 	id := string(uid)
 	under := strings.ReplaceAll(id, "-", "_")
 	for _, cgroup := range cgroups {
 		if strings.Contains(cgroup, id) || strings.Contains(cgroup, under) {
 			return true
+		}
+	}
+	return false
+}
+
+// podRunningAndReady reports whether the kubelet has the pod Running with its
+// Ready condition true.
+func podRunningAndReady(pod *corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodRunning {
+		return false
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodReady {
+			return cond.Status == corev1.ConditionTrue
 		}
 	}
 	return false
@@ -951,7 +1043,7 @@ func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace stri
 		switch ref.Kind {
 		case "StatefulSet":
 			return workloadTarget{kind: kindStatefulSet, name: ref.Name}, app, true, nil
-		case "Deployment":
+		case ownerKindDeployment:
 			return workloadTarget{kind: kindDeployment, name: ref.Name}, app, true, nil
 		case "ReplicaSet":
 			rs, err := cs.AppsV1().ReplicaSets(namespace).Get(ctx, ref.Name, metav1.GetOptions{})
@@ -959,7 +1051,7 @@ func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace stri
 				return workloadTarget{}, "", false, fmt.Errorf("read ReplicaSet %s of pod %s in %s: %w", ref.Name, pod.Name, namespace, err)
 			}
 			for _, owner := range rs.OwnerReferences {
-				if owner.Kind == "Deployment" {
+				if owner.Kind == ownerKindDeployment {
 					return workloadTarget{kind: kindDeployment, name: owner.Name}, app, true, nil
 				}
 			}
@@ -967,57 +1059,6 @@ func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace stri
 		}
 	}
 	return workloadTarget{}, app, false, nil
-}
-
-func selectedWorkloadsRolledOut(ctx context.Context, cs kubernetes.Interface, namespace string, deployments, sets []string) (bool, []string, error) {
-	var notReady []string
-	for _, name := range deployments {
-		d, err := cs.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, nil, fmt.Errorf("read Deployment %s in %s: %w", name, namespace, err)
-		}
-		if !deploymentRolledOut(d) {
-			notReady = append(notReady, "deployment/"+name)
-		}
-	}
-	for _, name := range sets {
-		s, err := cs.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, nil, fmt.Errorf("read StatefulSet %s in %s: %w", name, namespace, err)
-		}
-		if !statefulSetRolledOut(s) {
-			notReady = append(notReady, "statefulset/"+name)
-		}
-	}
-	return len(notReady) == 0, notReady, nil
-}
-
-func deploymentRolledOut(d *appsv1.Deployment) bool {
-	want := int32(1)
-	if d.Spec.Replicas != nil {
-		want = *d.Spec.Replicas
-	}
-	if d.Status.ObservedGeneration < d.Generation {
-		return false
-	}
-	return d.Status.UpdatedReplicas == want && d.Status.ReadyReplicas == want && d.Status.AvailableReplicas >= want
-}
-
-func statefulSetRolledOut(s *appsv1.StatefulSet) bool {
-	want := int32(1)
-	if s.Spec.Replicas != nil {
-		want = *s.Spec.Replicas
-	}
-	if s.Status.ObservedGeneration < s.Generation {
-		return false
-	}
-	if s.Status.UpdatedReplicas != want || s.Status.ReadyReplicas != want {
-		return false
-	}
-	if want > 0 && s.Status.UpdateRevision != "" && s.Status.CurrentRevision != s.Status.UpdateRevision {
-		return false
-	}
-	return true
 }
 
 // confinedByS5NRuntime reports whether an AppArmor process label names box's
