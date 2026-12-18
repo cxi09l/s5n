@@ -54,9 +54,10 @@ packets` once and carries on. `box status` shows `guard off · kernel can't filt
 ## After the install
 
 Open `https://<your domain>/` and sign in with the account box asked for (by default, the
-user you ran `sudo` as). The dashboard there lists your apps. Each app is also at
-`https://<your domain>/<app name>`. Apps are only served on the domain you configured,
-not the bare IP.
+user you ran `sudo` as). The dashboard there lists your apps. Each path app is also at
+`https://<your domain>/<app name>`; Plex, Jellyfin, Emby, Seerr and PeerBanHelper are at
+`https://<app>.<your domain>`. Apps are only served on the domain you configured, not the
+bare IP.
 
 If necessary, open ports 80, 443 and the peer port box prints for each torrent client. We recommend
 taking a moment to [close the rest](/guides/firewall/).
@@ -68,7 +69,8 @@ Your seedbox gets a namespace of its own (`s5n-<login>`). Multi-user support is 
 
 ## Unattended installs
 
-Every question can be answered with a flag or a key in the values file. This example
+Every seedbox question can be answered with a flag. The notice address lives in root's
+`/etc/s5n/box.yaml` as `notices.url`, and box asks for it when it is empty. This example
 answers the main ones with flags:
 
 | flag | what it does |
