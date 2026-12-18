@@ -26,4 +26,4 @@ Commands still to come, alongside the steps above:
 [`docs/architecture.md`](https://github.com/swizzin/s5n/blob/main/docs/architecture.md)
 holds the architecture, and
 [`docs/box.md`](https://github.com/swizzin/s5n/blob/main/docs/box.md) describes how box
-behaves, with each part marked decided, proposed or planned.
+behaves, with each part marked decided, proposed, open or planned.
