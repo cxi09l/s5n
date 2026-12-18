@@ -36,7 +36,8 @@ it, and you never need to know it.
 
 Deluge's desktop client talks to the daemon's own RPC port, 58846. That port is always
 open inside the release: autobrr's Deluge downloader uses it, and the release's
-NetworkPolicy admits autobrr's pods, and nothing else while the desktop switch is off.
+NetworkPolicy admits autobrr's pods, plus Flood's pod when Flood drives Deluge. Nothing
+else reaches it while the desktop switch is off.
 `apps.deluge.thinClient.enabled` adds the outside: the port on the node's own address,
 so a desktop anywhere can dial it, and an account named after your box login. The
 password is generated into the release Secret and shown once, on the apply that made it.
@@ -71,6 +72,9 @@ the instance's own label: its category, lowercased, with other characters as hyp
 label. Deluge's
 client is last in each Arr's order, so what the Arrs grab keeps going to qBittorrent until
 you change an Arr's priority.
+
+[Prowlarr](/apps/prowlarr/) gets one in the `prowlarr` category, for a grab from its own
+search page.
 
 When autobrr is on too, it gets a Deluge downloader as well, over the daemon's own RPC
 port rather than the web API, with an account box generates. The two are wired only while

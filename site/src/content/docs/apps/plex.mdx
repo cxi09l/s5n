@@ -24,9 +24,9 @@ you share the box.
 
 ## What box sets up
 
-- **Tautulli and Maintainerr's connection to Plex.** Once Plex is claimed, the next
+- **Tautulli, Maintainerr and Bazarr's connection to Plex.** Once Plex is claimed, the next
   `box apply` reads the server's token from its `Preferences.xml` into the box's secret, and
-  both apps are linked with it. Until then their rows in the receipt say *pending*.
+  links each of them with it. Until then their rows in the receipt say *pending*.
 - **No trusted networks.** `apps.plex.noAuthNetworks` stays empty unless you set it, and you
   should not: box's gateway reaches Plex from inside the cluster, so a range that includes
   it hands every visitor an unauthenticated admin session.
