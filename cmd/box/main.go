@@ -581,14 +581,16 @@ func runBootstrap(ctx context.Context, args []string) {
 		}
 		out.Phase("platform")
 		conv := converge{
-			record:  *recordPath,
-			unitDir: unitDir,
-			pins:    chart.Pins,
-			acme:    acmeServer,
-			out:     out,
-			confirm: confirmer(out, *yes || !isTerminal(os.Stdin)),
-			guard:   &guard,
-			cluster: func(context.Context) (bootstrap.Result, error) { return res, nil },
+			record:     *recordPath,
+			unitDir:    unitDir,
+			pins:       chart.Pins,
+			acme:       acmeServer,
+			grantPath:  *initFlags.grantPath,
+			valuesPath: *initFlags.valuesPath,
+			out:        out,
+			confirm:    confirmer(out, *yes || !isTerminal(os.Stdin)),
+			guard:      &guard,
+			cluster:    func(context.Context) (bootstrap.Result, error) { return res, nil },
 		}
 		if err := conv.run(ctx); err != nil {
 			if errors.Is(err, platform.ErrCancelled) {

@@ -36,6 +36,7 @@ K0S_KUBECONFIG=/var/lib/k0s/pki/admin.conf
 # internal/hostconf/units.go:27 (GuardFile) and internal/hostguard/spec.go (TableName).
 GUARD_UNIT=box-host-guard.service
 GUARD_TABLE=s5n-host
+RESTRICTION_FILE=/proc/sys/kernel/apparmor_restrict_unprivileged_unconfined
 # The version this tree packages, which box is built as and asks for.
 CHART_VERSION=$(awk '$1 == "version:" { print $2; exit }' charts/s5n/Chart.yaml)
 [ -n "$CHART_VERSION" ] || {
@@ -57,6 +58,7 @@ REGISTRY="s5n-e2e-k0s-$$"
 RELEASES_PID=""
 FIXTURE_PID=""
 IMAGE_IMPORT_PID=""
+RESTRICTION_SAVED=""
 fail=0
 
 log() { printf '\n==> %s  [+%ss]\n' "$*" "$SECONDS"; }
@@ -99,6 +101,9 @@ cleanup() {
   if [ -n "$RELEASES_PID" ]; then kill "$RELEASES_PID" >/dev/null 2>&1 || true; fi
   if [ -n "$FIXTURE_PID" ]; then kill "$FIXTURE_PID" >/dev/null 2>&1 || true; fi
   if [ -n "$IMAGE_IMPORT_PID" ]; then kill "$IMAGE_IMPORT_PID" >/dev/null 2>&1 || true; fi
+  if [ -n "$RESTRICTION_SAVED" ]; then
+    printf '%s\n' "$RESTRICTION_SAVED" > "$RESTRICTION_FILE" 2>/dev/null || true
+  fi
   docker rm -fv "$REGISTRY" >/dev/null 2>&1 || true
   printf '\nE2E EXIT: %s\n' "$code"
 }
@@ -402,6 +407,18 @@ if [ -n "$foreign_cni" ]; then
   }
 fi
 
+# Test-only switch: withhold the restriction during bootstrap so the fresh host
+# comes up as an existing unbridged box; the existing-box check restores it below.
+if [ "$(uname -m)" = x86_64 ]; then
+  [ -r "$RESTRICTION_FILE" ] ||
+    fatal "the runner has no ${RESTRICTION_FILE}: the existing-box AppArmor check needs it"
+  RESTRICTION_SAVED=$(tr -d '[:space:]' < "$RESTRICTION_FILE")
+  [ "$RESTRICTION_SAVED" = 1 ] ||
+    fatal "the AppArmor unprivileged-unconfined restriction is '${RESTRICTION_SAVED}', want 1: the runner image changed"
+  printf '0\n' > "$RESTRICTION_FILE" ||
+    fatal "cannot withhold the AppArmor restriction for the existing-box check"
+fi
+
 log "box bootstrap --yes: k0s, the platform, and ${APPS_LOG}"
 # The chart wait allows fifteen minutes, as long as this job: a pod that never
 # becomes Ready would be cancelled with no verdict. A first install here takes under
@@ -477,12 +494,12 @@ grep -m1 -i 'k0s v' "$WORK/bootstrap.txt" || true
 installed=$("$BOX" version)
 [ "$installed" = "$CHART_VERSION" ] || fatal "${BOX} reports '${installed}', want ${CHART_VERSION}"
 if [ "$(uname -m)" = x86_64 ]; then
-  # bootstrap must install the runtime profile and the drop-in itself.
-  [ -f /etc/apparmor.d/s5n-runtime ] || { echo "bootstrap did not write /etc/apparmor.d/s5n-runtime"; fail=1; }
-  grep -qF "profile s5n-runtime flags=(unconfined) {" /etc/apparmor.d/s5n-runtime 2>/dev/null ||
-    { echo "the installed s5n-runtime profile has the wrong shape"; fail=1; }
-  grep -qF "AppArmorProfile=s5n-runtime" /etc/systemd/system/k0scontroller.service.d/10-s5n-apparmor.conf 2>/dev/null ||
-    { echo "bootstrap did not install the k0scontroller AppArmor drop-in"; fail=1; }
+  # The switch withheld the restriction, so this bootstrap is an existing unbridged
+  # box: no runtime profile and no drop-in yet. The box update below installs them.
+  [ ! -e /etc/apparmor.d/s5n-runtime ] ||
+    { echo "bootstrap wrote /etc/apparmor.d/s5n-runtime while the AppArmor restriction was withheld"; fail=1; }
+  [ ! -e /etc/systemd/system/k0scontroller.service.d/10-s5n-apparmor.conf ] ||
+    { echo "bootstrap wrote the k0scontroller AppArmor drop-in while the restriction was withheld"; fail=1; }
 fi
 if [ "$HOP" = 1 ]; then
   # The release this run installs and the k0s it pinned, from the run log's own statement
@@ -525,6 +542,122 @@ wire_phase=$(k -n "$NS" get pod "$wire_pod" -o jsonpath='{.status.phase}' 2>/dev
   echo "the wiring pod ended ${wire_phase:-unknown}, not Succeeded: the image was not in the node"
   fail=1
 }
+
+# ---- the existing-box path: withheld bridge, broken app, then box update -----
+# The host now restricts unprivileged unconfined tasks, while k0s is still running
+# under the old unconfined profile and no bridge is on disk. A new Transmission pod
+# starts with the host path profile stacked inside containerd's profile and breaks;
+# box update must confine the runtime, recreate the workloads and fix it.
+if [ "$(uname -m)" = x86_64 ]; then
+  log "the existing-box path: box update confines the runtime and recreates the apps"
+  printf '%s\n' "$RESTRICTION_SAVED" > "$RESTRICTION_FILE" ||
+    fatal "could not restore the AppArmor restriction"
+  RESTRICTION_SAVED=""
+  old_tx_uid=$(k -n "$NS" get pod transmission-0 -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+  [ -n "$old_tx_uid" ] || fatal "no transmission pod before the existing-box update"
+  k -n "$NS" delete pod transmission-0 --wait=true >/dev/null ||
+    fatal "could not delete the transmission pod for the existing-box check"
+  broken_pod=""
+  broken_uid=""
+  broken_pid=""
+  broken_label=""
+  broken_ready=""
+  for i in $(seq 1 90); do
+    broken_pod=$(k -n "$NS" get pod -l app.kubernetes.io/name=transmission -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+    if [ -n "$broken_pod" ]; then
+      broken_uid=$(k -n "$NS" get pod "$broken_pod" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+      if [ -n "$broken_uid" ] && [ "$broken_uid" != "$old_tx_uid" ]; then
+        broken_ready=$(k -n "$NS" get pod "$broken_pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+        broken_uid_cgroup=${broken_uid//-/_}
+        broken_pid=""
+        for proc in /proc/[0-9]*; do
+          [ "$(cat "$proc/comm" 2>/dev/null || true)" = "transmission-da" ] || continue
+          proc_cgroup=$(cat "$proc/cgroup" 2>/dev/null || true)
+          case "$proc_cgroup" in
+            *"$broken_uid"* | *"$broken_uid_cgroup"*) broken_pid=${proc#/proc/}; break ;;
+          esac
+        done
+        if [ -n "$broken_pid" ]; then
+          for attr in "/proc/$broken_pid/attr/apparmor/current" "/proc/$broken_pid/attr/current"; do
+            if [ -r "$attr" ]; then broken_label=$(cat "$attr" 2>/dev/null || true); break; fi
+          done
+          case "$broken_label" in
+            *"//&transmission-daemon"*) break ;;
+          esac
+        fi
+      fi
+    fi
+    sleep 2
+  done
+  echo "  before box update: ${broken_pod:-no pod} label ${broken_label:-none} ready ${broken_ready:-none}"
+  case "$broken_label" in
+    *"//&transmission-daemon"*) : ;;
+    *)
+      echo "the existing box's Transmission did not come up stacked after the restriction was restored"
+      fail=1
+      ;;
+  esac
+  [ "$broken_ready" != "True" ] ||
+    { echo "the stacked Transmission pod is Ready, want it broken before the update"; fail=1; }
+  before_update=$(app_pods) || fatal "could not read app pods before the existing-box update"
+  before_qbt=$(k -n "$NS" get pod qbittorrent-0 -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+  [ -n "$before_qbt" ] || fatal "no qbittorrent pod before the existing-box update"
+
+  update_existing="$WORK/update-existing.txt"
+  if "$BOX" update --yes --chart-version "$INSTALL_CHART" \
+    --chart-repo "$CHART_REPO" --chart-releases "$CHART_RELEASES" >"$update_existing" 2>&1; then
+    cat "$update_existing"
+  else
+    cat "$update_existing"
+    fail=1
+  fi
+  grep -qF "restarted under the s5n-runtime profile; recreated transmission" "$update_existing" ||
+    { echo "box update did not report the confinement restart and recreated transmission"; fail=1; }
+  [ -f /etc/apparmor.d/s5n-runtime ] ||
+    { echo "box update did not write /etc/apparmor.d/s5n-runtime"; fail=1; }
+  grep -qF "profile s5n-runtime flags=(unconfined) {" /etc/apparmor.d/s5n-runtime 2>/dev/null ||
+    { echo "the installed s5n-runtime profile has the wrong shape"; fail=1; }
+  grep -qF "AppArmorProfile=s5n-runtime" /etc/systemd/system/k0scontroller.service.d/10-s5n-apparmor.conf 2>/dev/null ||
+    { echo "box update did not write the k0scontroller AppArmor drop-in"; fail=1; }
+  after_qbt=$(k -n "$NS" get pod qbittorrent-0 -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+  [ -n "$after_qbt" ] && [ "$after_qbt" = "$before_qbt" ] ||
+    { echo "box update recreated qbittorrent (UID ${before_qbt} -> ${after_qbt:-gone}) although it was not stacked"; fail=1; }
+  after_tx_uid=""
+  after_tx_pid=""
+  after_tx_label=""
+  after_tx_ready=""
+  for i in $(seq 1 60); do
+    after_tx_uid=$(k -n "$NS" get pod transmission-0 -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+    after_tx_ready=$(k -n "$NS" get pod transmission-0 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+    if [ -n "$after_tx_uid" ] && [ "$after_tx_uid" != "$broken_uid" ]; then
+      after_tx_label=""
+      after_tx_uid_cgroup=${after_tx_uid//-/_}
+      after_tx_pid=""
+      for proc in /proc/[0-9]*; do
+        [ "$(cat "$proc/comm" 2>/dev/null || true)" = "transmission-da" ] || continue
+        proc_cgroup=$(cat "$proc/cgroup" 2>/dev/null || true)
+        case "$proc_cgroup" in
+          *"$after_tx_uid"* | *"$after_tx_uid_cgroup"*) after_tx_pid=${proc#/proc/}; break ;;
+        esac
+      done
+      if [ -n "$after_tx_pid" ]; then
+        for attr in "/proc/$after_tx_pid/attr/apparmor/current" "/proc/$after_tx_pid/attr/current"; do
+          if [ -r "$attr" ]; then after_tx_label=$(cat "$attr" 2>/dev/null || true); break; fi
+        done
+      fi
+      if [ "$after_tx_ready" = "True" ] && [ "$after_tx_label" = "${PROFILE} (enforce)" ]; then break; fi
+    fi
+    sleep 2
+  done
+  echo "  after box update: transmission pod label ${after_tx_label:-none} ready ${after_tx_ready:-none}"
+  [ "$after_tx_label" = "${PROFILE} (enforce)" ] ||
+    { echo "the updated daemon label is '${after_tx_label}', not ${PROFILE} (enforce)"; fail=1; }
+  [ "$after_tx_ready" = "True" ] ||
+    { echo "the updated Transmission pod is not Ready"; fail=1; }
+  after_update=$(app_pods) || fatal "could not read app pods after the existing-box update"
+  [ "$after_update" != "$before_update" ] ||
+    { echo "the stacked app pods were not recreated by box update"; fail=1; }
+fi
 
 # ---- Transmission and hostname under containerd's AppArmor profile ----------
 # Ubuntu's path profiles (transmission-daemon, hostname, ...) stack inside a pod's

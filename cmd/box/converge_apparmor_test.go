@@ -125,6 +125,10 @@ func TestAHopConfinesTheRuntimeBeforeTheChart(t *testing.T) {
 			order = append(order, "ready")
 			return nil
 		},
+		recreateWorkloads: func(context.Context) ([]string, error) {
+			order = append(order, "workloads")
+			return []string{"transmission"}, nil
+		},
 	}
 	conv.hop = func(context.Context, release.Versions) (bootstrap.K0sHopResult, error) {
 		order = append(order, "hop")
@@ -148,6 +152,7 @@ func TestAHopConfinesTheRuntimeBeforeTheChart(t *testing.T) {
 		"hop",
 		"run systemctl restart k0scontroller",
 		"ready",
+		"workloads",
 		"trim",
 		"cluster",
 	}
@@ -157,7 +162,7 @@ func TestAHopConfinesTheRuntimeBeforeTheChart(t *testing.T) {
 	if !profileExists(root) || !dropInExists(root) {
 		t.Error("converge did not leave the profile and drop-in on disk")
 	}
-	if out := c.out.String(); !strings.Contains(out, "runtime confined under s5n-runtime") {
+	if out := c.out.String(); !strings.Contains(out, "restarted under the s5n-runtime profile; recreated transmission") {
 		t.Errorf("the restart has no confinement line:\n%s", out)
 	}
 }
@@ -291,6 +296,10 @@ func TestAConvergeRestartsOnlyWhenTheRuntimeIsNotConfined(t *testing.T) {
 				t.Error("converge waited for a restart it did not need")
 				return nil
 			},
+			recreateWorkloads: func(context.Context) ([]string, error) {
+				t.Error("converge recreated workloads that were already confined")
+				return nil, nil
+			},
 		}
 		if err := conv.run(context.Background()); err != nil {
 			t.Fatalf("converge: %v\n%s", err, c.out.String())
@@ -323,6 +332,10 @@ func TestAConvergeRestartsOnlyWhenTheRuntimeIsNotConfined(t *testing.T) {
 				t.Error("converge waited for a restart the hop already did")
 				return nil
 			},
+			recreateWorkloads: func(context.Context) ([]string, error) {
+				order = append(order, "workloads")
+				return []string{"transmission"}, nil
+			},
 		}
 		conv.hop = func(context.Context, release.Versions) (bootstrap.K0sHopResult, error) {
 			order = append(order, "hop")
@@ -340,6 +353,7 @@ func TestAConvergeRestartsOnlyWhenTheRuntimeIsNotConfined(t *testing.T) {
 			"run apparmor_parser -Kr " + profile,
 			"run systemctl daemon-reload",
 			"hop",
+			"workloads",
 			"trim",
 		}
 		if strings.Join(order, "|") != strings.Join(want, "|") {
@@ -349,8 +363,8 @@ func TestAConvergeRestartsOnlyWhenTheRuntimeIsNotConfined(t *testing.T) {
 			t.Errorf("converge restarted k0s after the hop already did: %q", r.calls)
 		}
 		out := c.out.String()
-		if strings.Contains(out, "runtime confined under") {
-			t.Errorf("converge reported an extra confinement restart:\n%s", out)
+		if !strings.Contains(out, "restarted under the s5n-runtime profile; recreated transmission") {
+			t.Errorf("the hop's confinement row is missing:\n%s", out)
 		}
 		if !strings.Contains(out, "v1.37.3+k0s.0 → "+appArmorPins) {
 			t.Errorf("the hop row is missing:\n%s", out)
@@ -492,6 +506,22 @@ func TestAFailedRuntimeRestartOrWaitStopsTheHop(t *testing.T) {
 				}
 			},
 			want: []string{"waiting for the k0s API", "connection refused"},
+		},
+		{
+			name: "apps do not roll out",
+			setup: func(r *appArmorHostRun, root string) *hostAppArmorSeam {
+				return &hostAppArmorSeam{
+					root: root, run: r.run,
+					isRoot:     func() bool { return true },
+					current:    func() string { return "unconfined" },
+					advertised: func(context.Context) bool { return false },
+					ready:      func(context.Context) error { return nil },
+					recreateWorkloads: func(context.Context) ([]string, error) {
+						return nil, errors.New("statefulset/transmission is not ready")
+					},
+				}
+			},
+			want: []string{"recreate the apps", "statefulset/transmission"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -335,6 +335,8 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		record:      *o.record,
 		kubeconfig:  *o.kubeconfig,
 		releaseBase: o.releaseBase,
+		grantPath:   *o.grantPath,
+		valuesPath:  *o.valuesPath,
 		out:         out,
 		idle:        true,
 		turnOn: &guardTurnOn{
