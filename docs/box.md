@@ -441,8 +441,8 @@ a first run or a change: a stored login is a hash and is never read back or re-c
 directly, and Seerr's users are the Plex server's friends, so these two stay outside
 the provider. Skipping the Plex claim at `configure` stays allowed, with a warning that
 until the server is claimed, whoever signs in to Seerr first becomes its owner. A
-migrated server that is already claimed needs no warning. Seerr's first admin is that
-one interactive sign-in and nothing in a release can create it, so the wiring Job's
+migrated server that is already claimed needs no warning. A Plex Seerr's first admin is
+that one interactive sign-in and nothing in a release can create it, so the wiring Job's
 receipt asks for it only where there is none: it reads Seerr's own `initialized`
 flag, prints no row on a box whose Seerr already has its admin (a migrated one does,
 from the settings its snapshot carried), and names `seerr.<domain>` — never a
