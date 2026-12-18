@@ -107,12 +107,13 @@ func (s selector) dependency(c change, base, head string) (depKind, string) {
 	return notDep, ""
 }
 
-// jobs is which cheap jobs a diff can reach, by the same paths: go's module files and Go
-// test files need the build and the linter, the chart's two release files need the chart
-// validation and the rehearsal, that validation's own script needs those two and
-// shellcheck, a non-pin workflow outside test.yaml needs lint, a pin and Renovate's config
-// need none (golangci-lint's version needs lint), and a path on no rule needs all five.
-// The union of the rows: a module bump beside a pin runs go, lint, chart and the rehearsal.
+// jobs is which cheap jobs a diff can reach, by the same paths: go's module files, Go test
+// files and box's help text need the build and the linter, the chart's two release files
+// need the chart validation and the rehearsal, that validation's own script needs those two
+// and shellcheck, a non-pin workflow outside test.yaml needs lint, a pin and Renovate's
+// config need none (golangci-lint's version needs lint), and a path on no rule needs all
+// five. The union of the rows: a module bump beside a pin runs go, lint, chart and the
+// rehearsal.
 func (s selector) jobs(changed []change, base, head string) Jobs {
 	if len(changed) == 0 {
 		return allJobs() // an empty diff is no evidence to skip on
@@ -123,6 +124,8 @@ func (s selector) jobs(changed []change, base, head string) Jobs {
 		switch {
 		case isTestFileChange(c):
 			jobs.Go, jobs.Lint = true, true
+		case isBoxHelpChange(c):
+			jobs.Go, jobs.Lint = true, true // TestHelpScreens, and the linter over it
 		case strings.HasPrefix(c.path, "site/") && (c.old == "" || strings.HasPrefix(c.old, "site/")):
 			// The docs site, which docs.yaml builds on its own and path-filters: the
 			// website's manifest is all a Renovate PR there touches.

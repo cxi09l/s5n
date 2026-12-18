@@ -1819,3 +1819,119 @@ func checkK0sChange(t *testing.T, dir, start string, r repo, tc k0sChangeCase) {
 		}
 	}
 }
+
+// TestABoxHelpChangeRunsGoAndLintOnly: box's help screens are proven by the go job's
+// TestHelpScreens, and no e2e asserts them. A change whose every side is cmd/box/help.go
+// or a golden under cmd/box/testdata/help/ skips the e2e and runs go and lint; beside any
+// other path, cmd/box's own files included, the diff keeps today's selection.
+func TestABoxHelpChangeRunsGoAndLintOnly(t *testing.T) {
+	dir, _ := newRepo(t)
+	writeFile(t, dir, "cmd/box/help.go", "package main\n")
+	writeFile(t, dir, "cmd/box/testdata/help/box.txt", "usage\n")
+	writeFile(t, dir, "cmd/box/main.go", "package main\n")
+	writeFile(t, dir, "cmd/box/other.txt", "other\n")
+	commitAll(t, dir, "box files")
+	start := headOf(t, dir)
+	r := repo{root: dir}
+
+	const helpOnly = "e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n" + goJobsLine
+	const everyApp = "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine
+
+	for _, tc := range []struct {
+		name     string
+		pr       bool
+		writes   map[string]string
+		rename   [2]string
+		want     string
+		reasonIn []string
+	}{
+		{
+			name:     "e2e: help.go alone",
+			writes:   map[string]string{"cmd/box/help.go": "package main\n\n// help\n"},
+			want:     helpOnly,
+			reasonIn: []string{"cmd/box/help.go -> box's help text: the go job", "the e2e is skipped: no e2e runs what changed"},
+		},
+		{
+			name:     "e2e: a help golden alone",
+			writes:   map[string]string{"cmd/box/testdata/help/box.txt": "usage v2\n"},
+			want:     helpOnly,
+			reasonIn: []string{"cmd/box/testdata/help/box.txt -> box's help text: the go job", "the e2e is skipped: no e2e runs what changed"},
+		},
+		{
+			name: "e2e: help.go and a help golden",
+			writes: map[string]string{
+				"cmd/box/help.go":               "package main\n\n// help\n",
+				"cmd/box/testdata/help/box.txt": "usage v2\n",
+			},
+			want: helpOnly,
+			reasonIn: []string{
+				"cmd/box/help.go -> box's help text: the go job",
+				"cmd/box/testdata/help/box.txt -> box's help text: the go job",
+				"the e2e is skipped: no e2e runs what changed",
+			},
+		},
+		{
+			name: "e2e: help.go beside cmd/box/main.go",
+			writes: map[string]string{
+				"cmd/box/help.go": "package main\n\n// help\n",
+				"cmd/box/main.go": "package main\n\n// main\n",
+			},
+			want: everyApp,
+		},
+		{
+			name: "e2e: a help golden beside cmd/box/main.go",
+			writes: map[string]string{
+				"cmd/box/testdata/help/box.txt": "usage v2\n",
+				"cmd/box/main.go":               "package main\n\n// main\n",
+			},
+			want: everyApp,
+		},
+		{
+			name:     "pr: help.go alone",
+			pr:       true,
+			writes:   map[string]string{"cmd/box/help.go": "package main\n\n// help\n"},
+			want:     helpOnly,
+			reasonIn: []string{"cmd/box/help.go -> box's help text: the go job", "the e2e is skipped: no e2e runs what changed"},
+		},
+		{
+			name:   "e2e: a help golden renamed out",
+			rename: [2]string{"cmd/box/testdata/help/box.txt", "cmd/box/other2.txt"},
+			want:   everyApp,
+		},
+		{
+			name:   "e2e: a file renamed into help",
+			rename: [2]string{"cmd/box/other.txt", "cmd/box/testdata/help/new.txt"},
+			want:   everyApp,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitIn(t, dir, "checkout", "-q", "-B", "a-help-change", start)
+			for path, body := range tc.writes {
+				writeFile(t, dir, path, body)
+			}
+			if tc.rename[0] != "" {
+				gitIn(t, dir, "mv", tc.rename[0], tc.rename[1])
+			}
+			commitAll(t, dir, "ci(changes): a box help change")
+			head := headOf(t, dir)
+			var v Verdict
+			var err error
+			if tc.pr {
+				v, err = r.pr(start, head)
+			} else {
+				v, err = r.e2e(start, head)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := verdictLine(v); got != tc.want {
+				t.Errorf("the verdict is\n%swant\n%s\nreason:\n%s", got, tc.want, v.Reason)
+			}
+			for _, line := range tc.reasonIn {
+				if !strings.Contains(v.Reason, line) {
+					t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
+				}
+			}
+		})
+	}
+}

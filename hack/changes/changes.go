@@ -78,6 +78,23 @@ func isSelector(path string) bool {
 // rehearsal copies it; no e2e calls it, so a change to it asks those two jobs and no app.
 const chartCheck = "hack/validate-chart.sh"
 
+// boxHelpFile and boxHelpDir are box's help text: its pages and their golden files. The go
+// job's TestHelpScreens proves them and no e2e asserts them.
+const (
+	boxHelpFile = "cmd/box/help.go"
+	boxHelpDir  = "cmd/box/testdata/help/"
+)
+
+func isBoxHelp(path string) bool {
+	return path == boxHelpFile || strings.HasPrefix(path, boxHelpDir)
+}
+
+// isBoxHelpChange reads both sides of a rename, as isTestFileChange does: a file moved out
+// of or into box's help text is not a help-only change.
+func isBoxHelpChange(c change) bool {
+	return isBoxHelp(c.path) && (c.old == "" || isBoxHelp(c.old))
+}
+
 // isGoTest reports whether path is a Go test file an e2e never builds, except under
 // testdata/, which non-test code can embed and so stays on the allowlist's rules.
 func isGoTest(path string) bool {

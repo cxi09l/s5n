@@ -273,12 +273,14 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 	return v
 }
 
-// noE2E is the log row for a path no e2e runs -- a Go test, this command, and the chart's
-// validation script -- on both sides of a rename. Its proof is a cheap job's.
+// noE2E is the log row for a path no e2e runs -- a Go test, box's help text, this command,
+// and the chart's validation script -- on both sides of a rename. Its proof is a cheap job's.
 func noE2E(c change) (string, bool) {
 	switch {
 	case isTestFileChange(c):
 		return c.path + " -> a Go test: the go job", true
+	case isBoxHelpChange(c):
+		return c.path + " -> box's help text: the go job", true
 	case isSelector(c.path) && (c.old == "" || isSelector(c.old)):
 		return c.path + " -> the selection itself: its tests prove it", true
 	case c.path == chartCheck && (c.old == "" || c.old == chartCheck):
