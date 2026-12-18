@@ -3,9 +3,10 @@ title: Firewall
 description: The ports a box listens on, and a host firewall that closes the rest.
 ---
 
-The seedbox needs 80, 443 and each torrent client's peer port open to the internet. The
-cluster also listens on other ports, on every address. They only serve health checks and
-metrics, not secrets or the datastore, but we recommend closing them.
+The seedbox needs 80, 443, each torrent client's peer port and Syncthing's sync port open
+to the internet. The cluster also listens on other ports, on every address. They only
+serve health checks and metrics, not secrets or the datastore, but we recommend closing
+them.
 
 box doesn't firewall incoming connections. (The [host guard](/start/install/#host-guard)
 only covers host processes reaching Kubernetes networking.) Use the firewall you already
@@ -18,6 +19,7 @@ run, or the nftables setup below.
 | 22 | sshd | yours to decide |
 | 80, 443 | the gateway | open |
 | each torrent client's peer port, tcp and udp | qBittorrent, Transmission, rTorrent, Deluge | open |
+| each sync port, tcp and quic | Syncthing | open |
 | Deluge's thin-client port, if you turn it on | Deluge | open |
 | 6443 | kube-apiserver | close |
 | 10250 | kubelet | close |
@@ -26,12 +28,14 @@ run, or the nftables setup below.
 | 20244 | kube-router health | close |
 | 179 | kube-router BGP, node address only | close |
 | 9120 | MetalLB speaker metrics | close |
-| 7946 | MetalLB memberlist, boxes installed before 0.7.2 | close |
+| 7946 | MetalLB memberlist, on boxes installed before box disabled it | close |
 | 30000-32767 | the gateway's health check NodePort | close |
 
-`box apply` prints the peer port of each torrent client you run (`torrent port 30081`).
-Each one is kept in the grant as `apps.<client>.torrent.port`. To list every listening port
-on your server:
+`box configure` prints each port it picks (`qbittorrent torrent port 30081`, `sync port
+30002`); `box apply`'s release row prints qBittorrent's `torrent port` only. Each number is
+kept in the grant under its app: torrent clients are `apps.<client>.torrent.port`, Deluge's
+desktop-client port is `apps.deluge.thinClient.port`, and Syncthing's is
+`apps.syncthing.sync.port`. To list every listening port on your server:
 
 ```sh
 sudo ss -ltnup

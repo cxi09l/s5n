@@ -13,7 +13,8 @@ above the apps.
 
 Settings has the following:
 
-- layout, grouping and theme, remembered on this device
+- layout, grouping, theme and appearance, remembered on this device
+- a button back to the box's theme when another one is chosen
 - the s5n release your box runs
 - the name you are signed in as
 - sign out

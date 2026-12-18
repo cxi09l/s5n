@@ -24,6 +24,8 @@ You need to provide:
 | `gateway.host` | your domain |
 | `auth.edge: true` | confirms you run a login in front of the Gateway |
 | `apps.<client>.torrent.port` | the peer port of each torrent client you turn on (qBittorrent is on by default) |
+| `apps.deluge.thinClient.port` | Deluge's desktop-client port, when `apps.deluge.thinClient.enabled` is true |
+| `apps.syncthing.sync.port` | Syncthing's sync port, when Syncthing is on |
 
 You also need a Gateway for the chart's routes.
 

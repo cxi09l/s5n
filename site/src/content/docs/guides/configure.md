@@ -10,12 +10,12 @@ box keeps two files per seedbox:
   - its namespace, uid and gid
   - host paths and ports
   - the domain and the login's name
-  - which apps are switched on
+  - which apps and instances the box may run
 
   These are the immutable aspects of a user and will help lock down the applications users
   are allowed to install in future releases.
 - **Your values,** `~/.config/box/values.yaml`. Everything else about the apps and how
-  they're set up.
+  they're set up, including which allowed apps are switched on.
   - For example: an image pinned to a version, or another build of an app.
 
 Edit the values file by hand, then run `box apply`. box shows the diff and asks before

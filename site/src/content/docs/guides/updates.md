@@ -136,5 +136,6 @@ takes the following flags:
 ## Notices
 
 box can optionally be configured to send notices to a single webhook: updates,
-rollbacks, failed updates, and apps that go down or come back. Slack, Mattermost and
-Discord work. `box configure` asks for the address. Leave it empty for no notices.
+rollbacks, failed updates, host guard changes, and apps that go down or come back. It takes
+an ntfy topic or a chat webhook; Slack, Mattermost and Discord read its payload.
+`box configure` asks for the address. Leave it empty for no notices.
