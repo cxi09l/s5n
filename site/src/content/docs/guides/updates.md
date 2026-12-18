@@ -25,8 +25,6 @@ The timer can be managed by the following options in `/etc/s5n/box.yaml`:
 | `update.timer` | on | `off` stops the timer |
 | `update.interval` | 1h | how often it checks |
 
-<span id="a-way-back"></span>
-
 ## Rollbacks
 
 If an app won't start on its new image, box reverts to the old one. It stays there until
@@ -91,8 +89,6 @@ A held box still updates the seedbox and its apps, up to the newest release it c
 install. A release that needs a newer box is skipped until you let box update.
 
 `box update --rollback-box` reverts to the previous box version.
-
-<span id="status-and-notices"></span>
 
 ## Status
 
