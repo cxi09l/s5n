@@ -19,7 +19,7 @@ run, or the nftables setup below.
 | 22 | sshd | yours to decide |
 | 80, 443 | the gateway | open |
 | each torrent client's peer port, tcp and udp | qBittorrent, Transmission, rTorrent, Deluge | open |
-| each sync port, tcp and quic | Syncthing | open |
+| the sync port, tcp and udp | Syncthing | open |
 | Deluge's thin-client port, if you turn it on | Deluge | open |
 | 6443 | kube-apiserver | close |
 | 10250 | kubelet | close |
@@ -32,8 +32,7 @@ run, or the nftables setup below.
 | 30000-32767 | the gateway's health check NodePort | close |
 
 `box configure` prints each port it picks (`qbittorrent torrent port 30081`, `sync port
-30002`); `box apply`'s release row prints qBittorrent's `torrent port` only. Each number is
-kept in the grant under its app: torrent clients are `apps.<client>.torrent.port`, Deluge's
+30002`). Each number is kept in the grant under its app: torrent clients are `apps.<client>.torrent.port`, Deluge's
 desktop-client port is `apps.deluge.thinClient.port`, and Syncthing's is
 `apps.syncthing.sync.port`. To list every listening port on your server:
 
