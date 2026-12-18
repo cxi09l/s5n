@@ -12,10 +12,11 @@ on:
 
 permissions:
   contents: read
-  # test.yaml's changes job reads develop's last green run, the base its
-  # documentation-only check diffs against; a called workflow gets no more than
-  # this.
+  # test.yaml's changes job reads the runs and proofs of develop's commits, the
+  # bases its checks diff against; a called workflow gets no more than this.
   actions: read
+  pull-requests: read
+  statuses: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -225,16 +226,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       issues: write # report a red develop where a person reads it
+      statuses: write # post test-develop's proof status on develop's sha
     steps:
       - name: report develop's tests
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          HEAD: ${{ needs.test-develop.outputs.head }}
           OUTCOME: ${{ needs.test-develop.result }}
           VERSION: ${{ needs.release.outputs.version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          if [[ $OUTCOME == success ]]; then
+            gh api "repos/$REPO/statuses/$HEAD" -f state=success -f context=s5n/develop-tests -f "description=develop passed after s5n-v$VERSION" -f target_url="$RUN_URL"
+          fi
           title="develop failed after a back-merge"
           number=$(gh issue list -R "$REPO" --state open --label develop-failed \
             --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")

@@ -20,6 +20,10 @@ on:
         required: false
         type: string
         default: ""
+    outputs:
+      head:
+        description: "the commit the changes job tested"
+        value: ${{ jobs.changes.outputs.head }}
 
 permissions:
   contents: read
@@ -366,7 +370,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read # a push's base: develop's last green run
+      actions: read # the ci runs a commit's proof can name
+      pull-requests: read # a pull-request proof's base ref and sha
+      statuses: read # test-develop's proof status
     outputs:
       e2e: ${{ steps.changes.outputs.e2e }}
       apps: ${{ steps.changes.outputs.apps }}
@@ -378,6 +384,7 @@ jobs:
       shellcheck: ${{ steps.changes.outputs.shellcheck }}
       chart: ${{ steps.changes.outputs.chart }}
       rehearsal: ${{ steps.changes.outputs.rehearsal }}
+      head: ${{ steps.changes.outputs.head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -405,29 +412,37 @@ jobs:
             printf 'e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n' >> "$GITHUB_OUTPUT"
             printf 'go=true\nlint=true\nshellcheck=true\nchart=true\nrehearsal=true\n' >> "$GITHUB_OUTPUT"
           }
-          # The base for develop: the newest push to develop whose whole ci run passed.
-          # A cancelled or failed run is not one, so its commits stay in the diff. A
-          # scoped or skipped run that passed is one: the merge push into main runs the
-          # full matrix, so a run that proved less is still a fair base.
+          # The base for develop: the nearest commit proven on develop (hack/proven).
+          # A head the command proves is the tree already tested, so every job skips;
+          # the run itself counts as a base.
           develop_base() {
-            if ! base=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?branch=develop&event=push&status=success&per_page=1" \
-                  --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base" ]; then
+            local err="${RUNNER_TEMP}/proven.err"
+            if ! base=$(go run ./hack/proven base "$head" 2>"$err"); then
+              sed 's/^/proven: /' "$err" >&2
               echo "::warning::no green run on develop to diff against; running the e2e"
               everything
               exit 0
             fi
-            echo "base: ${base}, develop's last green run" >&2
+            sed 's/^/proven: /' "$err" >&2
+            if [ "$base" = "$head" ]; then
+              echo "the tree passed already: $(tail -n 1 "$err")" >&2
+              printf 'e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n' >> "$GITHUB_OUTPUT"
+              printf 'go=false\nlint=false\nshellcheck=false\nchart=false\nrehearsal=false\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "base: ${base}, a proven develop commit" >&2
           }
           mode=""
           base=""
           head=""
           if [ "$REF_INPUT" = develop ]; then
             # ci.yaml's test-develop, after a back-merge. Its push came from the
-            # release job's token, which starts no run, so develop's last green run is
-            # the tree before the merge, and the diff is what the release brought: its
+            # release job's token, which starts no run, so develop's last proven commit
+            # is the tree before the merge, and the diff is what the release brought: its
             # images and pins, scoped like any other develop push.
             mode=e2e
             head=$(git rev-parse HEAD)
+            printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
             develop_base
           elif [ -n "$REF_INPUT" ]; then
             reason="a called run for another ref"
@@ -435,9 +450,11 @@ jobs:
             mode="pr"
             base=$PR_BASE
             head=$PR_HEAD
+            printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/develop ]; then
             mode=e2e
             head=$HEAD
+            printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
             develop_base
           elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/main ]; then
             # The release job's own question, asked before it runs: a push whose net
@@ -453,6 +470,7 @@ jobs:
               mode=bump
               base=$since
               head=$HEAD
+              printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
             elif [ -z "$decision" ]; then
               echo "::warning::hack/release could not decide whether this push is a release; running the e2e"
               reason="hack/release could not decide whether this push is a release"
@@ -481,6 +499,7 @@ jobs:
               mode=bump
               base=$(git merge-base "$PR_BASE" "$PR_HEAD")
               head=$PR_HEAD
+              printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
             elif [ -z "$images" ]; then
               echo "::warning::hack/release could not decide whether this is an image bump; running the e2e"
               reason="hack/release could not decide whether this is an image bump"
