@@ -28,11 +28,10 @@ sha256sum --ignore-missing -c sha256sums.txt
 sudo install -m 0755 "box-linux-\${arch}" /usr/local/bin/box
 sudo box bootstrap`;
 
-:::caution[Early days]
-s5n is public, but still under early development. Some commands, such as `backup` and
-`uninstall`, aren't built yet; the [roadmap](/project/roadmap/) lists them. A box has one
-user's login for now, and the layout may still shift. Try it on a VM or a spare box.
-Upgrades between versions are supported.
+:::note[Before 1.0]
+s5n isn't 1.0 yet. Updates are tested and upgrades from older releases work, but how a box
+is laid out can still change before 1.0. A box has one login for now, and some commands are
+still to come (see the [roadmap](/project/roadmap/)).
 :::
 
 ## From a bare server to a running seedbox
