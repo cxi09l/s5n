@@ -1,17 +1,20 @@
 ---
 title: Coming from another install
-description: Move a seedbox you already run on Kubernetes onto s5n, keeping its settings, torrents and Plex.
+description: Move a seedbox you already run on Kubernetes onto s5n, keeping its apps' settings, torrents and media servers.
 ---
 
 `box migrate` takes a seedbox you already run on Kubernetes (your own manifests or another
 chart) and imports your apps into box's management, in one guided run. Key settings and
 connections are rewritten to match box's setup.
 
-Your library moves into box's layout, and every app follows it. Top-level directories are
-renamed to support box's wiring. For example:
+Your library moves into box's layout, and every app follows it. The downloads and media
+directories take box's names, and each library directory inside media is renamed to the
+category box uses for it. For example:
 
 ```text
 library/Downloads -> library/downloads
+library/Media -> library/media
+library/media/Movies -> library/media/movies
 library/media/4K/TV -> library/media/tv-4k
 ```
 
@@ -38,9 +41,8 @@ Nothing is stopped at this stage, and only the snapshot is written.
 
 ## 2. Prepare for the cutover
 
-Cutover is typically a two-step process. The cutover command is typically first run on a
-cluster that's still running. If the apps are still running, cutover provides the commands
-to get the cluster into the expected state (apps stopped):
+Cutover is typically a two-step process. The first run is usually on a cluster that's
+still running. If the apps are still running, cutover provides the commands to stop them:
 
 ```bash
 sudo box migrate cutover
@@ -49,12 +51,12 @@ sudo box migrate cutover
 box prints a personalized command to stop the apps on the source platform it found. For
 safety reasons, it will not take this step for you.
 
-The final snapshot holds each app's settings. Plex's metadata, artwork and previews stay
-where they are, and the install copies them straight from that directory, so tens of
+The final snapshot holds each app's settings. Plex's and Jellyfin's metadata, artwork and
+previews stay where they are, and the install copies them straight from there, so tens of
 gigabytes never pass through the snapshot.
 
 If you will apply the snapshot on another machine, take it with `--export`. This puts
-everything in the snapshot, Plex's metadata included:
+everything in the snapshot, the media servers' metadata included:
 
 ```bash
 sudo box migrate cutover --export
@@ -92,8 +94,9 @@ bootstrap itself from the snapshot. The apply command takes a snapshot by filena
 filename is supplied, it uses the most recent snapshot in `/var/lib/s5n/migrate/`.
 
 You can use this method to migrate your configuration to a new host, but you'll need to
-move the data path yourself. Take the snapshot with `--export` so it carries Plex's
-metadata. Without it, the new host builds the artwork, thumbnails and previews again.
+move the data path yourself. Take the snapshot with `--export` so it carries Plex's and
+Jellyfin's metadata. Without it, the new host builds the artwork, thumbnails and previews
+again.
 
 ### Keep
 
@@ -139,12 +142,12 @@ snapshot on a clean host.
   plugins come across. Metadata, trickplay and artwork come across if there is room.
 - **Emby's config directory, whole,** caches and artwork included. A migrated Emby serves
   the libraries the plan moved to the accounts the source had.
-- **Your torrents, where they are.** qBittorrent's torrents and categories are kept, and so
-  is Transmission's resume store, with each torrent's destination moved to
+- **Your torrents, where they are.** qBittorrent, Transmission, Deluge and rTorrent keep
+  their torrents (qBittorrent its categories too), with each torrent's save path moved to
   `/data/downloads`. Downloads aren't moved, so seeding carries on from the same files and
   every import is still a hardlink.
-- **Your library, in box's layout.** Library directories are renamed in place (`Movies`
-  becomes `media/movies`, `4K/TV` becomes `tv-4k`), so hardlinks survive. The Arrs' root
+- **Your library, in box's layout.** Library directories inside media are renamed in
+  place (`Movies` becomes `movies`, `4K/TV` becomes `tv-4k`), so hardlinks survive. The Arrs' root
   folders, Plex's libraries and Seerr's root folders follow them.
 - **Your apps' accounts.** autobrr's and qui's account is replaced by box's login.
   Jellyfin and Emby keep their accounts, so you sign in with the passwords you already
@@ -152,13 +155,19 @@ snapshot on a clean host.
 
 A snapshot never includes caches, logs or other files a media server rebuilds or
 downloads again. If there isn't room (or you pass `--minimal`), Plex and Jellyfin carry
-only the state that can't be rebuilt, and build the rest again. `--minimal` doesn't apply
-to Emby.
+only the state that can't be rebuilt, and build the rest again. Emby's config directory is
+always carried whole.
 
-These apps are covered: qBittorrent, Transmission, Flood, Sonarr, Radarr, Lidarr, Bazarr,
-SABnzbd, NZBGet, Prowlarr, Jackett, NZBHydra2, Plex, Jellyfin, Emby, Navidrome, Seerr,
-Tautulli, autobrr, qui, PeerBanHelper, Maintainerr, FileBrowser Quantum, Syncthing,
-Netronome and Calibre-Web.
+These apps are covered:
+
+- **Torrent clients and their tools:** qBittorrent, Transmission, Deluge, rTorrent with
+  ruTorrent, Flood, qui, PeerBanHelper
+- **Usenet clients:** SABnzbd, NZBGet
+- **Indexers:** Prowlarr, Jackett, NZBHydra2
+- **Automation:** Sonarr, Radarr, Lidarr, Bazarr, autobrr
+- **Media servers:** Plex, Jellyfin, Emby, Navidrome
+- **Around the media servers:** Seerr, Tautulli, Maintainerr, jfa-go
+- **Everything else:** FileBrowser Quantum, Syncthing, Netronome, Calibre-Web
 
 Syncthing keeps its device ID, so its peers don't need to pair again. Netronome keeps its
 account, its results, and its schedules and saved servers.
@@ -166,6 +175,6 @@ account, its results, and its schedules and saved servers.
 Anything else the source runs is left alone and listed in the report.
 
 :::note
-Migrating from a Docker (i.e. saltbox) or bare-metal swizzin install is on the
+Migrating from a Docker install (such as Saltbox) or a bare-metal swizzin install is on the
 [roadmap](/project/roadmap/).
 :::

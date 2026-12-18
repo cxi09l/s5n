@@ -1,14 +1,19 @@
 ---
 title: Changing things
-description: The two files box keeps, and how a change reaches the seedbox.
+description: The two files box keeps for each seedbox, and how to change them.
 ---
 
 box keeps two files per seedbox:
 
 - **The grant,** `/etc/s5n/seedboxes/root.yaml`. Root owns it. It holds what a seedbox is
-  allowed: its namespace, uid and gid, host paths, ports, domain, the login's name, and
-  which apps are switched on. These are the immutable aspects of a user and will help
-  lock down the applications users are allowed to install in future releases.
+  allowed:
+  - its namespace, uid and gid
+  - host paths and ports
+  - the domain and the login's name
+  - which apps are switched on
+
+  These are the immutable aspects of a user and will help lock down the applications users
+  are allowed to install in future releases.
 - **Your values,** `~/.config/box/values.yaml`. Everything else about the apps and how
   they're set up.
   - For example: an image pinned to a version, or another build of an app.
@@ -44,8 +49,15 @@ without AppArmor refuses a pod that names one.
 The data and config paths are set once, at install. A re-run shows them without asking,
 and a different `--data-path` or `--config-path` is refused.
 
-Moving a path is manual: stop the apps, move the files, edit the grant, remove the claim
-and its volume, then run `box apply`. The steps and commands are in
+Moving a path is manual:
+
+1. Stop the apps.
+2. Move the files.
+3. Edit the grant.
+4. Remove the claim and its volume.
+5. Run `box apply`.
+
+The commands for each step are in
 [box's architecture notes](https://github.com/swizzin/s5n/blob/main/docs/box.md) under
 "Storage".
 

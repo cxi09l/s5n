@@ -1,9 +1,9 @@
 ---
 title: Firewall
-description: What a box listens on, and a host firewall that closes the rest.
+description: The ports a box listens on, and a host firewall that closes the rest.
 ---
 
-The seedbox needs three ports open to the internet: 80, 443 and the torrent port. The
+The seedbox needs 80, 443 and each torrent client's peer port open to the internet. The
 cluster also listens on other ports, on every address. They only serve health checks and
 metrics, not secrets or the datastore, but we recommend closing them.
 
@@ -17,7 +17,8 @@ run, or the nftables setup below.
 |---|---|---|
 | 22 | sshd | yours to decide |
 | 80, 443 | the gateway | open |
-| the torrent port, tcp and udp | qBittorrent | open |
+| each torrent client's peer port, tcp and udp | qBittorrent, Transmission, rTorrent, Deluge | open |
+| Deluge's thin-client port, if you turn it on | Deluge | open |
 | 6443 | kube-apiserver | close |
 | 10250 | kubelet | close |
 | 2380 | kine metrics | close |
@@ -28,14 +29,15 @@ run, or the nftables setup below.
 | 7946 | MetalLB memberlist, boxes installed before 0.7.2 | close |
 | 30000-32767 | the gateway's health check NodePort | close |
 
-The torrent port is the one `box apply` prints (`torrent port 30081`). It is set by
-`apps.qbittorrent.torrent.port`. To list every listening port on your server:
+`box apply` prints the peer port of each torrent client you run (`torrent port 30081`).
+Each one is kept in the grant as `apps.<client>.torrent.port`. To list every listening port
+on your server:
 
 ```sh
 sudo ss -ltnup
 ```
 
-80, 443 and the torrent port are forwarded straight to the seedbox's pods and never reach
+80, 443 and the peer ports are forwarded straight to the seedbox's pods and never reach
 the host's input chain. A firewall that only filters input leaves them open without a rule.
 
 ## firewalld

@@ -53,11 +53,12 @@ packets` once and carries on. `box status` shows `guard off · kernel can't filt
 
 ## After the install
 
-Open `https://<your domain>/<app name>` and sign in with the account box asked for (by
-default, the user you ran `sudo` as). Apps are only served on the domain you configured,
+Open `https://<your domain>/` and sign in with the account box asked for (by default, the
+user you ran `sudo` as). The dashboard there lists your apps. Each app is also at
+`https://<your domain>/<app name>`. Apps are only served on the domain you configured,
 not the bare IP.
 
-If necessary, open ports 80, 443 and the torrent port box prints at the end. We recommend
+If necessary, open ports 80, 443 and the peer port box prints for each torrent client. We recommend
 taking a moment to [close the rest](/guides/firewall/).
 
 If your domain is invalid or doesn't resolve, box provisions a self-signed certificate

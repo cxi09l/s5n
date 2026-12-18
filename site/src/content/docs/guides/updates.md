@@ -1,6 +1,6 @@
 ---
 title: Keeping it current
-description: Automatic updates, rollbacks, and the notices box sends.
+description: How box keeps your seedbox up to date, and how to check on it.
 ---
 
 `box update` updates the seedbox to the newest release. Your values are left alone. It
@@ -24,6 +24,8 @@ The timer can be managed by the following options in `/etc/s5n/box.yaml`:
 |---|---|---|
 | `update.timer` | on | `off` stops the timer |
 | `update.interval` | 1h | how often it checks |
+
+<span id="a-way-back"></span>
 
 ## Rollbacks
 
@@ -89,6 +91,8 @@ A held box still updates the seedbox and its apps, up to the newest release it c
 install. A release that needs a newer box is skipped until you let box update.
 
 `box update --rollback-box` reverts to the previous box version.
+
+<span id="status-and-notices"></span>
 
 ## Status
 

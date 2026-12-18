@@ -23,14 +23,14 @@ You need to provide:
 | `storage.config.existingClaim` | a claim for the apps' config |
 | `gateway.host` | your domain |
 | `auth.edge: true` | confirms you run a login in front of the Gateway |
-| `apps.qbittorrent.torrent.port` | the port peers reach the node on |
+| `apps.<client>.torrent.port` | the peer port of each torrent client you turn on (qBittorrent is on by default) |
 
 You also need a Gateway for the chart's routes.
 
 The chart doesn't ship a login. Put one in front of your Gateway, then set
 `auth.edge: true`. Without it, the chart refuses to render.
 
-Pick the torrent port from the lower band of your NodePort range (30000-30085 for the
+Pick each peer port from the lower band of your NodePort range (30000-30085 for the
 default range). The API server only assigns ports from that band when the rest of the
 range is full. If the port is missing, the render error names the key and the band.
 
