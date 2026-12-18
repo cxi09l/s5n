@@ -6,9 +6,15 @@ description: One filesystem, one path, so every import is a hardlink.
 Every app mounts the same claim at `/data`:
 
 ```
-/data/downloads/{tv,movies,tv-4k,movies-4k,music,misc}
-/data/media/{tv,movies,tv-4k,movies-4k,music}
+/data/downloads/<category>     qBittorrent save paths
+/data/media/<category>         Arr root folders
+/data/media/books              Calibre-Web's library
+/data/sync                     Syncthing's default folder
 ```
+
+Each enabled Arr instance has one category: one directory under `/data/downloads` and one
+under `/data/media` (`tv` and `movies`, `tv-4k` and `movies-4k` for the 4K instances, and
+`music` for Lidarr). Prowlarr's own grabs save under `/data/downloads/prowlarr`.
 
 qBittorrent saves to `downloads/<category>`, and the Arrs' root folders are
 `media/<category>`. One filesystem and one path means an import is always a hardlink, never
