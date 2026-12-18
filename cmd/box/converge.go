@@ -834,7 +834,11 @@ func allDigits(s string) bool {
 	return true
 }
 
-const restartedAtAnnotation = "kubectl.kubernetes.io/restartedAt"
+const (
+	restartedAtAnnotation = "kubectl.kubernetes.io/restartedAt"
+	kindDeployment        = "deployment"
+	kindStatefulSet       = "statefulset"
+)
 
 type workloadTarget struct {
 	kind string
@@ -883,12 +887,12 @@ func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, name
 	for _, key := range keys {
 		target := targets[key]
 		switch target.kind {
-		case "deployment":
+		case kindDeployment:
 			if _, err := cs.AppsV1().Deployments(namespace).Patch(ctx, target.name, types.StrategicMergePatchType, patch, metav1.PatchOptions{}); err != nil {
 				return nil, fmt.Errorf("restart Deployment %s in %s: %w", target.name, namespace, err)
 			}
 			deployments = append(deployments, target.name)
-		case "statefulset":
+		case kindStatefulSet:
 			if _, err := cs.AppsV1().StatefulSets(namespace).Patch(ctx, target.name, types.StrategicMergePatchType, patch, metav1.PatchOptions{}); err != nil {
 				return nil, fmt.Errorf("restart StatefulSet %s in %s: %w", target.name, namespace, err)
 			}
@@ -937,9 +941,9 @@ func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace stri
 	for _, ref := range pod.OwnerReferences {
 		switch ref.Kind {
 		case "StatefulSet":
-			return workloadTarget{kind: "statefulset", name: ref.Name}, app, nil
+			return workloadTarget{kind: kindStatefulSet, name: ref.Name}, app, nil
 		case "Deployment":
-			return workloadTarget{kind: "deployment", name: ref.Name}, app, nil
+			return workloadTarget{kind: kindDeployment, name: ref.Name}, app, nil
 		case "ReplicaSet":
 			rs, err := cs.AppsV1().ReplicaSets(namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 			if err != nil {
@@ -947,7 +951,7 @@ func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace stri
 			}
 			for _, owner := range rs.OwnerReferences {
 				if owner.Kind == "Deployment" {
-					return workloadTarget{kind: "deployment", name: owner.Name}, app, nil
+					return workloadTarget{kind: kindDeployment, name: owner.Name}, app, nil
 				}
 			}
 			return workloadTarget{}, "", fmt.Errorf("ReplicaSet %s of pod %s has no owning Deployment", ref.Name, pod.Name)
