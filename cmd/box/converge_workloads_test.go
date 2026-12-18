@@ -202,6 +202,52 @@ func TestRecreateStackedWorkloadsFollowsReplicaSetToDeployment(t *testing.T) {
 	}
 }
 
+func TestRecreateStackedWorkloadsSkipsJobAndBarePods(t *testing.T) {
+	const (
+		txUID   = "11111111-2222-3333-4444-555555555555"
+		jobUID  = "22222222-3333-4444-5555-666666666666"
+		bareUID = "33333333-4444-5555-6666-777777777777"
+	)
+	cgroup := func(uid string) string {
+		return "0::/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod" + strings.ReplaceAll(uid, "-", "_") + ".slice"
+	}
+	cs := fake.NewSimpleClientset(
+		readyStatefulSet("transmission"),
+		appPod("transmission-0", "transmission", txUID, "StatefulSet", "transmission"),
+		appPod("wiring-abc", "wiring", jobUID, "Job", "wiring-abc"),
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "seedbox", UID: types.UID(bareUID)}},
+	)
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	apps, err := recreateStackedWorkloads(context.Background(), cs, "seedbox",
+		[]string{cgroup(txUID), cgroup(jobUID), cgroup(bareUID)}, now, time.Second, time.Millisecond)
+	if err != nil {
+		t.Fatalf("recreateStackedWorkloads: %v", err)
+	}
+	if len(apps) != 1 || apps[0] != "transmission" {
+		t.Fatalf("recreated apps = %q, want only [transmission]", apps)
+	}
+	set, err := cs.AppsV1().StatefulSets("seedbox").Get(context.Background(), "transmission", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"]; got != "2026-12-18T12:00:00Z" {
+		t.Errorf("transmission restartedAt = %q, want the stamp", got)
+	}
+}
+
+func TestRecreateStackedWorkloadsStillErrorsOnReplicaSetWithoutDeployment(t *testing.T) {
+	cs := fake.NewSimpleClientset(
+		&appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "orphan-abc", Namespace: "seedbox"}},
+		appPod("orphan-abc-x", "orphan", "44444444-5555-6666-7777-888888888888", "ReplicaSet", "orphan-abc"),
+	)
+	_, err := recreateStackedWorkloads(context.Background(), cs, "seedbox",
+		[]string{"0::/kubepods-pod44444444_5555_6666_7777_888888888888.slice"},
+		time.Now(), time.Second, time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "no owning Deployment") {
+		t.Fatalf("err = %v, want the ReplicaSet-without-Deployment error", err)
+	}
+}
+
 func TestSelectedWorkloadsRolledOutFailsWhenNotReady(t *testing.T) {
 	set := readyStatefulSet("transmission")
 	set.Status.ReadyReplicas = 0

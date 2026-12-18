@@ -863,9 +863,14 @@ func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, name
 		if !podInCgroups(pod.UID, cgroups) {
 			continue
 		}
-		target, app, err := owningWorkload(ctx, cs, namespace, pod)
+		target, app, ok, err := owningWorkload(ctx, cs, namespace, pod)
 		if err != nil {
 			return nil, err
+		}
+		if !ok {
+			// A Job or bare pod is short-lived: its next run starts under the
+			// confined runtime, so there is nothing to roll here.
+			continue
 		}
 		targets[target.kind+"/"+target.name] = target
 		if app == "" {
@@ -933,31 +938,35 @@ func podInCgroups(uid types.UID, cgroups []string) bool {
 	return false
 }
 
-func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace string, pod *corev1.Pod) (workloadTarget, string, error) {
-	app := pod.Labels["s5n.io/app"]
+// owningWorkload returns the Deployment or StatefulSet owning a stacked pod. A
+// Job's pod or a bare pod has none (ok is false): it is short-lived and its next
+// run starts under the confined runtime. A ReplicaSet without a Deployment is
+// unexpected and an error.
+func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace string, pod *corev1.Pod) (target workloadTarget, app string, ok bool, err error) {
+	app = pod.Labels["s5n.io/app"]
 	if app == "" {
 		app = pod.Labels["app.kubernetes.io/name"]
 	}
 	for _, ref := range pod.OwnerReferences {
 		switch ref.Kind {
 		case "StatefulSet":
-			return workloadTarget{kind: kindStatefulSet, name: ref.Name}, app, nil
+			return workloadTarget{kind: kindStatefulSet, name: ref.Name}, app, true, nil
 		case "Deployment":
-			return workloadTarget{kind: kindDeployment, name: ref.Name}, app, nil
+			return workloadTarget{kind: kindDeployment, name: ref.Name}, app, true, nil
 		case "ReplicaSet":
 			rs, err := cs.AppsV1().ReplicaSets(namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 			if err != nil {
-				return workloadTarget{}, "", fmt.Errorf("read ReplicaSet %s of pod %s in %s: %w", ref.Name, pod.Name, namespace, err)
+				return workloadTarget{}, "", false, fmt.Errorf("read ReplicaSet %s of pod %s in %s: %w", ref.Name, pod.Name, namespace, err)
 			}
 			for _, owner := range rs.OwnerReferences {
 				if owner.Kind == "Deployment" {
-					return workloadTarget{kind: kindDeployment, name: owner.Name}, app, nil
+					return workloadTarget{kind: kindDeployment, name: owner.Name}, app, true, nil
 				}
 			}
-			return workloadTarget{}, "", fmt.Errorf("ReplicaSet %s of pod %s has no owning Deployment", ref.Name, pod.Name)
+			return workloadTarget{}, "", false, fmt.Errorf("ReplicaSet %s of pod %s has no owning Deployment", ref.Name, pod.Name)
 		}
 	}
-	return workloadTarget{}, "", fmt.Errorf("pod %s in %s has no owning Deployment or StatefulSet", pod.Name, namespace)
+	return workloadTarget{}, app, false, nil
 }
 
 func selectedWorkloadsRolledOut(ctx context.Context, cs kubernetes.Interface, namespace string, deployments, sets []string) (bool, []string, error) {
