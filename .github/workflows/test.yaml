@@ -42,6 +42,9 @@ env:
   # form Renovate moves whole (its docker datasource writes both in one pull request). A
   # tarball's sha256 it cannot write, which is what hack/k0s-sums exists for.
   SHELLCHECK_IMAGE: koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 # renovate: datasource=docker
+  # actionlint checks the workflow files; its image carries shellcheck, so the inline
+  # scripts are checked too. Pinned the same way as SHELLCHECK_IMAGE for Renovate.
+  ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # renovate: datasource=docker
 
 jobs:
   # ---- the compiler cache: one key per family, and why -----------------------
@@ -110,7 +113,7 @@ jobs:
           outside=$(go list -deps ./cmd/s5n ./cmd/s5n-prep | grep -vE '^(github\.com/swizzin/s5n(/|$)|[^./]+(/|$))' || true)
           if [ -n "$outside" ]; then
             echo "cmd/s5n and cmd/s5n-prep depend on packages outside the standard library and github.com/swizzin/s5n/:"
-            echo "$outside" | sed 's/^/  /'
+            echo "  ${outside//$'\n'/$'\n'  }"
             exit 1
           fi
       # The k0s checksums charts/s5n/platform.yaml pins are checked against the
@@ -147,6 +150,9 @@ jobs:
           path: ~/.cache/go-build
           key: go-lint-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-lint-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+      - name: actionlint every workflow
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT_IMAGE" -color
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
@@ -426,7 +432,7 @@ jobs:
           elif [ -n "$REF_INPUT" ]; then
             reason="a called run for another ref"
           elif [ "$EVENT_NAME" = pull_request ] && [ "$PR_BASE_REF" = develop ]; then
-            mode=pr
+            mode="pr"
             base=$PR_BASE
             head=$PR_HEAD
           elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/develop ]; then
@@ -546,7 +552,7 @@ jobs:
           if sudo test -s "$conf"; then cur=$(sudo cat "$conf"); else cur='{}'; fi
           jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$cur" | sudo tee "$conf" >/dev/null
           sudo systemctl restart docker
-          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
         run: |
@@ -637,7 +643,7 @@ jobs:
           if sudo test -s "$conf"; then cur=$(sudo cat "$conf"); else cur='{}'; fi
           jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$cur" | sudo tee "$conf" >/dev/null
           sudo systemctl restart docker
-          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: nft is on the runner
         run: command -v nft >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables; }
@@ -781,7 +787,7 @@ jobs:
           if sudo test -s "$conf"; then cur=$(sudo cat "$conf"); else cur='{}'; fi
           jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$cur" | sudo tee "$conf" >/dev/null
           sudo systemctl restart docker
-          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
         run: |
@@ -918,7 +924,7 @@ jobs:
           if sudo test -s "$conf"; then cur=$(sudo cat "$conf"); else cur='{}'; fi
           jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$cur" | sudo tee "$conf" >/dev/null
           sudo systemctl restart docker
-          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
         run: |
@@ -1042,7 +1048,7 @@ jobs:
           if sudo test -s "$conf"; then cur=$(sudo cat "$conf"); else cur='{}'; fi
           jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$cur" | sudo tee "$conf" >/dev/null
           sudo systemctl restart docker
-          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
         run: |
