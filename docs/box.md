@@ -105,9 +105,9 @@ Root's own seedbox works the same way, with root as the user.
 `internal/seedbox` implements the split: it loads both files, merges them (a grant key in
 values is an error naming the key and its line), checks the result against a chart
 release's `values.schema.json`, and edits either file by splicing the bytes of the one
-key that changed, so comments, key order, blank lines and indentation survive. `box` is
-not wired to it yet. The per-key decision of what the grant owns lives in
-`internal/seedbox/grant.go`; the torrent port below is treated as the grant's for now.
+key that changed, so comments, key order, blank lines and indentation survive. `box` reads
+and writes both files through it. The per-key decision of what the grant owns lives in
+`internal/seedbox/grant.go`.
 
 ### The grant allows apps; values turns them on (decided)
 
@@ -495,13 +495,14 @@ the gate) and edits nothing else, on every start. It is also the container that 
 a proxy list the values no longer justify, and it runs whether or not the box names
 proxies at all.
 
-The person's password is the one app credential box shows, once, on the run that
-made it: the chart generates it into the release Secret and box reads it back after
-that apply, so no values file and no later run carries it. The release Secret is its
-only copy, so a person who changes it in the app breaks nothing and a re-run never
-resets it. Emby's is the same rule and the same shape -- a key in the Secret, shown
-by the apply that made it -- and a migrated Emby keeps the accounts it had: its
-wizard flag is `config/system.xml`'s `IsStartupWizardCompleted`, and the chart's init
+The person's Jellyfin password is shown once, on the run that made it: the chart generates
+it into the release Secret and box reads it back after that apply, so no values file and no
+later run carries it. The release Secret is its only copy, so a person who changes it in
+the app breaks nothing and a re-run never resets it. Emby's is the same rule and the same
+shape -- a key in the Secret, shown by the apply that made it -- and Calibre-Web's,
+Navidrome's and Deluge's desktop-client account follow it too; a migrated Emby keeps the
+accounts it had: its wizard flag is `config/system.xml`'s
+`IsStartupWizardCompleted`, and the chart's init
 container finds it complete, so it names nobody and writes no password over an
 account the source had. A person signs in to a migrated one with the account they
 already used. A migrated server keeps the accounts it had -- the database rewriter
@@ -532,8 +533,11 @@ is a fact about the cluster rather than a guess in a file. It is the same contai
 that owns the bind address, and it writes the list even when the box names none: the
 app saves the file whole, so an earlier values file's list would otherwise outlive it.
 
-Seerr stays on Plex: nothing in this release wires a Jellyfin server to it, so a box
-that runs both has one media server per requester rather than a shared library.
+Seerr talks to one media server: it runs on Plex when Plex is on, and Jellyfin otherwise,
+and a box with both can add a second instance against the other. For a Jellyfin Seerr, the
+wiring Job signs in as the person's account, syncs the server's libraries, switches on the
+ones box made, stores the address people reach Jellyfin at, and initializes it; a Seerr
+that is already set up is left as it is.
 Hardware transcoding is not here either; Jellyfin transcodes in software until a GPU
 is a platform feature Plex and Jellyfin share (architecture.md, "Catalog").
 
@@ -1312,7 +1316,7 @@ interfaces, not the code:
 
 - the values schema and the grant key set (what box may write and merge);
 - `status.json` in the wiring ConfigMap (what `status` and `doctor` (planned) read);
-- the catalog manifest, once it exists (what `configure` and `install` (planned) ask);
+- the catalog manifest (what `configure` and `install` ask);
 - the migration floor (which older releases a release can upgrade from).
 
 **A minimum box version (decided).** The chart declares it in `Chart.yaml`, next to
@@ -1703,7 +1707,7 @@ what a tag alone cannot say.
 deleted from `variants.yaml` in the release that retires it, with no alias and no rename
 in box: a values file that still names it fails the render, which lists the variants the
 chart has, and its owner picks one. The Zen 3 builds (`lt1.2-10g-znver3`,
-`lt2.1-10g-znver3` and the older `lt1.2-10g-znver3-mimalloc`) left in 0.8.17; `lt1.2-10g`
+`lt2.1-10g-znver3` and the older `lt1.2-10g-znver3-mimalloc`) have been retired; `lt1.2-10g`
 and `lt2.1-10g` are the same builds for every x86-64.
 
 ### uninstall (decided, planned)
