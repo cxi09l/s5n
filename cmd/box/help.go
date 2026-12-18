@@ -286,7 +286,7 @@ var (
 			{"box status", "print the box's state"},
 			{"box status; echo $?", "read the answer too: 0 healthy, 1 a problem listed, 2 nothing could be read"},
 		},
-		docs: "/guides/updates/#status-and-notices",
+		docs: "/guides/updates/#status",
 	}
 
 	logsHelp = helpPage{
@@ -303,7 +303,7 @@ var (
 			{"box logs sonarr -f", "follow it until Ctrl-C or the app stops"},
 			{"box logs sonarr --previous", "print the run before its last restart"},
 		},
-		docs: "/guides/updates/#status-and-notices",
+		docs: "/guides/updates/#logs",
 	}
 
 	rollbackHelp = helpPage{
@@ -319,7 +319,7 @@ var (
 			{"box rollback radarr", "put Radarr back, held until a release ships a new image"},
 			{"box rollback radarr --pin", "put Radarr back, pinned in your values"},
 		},
-		docs: "/guides/updates/#a-way-back",
+		docs: "/guides/updates/#rollbacks",
 	}
 
 	pinHelp = helpPage{

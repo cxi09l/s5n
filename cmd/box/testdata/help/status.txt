@@ -21,4 +21,4 @@ Examples:
   # read the answer too: 0 healthy, 1 a problem listed, 2 nothing could be read
   box status; echo $?
 
-Docs: https://s5n.swizzin.ltd/guides/updates/#status-and-notices
+Docs: https://s5n.swizzin.ltd/guides/updates/#status

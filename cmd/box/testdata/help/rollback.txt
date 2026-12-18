@@ -32,4 +32,4 @@ Examples:
   # put Radarr back, pinned in your values
   box rollback radarr --pin
 
-Docs: https://s5n.swizzin.ltd/guides/updates/#a-way-back
+Docs: https://s5n.swizzin.ltd/guides/updates/#rollbacks
