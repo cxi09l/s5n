@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/swizzin/s5n/internal/atomicfile"
+	"github.com/swizzin/s5n/internal/hostapparmor"
 	"github.com/swizzin/s5n/internal/say"
 	"github.com/swizzin/s5n/internal/wait"
 )
@@ -69,6 +70,12 @@ type K0sInstaller struct {
 	// ReleaseBase is where k0s's assets are served; empty is its own release page. The
 	// e2e reads a fixture from a server of its own.
 	ReleaseBase string
+	// AppArmor ensures box's host runtime profile before k0s starts; nil writes and
+	// loads it on this host.
+	AppArmor func(ctx context.Context) error
+	// AppArmorRetired reports whether this k0s release manages containerd's AppArmor
+	// profile itself; nil checks the version and the installed binary.
+	AppArmorRetired func(ctx context.Context, version, binPath string) bool
 	// Timeout and Interval bound the readiness wait. Zero means the defaults.
 	Timeout, Interval time.Duration
 	// Now and Sleep are the clock, so the wait is testable without waiting.
@@ -132,6 +139,10 @@ func (k K0sInstaller) Install(ctx context.Context, plan InstallPlan) error {
 		step.Failed(err)
 		return k.leftBehind(plan, "k0s could not be installed as a service", out, err)
 	}
+	if err := k.ensureAppArmor(ctx, rel.Version, bin); err != nil {
+		step.Failed(err)
+		return k.leftBehind(plan, "box could not confine k0s with the AppArmor runtime profile before starting it", nil, err)
+	}
 	out, err = k.runK0s(ctx, "start")
 	if err != nil {
 		step.Failed(err)
@@ -158,6 +169,28 @@ func (k K0sInstaller) Install(ctx context.Context, plan InstallPlan) error {
 	}
 	node.Done("ready")
 	return nil
+}
+
+// ensureAppArmor writes and loads box's runtime profile before k0s starts,
+// unless the release already manages containerd's AppArmor profile itself.
+func (k K0sInstaller) ensureAppArmor(ctx context.Context, version, binPath string) error {
+	retired := k.AppArmorRetired
+	if retired == nil {
+		retired = func(ctx context.Context, version, binPath string) bool {
+			return K0sManagesAppArmor(version) || K0sAdvertisesAppArmorManagement(ctx, binPath)
+		}
+	}
+	if retired(ctx, version, binPath) {
+		return nil
+	}
+	ensure := k.AppArmor
+	if ensure == nil {
+		ensure = func(ctx context.Context) error {
+			_, err := hostapparmor.Ensure(ctx, hostapparmor.Options{})
+			return err
+		}
+	}
+	return ensure(ctx)
 }
 
 // The two k0s subcommands an install and a unit's ExecStart name.

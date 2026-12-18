@@ -10,17 +10,22 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/bootstrap"
+	"github.com/swizzin/s5n/internal/hostapparmor"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/hostguard"
 	"github.com/swizzin/s5n/internal/notice"
 	"github.com/swizzin/s5n/internal/platform"
 	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/say"
+	"github.com/swizzin/s5n/internal/wait"
 )
 
 // converge is one release's host-and-platform half.
@@ -64,6 +69,19 @@ type converge struct {
 	hop func(context.Context, release.Versions) (bootstrap.K0sHopResult, error)
 	// releaseBase is where a hop downloads k0s from; empty is k0s's own release page.
 	releaseBase string
+	// appArmor is the host AppArmor bridge's seam: nil reads and changes this host.
+	appArmor *hostAppArmorSeam
+}
+
+// hostAppArmorSeam is the host AppArmor bridge's test seam: zero fields read
+// and change this host.
+type hostAppArmorSeam struct {
+	root       string
+	run        func(ctx context.Context, name string, args ...string) error
+	isRoot     func() bool
+	current    func() string
+	advertised func(ctx context.Context) bool
+	ready      func(ctx context.Context) error
 }
 
 func (c converge) report() say.Reporter { return say.Or(c.out, nil) }
@@ -74,9 +92,19 @@ func (c converge) report() say.Reporter { return say.Or(c.out, nil) }
 // failed trim is one warning, because the apps are unaffected by a component box does not
 // use.
 func (c converge) run(ctx context.Context) error {
+	// The runtime bridge is installed or retired before the hop, so a k0s hop starts
+	// under the drop-in.
+	appArmor, err := c.prepareHostAppArmor(ctx)
+	if err != nil {
+		return err
+	}
 	// The k0s hop goes first, here: it moves the cluster before anything is applied to
 	// it.
-	if err := c.hopK0s(ctx); err != nil {
+	restarted, err := c.hopK0s(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.confineHostRuntime(ctx, appArmor, restarted); err != nil {
 		return err
 	}
 	c.trimK0s(ctx)
@@ -196,14 +224,14 @@ func recordedCluster(ctx context.Context, record, kubeconfig string) (bootstrap.
 // the old version back when the new one does not come up. Only a cluster box installed is
 // box's to move. A hop that did not come back stops the hop: the old version is running
 // and the chart stays where it is, and the row names both the version and the log.
-func (c converge) hopK0s(ctx context.Context) error {
+func (c converge) hopK0s(ctx context.Context) (bool, error) {
 	rec, err := bootstrap.FilesystemRecords{Path: c.record}.Load()
 	if err != nil {
 		// trimK0s says why, once, and this step has nothing else to read.
-		return nil
+		return false, nil
 	}
 	if rec == nil || rec.Source != bootstrap.SourceK0sManaged || c.pins.K0s == "" {
-		return nil
+		return false, nil
 	}
 	hop := c.hop
 	if hop == nil {
@@ -216,7 +244,7 @@ func (c converge) hopK0s(ctx context.Context) error {
 				Facts:   []string{c.pins.K0s + " is pinned", "box moves k0s as root"},
 				Command: sudoUpdate,
 			}})
-			return nil
+			return false, nil
 		}
 		hop = func(ctx context.Context, pins release.Versions) (bootstrap.K0sHopResult, error) {
 			return bootstrap.K0sHop{Say: c.out, ReleaseBase: c.releaseBase}.Hop(ctx, pins)
@@ -225,17 +253,17 @@ func (c converge) hopK0s(ctx context.Context) error {
 	res, err := hop(ctx, c.pins)
 	if err != nil {
 		c.hopFailed(res, err)
-		return err
+		return false, err
 	}
 	if !res.Changed {
-		return nil
+		return false, nil
 	}
 	c.report().Rows([]say.Row{{
 		Mark:  say.MarkDone,
 		Name:  k0sRowName,
 		Facts: []string{res.From + " → " + res.To},
 	}})
-	return nil
+	return true, nil
 }
 
 // hopFailed is the one row a failed hop leaves: the version it is on now, and the log a
@@ -565,5 +593,190 @@ func convergeCheck(ctx context.Context, c converge) error {
 		})
 	}
 	c.report().Rows(rows)
+	return nil
+}
+
+// appArmorSeam is this run's host AppArmor seam, or this host's own when the
+// caller set none.
+func (c converge) appArmorSeam() hostAppArmorSeam {
+	if c.appArmor != nil {
+		return *c.appArmor
+	}
+	return hostAppArmorSeam{}
+}
+
+// rootOK reports whether this run may write root's host files.
+func (s hostAppArmorSeam) rootOK() bool {
+	if s.isRoot != nil {
+		return s.isRoot()
+	}
+	return os.Geteuid() == 0
+}
+
+// prepareHostAppArmor installs the runtime bridge on a box-installed, enabled
+// and restricted host, or retires it when the k0s release manages AppArmor
+// itself. An external cluster's runtime is never touched.
+func (c converge) prepareHostAppArmor(ctx context.Context) (bool, error) {
+	seam := c.appArmorSeam()
+	rec, err := bootstrap.FilesystemRecords{Path: c.record}.Load()
+	if err != nil || rec == nil || rec.Source != bootstrap.SourceK0sManaged {
+		return false, nil
+	}
+	if !seam.rootOK() {
+		return false, nil
+	}
+	if c.appArmorRetired(ctx, seam) {
+		if err := hostapparmor.Remove(ctx, hostapparmor.Options{Root: seam.root, Run: seam.run}); err != nil {
+			return false, fmt.Errorf("retire the AppArmor runtime bridge: %w", err)
+		}
+		return false, nil
+	}
+	state := hostapparmor.Probe(seam.root)
+	if !state.Enabled || !state.Restricted {
+		return false, nil
+	}
+	if _, err := hostapparmor.Ensure(ctx, hostapparmor.Options{Root: seam.root, Run: seam.run}); err != nil {
+		return false, fmt.Errorf("confine k0s with the AppArmor runtime profile: %w", err)
+	}
+	return true, nil
+}
+
+// appArmorRetired reports whether the hop's pin reaches the retirement
+// release or the running k0s binary advertises box's replacement.
+func (c converge) appArmorRetired(ctx context.Context, seam hostAppArmorSeam) bool {
+	if bootstrap.K0sManagesAppArmor(c.pins.K0s) {
+		return true
+	}
+	if seam.advertised != nil {
+		return seam.advertised(ctx)
+	}
+	return bootstrap.K0sAdvertisesAppArmorManagement(ctx, bootstrap.K0sBinaryPath)
+}
+
+// confineHostRuntime restarts k0s once under the drop-in when the bridge is
+// active, no hop restarted it, and the running process is still unconfined.
+// The wait finishes before the trim and platform read the cluster.
+func (c converge) confineHostRuntime(ctx context.Context, active, hopRestarted bool) error {
+	if !active || hopRestarted {
+		return nil
+	}
+	seam := c.appArmorSeam()
+	label := ""
+	if seam.current != nil {
+		label = seam.current()
+	} else {
+		label = runningK0sLabel()
+	}
+	if confinedByS5NRuntime(label) {
+		return nil
+	}
+	if err := runHostCommand(ctx, seam.run, "systemctl", "restart", "k0scontroller"); err != nil {
+		return fmt.Errorf("restarting k0s under the AppArmor runtime profile: %w", err)
+	}
+	ready := seam.ready
+	if ready == nil {
+		ready = waitForK0sAPI
+	}
+	if err := ready(ctx); err != nil {
+		return fmt.Errorf("waiting for the k0s API after the AppArmor runtime restart: %w", err)
+	}
+	c.report().Rows([]say.Row{{
+		Mark:  say.MarkDone,
+		Name:  k0sRowName,
+		Facts: []string{"runtime confined under " + hostapparmor.ProfileName},
+	}})
+	return nil
+}
+
+// confinedByS5NRuntime reports whether an AppArmor process label names box's
+// runtime profile, with or without a mode suffix.
+func confinedByS5NRuntime(label string) bool {
+	label = strings.TrimSpace(label)
+	return label == hostapparmor.ProfileName || strings.HasPrefix(label, hostapparmor.ProfileName+" (")
+}
+
+// runningK0sLabel reads the running controller's AppArmor label, or
+// containerd's when no k0s process is visible.
+func runningK0sLabel() string {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return ""
+	}
+	containerdLabel := ""
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid := entry.Name()
+		digits := pid != ""
+		for _, r := range pid {
+			if r < '0' || r > '9' {
+				digits = false
+				break
+			}
+		}
+		if !digits {
+			continue
+		}
+		comm := readProcFile("/proc/" + pid + "/comm")
+		if comm != "k0s" && comm != "containerd" {
+			continue
+		}
+		label := readProcFile("/proc/" + pid + "/attr/apparmor/current")
+		if label == "" {
+			label = readProcFile("/proc/" + pid + "/attr/current")
+		}
+		if label == "" {
+			continue
+		}
+		if comm == "k0s" {
+			return label
+		}
+		if containerdLabel == "" {
+			containerdLabel = label
+		}
+	}
+	return containerdLabel
+}
+
+func readProcFile(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// waitForK0sAPI polls the admin kubeconfig until the restarted controller
+// answers, within the same budget the k0s trim restart uses.
+func waitForK0sAPI(ctx context.Context) error {
+	ready := bootstrap.APIReadiness{ConfigPath: bootstrap.K0sAdminConfig}
+	timeout, interval := bootstrap.DefaultTrimTimeout, bootstrap.DefaultTrimInterval
+	var last error
+	waited, err := wait.Until(ctx, timeout, interval, func(ctx context.Context) (bool, error) {
+		last = ready.Ready(ctx)
+		return last == nil, nil
+	})
+	if err != nil {
+		return err
+	}
+	if waited.Done {
+		return nil
+	}
+	return fmt.Errorf("the k0s API is not ready %s after the restart: %w", timeout, last)
+}
+
+// runHostCommand runs one host command through the seam or this host.
+func runHostCommand(ctx context.Context, run func(context.Context, string, ...string) error, name string, args ...string) error {
+	if run != nil {
+		return run(ctx, name, args...)
+	}
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if err != nil {
+		if said := strings.TrimSpace(string(out)); said != "" {
+			return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, said)
+		}
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
 	return nil
 }
