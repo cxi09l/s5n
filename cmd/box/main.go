@@ -1209,9 +1209,13 @@ func (o *initFlags) run(ctx context.Context, kubeconfig string, yes, plain bool,
 		HasLogin:   hasLogin(o.pathsInNode),
 		GatewayIP:  gatewayProxyIP(kubeconfig),
 		PodCIDRs:   podCIDRs(kubeconfig),
-		NodePorts:  nodePorts(kubeconfig),
-		Installed:  boxIsInstalled(kubeconfig),
-		Schema:     chart.Schema,
+		// --paths-in-node is the kind e2e's switch and a kind node cannot enforce
+		// AppArmor: record false there so kind pods stay unconfined, and the host's
+		// answer on a real k0s host.
+		AppArmor:  func() bool { return !o.pathsInNode && setup.AppArmorEnabled("/") },
+		NodePorts: nodePorts(kubeconfig),
+		Installed: boxIsInstalled(kubeconfig),
+		Schema:    chart.Schema,
 		Apply: func(ctx context.Context, req setup.ApplyOptions) error {
 			// Resolve bootstrap's cluster here, after the files are written, so a
 			// host without one still gets them.

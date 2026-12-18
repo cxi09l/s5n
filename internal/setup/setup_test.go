@@ -1328,6 +1328,7 @@ login: alice
 global:
     puid: 1000
     pgid: 1000
+    appArmor: false
 
 storage:
   data:
