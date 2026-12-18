@@ -17,8 +17,8 @@
 // A dependency update's own paths are passed over the same way documentation is, on its pull
 // request and on the push that merges it: go.mod and go.sum, the docs site, a workflow's
 // pinned action or toolchain version, and Renovate's config change what a build downloads,
-// not what an e2e asserts (deps.go). A moved platform pin beside them is the platform
-// scenarios alone, and a path that is not one of them is selected as it is today. main never
+// not what an e2e asserts (deps.go). A moved platform pin adds the platform scenarios to
+// whatever sits beside it, and a structural edit to platform.yaml runs every app. main never
 // asks: its two paths are the bump's, and the merge push into main is the full matrix.
 //
 // The one change that is scoped by its own files rather than by a tree is a bump of the

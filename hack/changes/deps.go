@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
 	"github.com/swizzin/s5n/hack/internal/releasefiles"
+	"go.yaml.in/yaml/v3"
 )
 
 // The paths a dependency update moves change what a build downloads and what a toolchain
@@ -35,19 +38,25 @@ func (s selector) depPass(changed []change, base, head string) (kinds []depKind,
 func dependencyVerdict(rows, lines []string, pins bool) Verdict {
 	rows = append(rows, lines...)
 	if pins {
-		rows = append(rows, "selection: no app cell", "platform: runs")
-		return Verdict{Run: true, Platform: true, Reason: strings.Join(rows, "\n")}
+		return platformOnly(rows)
 	}
 	rows = append(rows, "the e2e is skipped: every changed path is a dependency update")
 	return Verdict{Reason: strings.Join(rows, "\n")}
 }
 
-// besideDeps drops the paths that are a dependency update's, logging their lines: beside a
-// path that is not one, a dependency update neither widens nor scopes the run.
+// platformOnly is the verdict for a pin and no app selected: the platform scenarios run and
+// no app cell does.
+func platformOnly(rows []string) Verdict {
+	rows = append(rows, "selection: no app cell", "platform: runs")
+	return Verdict{Run: true, Platform: true, Reason: strings.Join(rows, "\n")}
+}
+
+// besideDeps drops the paths that are a dependency update's or a pin's, logging their
+// lines: beside a path that is not one, neither widens nor scopes the run by itself.
 func besideDeps(changed []change, kinds []depKind, lines []string, rows []string) ([]change, []string) {
 	var rest []change
 	for i, c := range changed {
-		if kinds[i] == depOnly {
+		if kinds[i] != notDep {
 			rows = append(rows, lines[i])
 			continue
 		}
@@ -67,8 +76,8 @@ const (
 )
 
 // dependency is one path's place in a dependency update, and the line the log carries for
-// it. A rename, a deleted pin and a workflow whose diff moves anything but a pin are not
-// one, and are selected as they are today.
+// it. A rename, a structural platform edit and a workflow whose diff moves anything but a
+// pin are not one, and are selected as they are today.
 func (s selector) dependency(c change, base, head string) (depKind, string) {
 	if c.old != "" {
 		return notDep, ""
@@ -79,7 +88,7 @@ func (s selector) dependency(c change, base, head string) (depKind, string) {
 	case releasefiles.Inert[c.path]:
 		return depOnly, c.path + " -> inert: ignored"
 	case c.path == releasefiles.Platform:
-		if c.status == 'D' {
+		if !s.platformPinMove(c, base, head) {
 			return notDep, ""
 		}
 		return depPlatform, c.path + " -> the platform scenarios"
@@ -155,9 +164,64 @@ func (s selector) jobs(changed []change, base, head string) Jobs {
 	return jobs
 }
 
+// platformPinMove reports whether platform.yaml is only pin moves: a modification in place
+// whose two sides are flat mappings with the same keys and some value changed. Anything
+// else -- added or removed keys, a nested value, an unparseable side, a delete -- is structural.
+func (s selector) platformPinMove(c change, base, head string) bool {
+	if c.status != 'M' {
+		return false
+	}
+	before, err := s.read(base, platformFile)
+	if err != nil || before == nil {
+		return false
+	}
+	after, err := s.read(head, platformFile)
+	if err != nil || after == nil {
+		return false
+	}
+	oldPins, err := platformPins(before)
+	if err != nil {
+		return false
+	}
+	newPins, err := platformPins(after)
+	if err != nil || len(oldPins) != len(newPins) {
+		return false
+	}
+	changed := false
+	for key, oldValue := range oldPins {
+		newValue, ok := newPins[key]
+		if !ok {
+			return false
+		}
+		if !reflect.DeepEqual(oldValue, newValue) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// platformPins decodes one side of platform.yaml as the flat mapping of scalar pins it is.
+func platformPins(raw []byte) (map[string]any, error) {
+	var doc any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	pins, ok := doc.(map[string]any)
+	if !ok || len(pins) == 0 {
+		return nil, fmt.Errorf("not a mapping")
+	}
+	for _, value := range pins {
+		switch value.(type) {
+		case map[string]any, []any:
+			return nil, fmt.Errorf("not a flat mapping")
+		}
+	}
+	return pins, nil
+}
+
 // addNonTestWorkflowJobs is what one non-test workflow change adds: Renovate's pin bump
-// keeps its line, any other workflow change is actionlint's, in the lint job. False
-// means the diff could not be read and every job runs.
+// keeps its line, any other workflow change runs the lint job. False means the diff could
+// not be read and every job runs.
 func (s selector) addNonTestWorkflowJobs(jobs *Jobs, c change, base, head string) bool {
 	if c.status != 'M' || s.patch == nil {
 		jobs.Lint = true

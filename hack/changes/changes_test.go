@@ -848,6 +848,16 @@ func TestABumpScopesItsOwnDiff(t *testing.T) {
 		},
 		want: "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
 	}, {
+		name:    "a platform key added",
+		changed: []change{{status: 'M', path: platformFile}},
+		head:    map[string]string{platformFile: platformFixture("v1.37.3+k0s.0") + "envoyGateway: 1.5.0\n"},
+		want:    "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:    "a platform key removed",
+		changed: []change{{status: 'M', path: platformFile}},
+		head:    map[string]string{platformFile: "k0s: v1.37.3+k0s.0\n"},
+		want:    "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
 		// The e2e is everything -- go.mod is not a bump file -- and the cheap jobs are
 		// what the two paths can reach: no script moved, so shellcheck does not run.
 		name:    "an app image and another file",
@@ -1402,6 +1412,116 @@ func TestADependencyUpdateRunsNoE2EOnDevelop(t *testing.T) {
 				if !strings.Contains(v.Reason, line) {
 					t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
 				}
+			}
+		})
+	}
+}
+
+// TestAPlatformPinJoinsTheSelectionAndAStructuralEditRunsEveryApp: a pin move in
+// platform.yaml adds the platform scenarios to whatever sits beside it in pr and e2e mode,
+// while anything else on the file -- keys added or removed, an unparseable side, a
+// delete -- runs every app in all three modes.
+func TestAPlatformPinJoinsTheSelectionAndAStructuralEditRunsEveryApp(t *testing.T) {
+	dir, _ := newRepo(t)
+	const ciWorkflow = "name: ci\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo one\n"
+	writeFile(t, dir, ".github/workflows/ci.yaml", ciWorkflow)
+	commitAll(t, dir, "a workflow beside the chart")
+	start := headOf(t, dir)
+	r := repo{root: dir}
+
+	pinned := platformFixture("v1.37.3+k0s.0")
+	nonPinWorkflow := strings.Replace(ciWorkflow, "echo one", "echo two", 1)
+	withoutMetallb := strings.Replace(platformFixture("v1.37.3+k0s.0"),
+		"metallb: 0.16.2   # renovate: datasource=helm depName=metallb\n", "", 1)
+
+	for _, tc := range []struct {
+		name   string
+		push   bool // a push to develop rather than a pull request into it
+		writes map[string]string
+		remove []string
+		want   string // verdictLine: what the changes job prints
+	}{{
+		name:   "e2e: a pin beside an app's e2e file",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, "hack/e2e/apps/sonarr.sh": "values() { :; }\n"},
+		want:   "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+	}, {
+		name:   "e2e: a pin beside an app's image digest",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, variantsFile: variantsFixture("sha256:cc", "sha256:bb")},
+		want:   "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a pin beside a non-pin workflow change",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, ".github/workflows/ci.yaml": nonPinWorkflow},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=false\n" + "go=false\nlint=true\nshellcheck=false\nchart=true\nrehearsal=true\n",
+	}, {
+		name:   "pr: a pin beside an app's e2e file",
+		writes: map[string]string{platformFile: pinned, "hack/e2e/apps/sonarr.sh": "values() { :; }\n"},
+		want:   "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+	}, {
+		name:   "e2e: a pin beside a Go test",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, "internal/platform/platform_test.go": "package platform\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=false\n" + goChartJobsLine,
+	}, {
+		name:   "e2e: a new key alone",
+		push:   true,
+		writes: map[string]string{platformFile: pinned + "envoyGateway: 1.5.0\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a key removed alone",
+		push:   true,
+		writes: map[string]string{platformFile: withoutMetallb},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: an unparseable side",
+		push:   true,
+		writes: map[string]string{platformFile: "k0s: [\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a pin alone",
+		push:   true,
+		writes: map[string]string{platformFile: pinned},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=false\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a pin beside a file on no rule",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, "code.go": "package main\n\n// a line\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+	}, {
+		name:   "e2e: platform.yaml deleted",
+		push:   true,
+		remove: []string{platformFile},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitIn(t, dir, "checkout", "-q", "-B", "a-platform-change", start)
+			for path, body := range tc.writes {
+				writeFile(t, dir, path, body)
+			}
+			for _, path := range tc.remove {
+				if err := os.Remove(filepath.Join(dir, path)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commitAll(t, dir, "ci(changes): a platform change")
+			head := headOf(t, dir)
+			var v Verdict
+			var err error
+			if tc.push {
+				v, err = r.e2e(start, head)
+			} else {
+				v, err = r.pr(start, head)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := verdictLine(v); got != tc.want {
+				t.Errorf("the verdict is\n%swant\n%s\nreason:\n%s", got, tc.want, v.Reason)
+			}
+			if v.Reason == "" {
+				t.Error("no reason for the log")
 			}
 		})
 	}

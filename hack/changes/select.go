@@ -179,6 +179,9 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 	// Solved after depPass so Renovate's workflow-pin diff keeps its own line.
 	rest, rows, skipped := withoutOtherWorkflows(rest, rows)
 	if skipped {
+		if pins {
+			return platformOnly(rows)
+		}
 		rows = append(rows, "the e2e is skipped: no e2e runs what changed")
 		return Verdict{Reason: strings.Join(rows, "\n")}
 	}
@@ -220,6 +223,9 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 		return everything(strings.Join(rows, "\n"))
 	}
 	if len(want) == 0 && !api {
+		if pins {
+			return platformOnly(rows)
+		}
 		// Every changed path is outside the app entries a chart file keeps, which is a
 		// comment: a parsed diff sees nothing an e2e asserts.
 		rows = append(rows, "the e2e is skipped: no app entry changed")
@@ -232,6 +238,13 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 		rows = append(rows, "selection: "+strings.Join(apps, " "))
 	}
 	v := Verdict{Run: true, Apps: apps, Cells: len(apps) > 0}
+	if pins {
+		// A pin runs the platform scenarios in full, beside any app or API path.
+		rows = append(rows, "platform: runs")
+		v.Platform = true
+		v.Reason = strings.Join(rows, "\n")
+		return v
+	}
 	if !api {
 		rows = append(rows, "platform: skipped")
 		v.Reason = strings.Join(rows, "\n")
@@ -335,10 +348,10 @@ func (s selector) bumpE2E(changed []change, base, head string) Verdict {
 				want[app] = true
 			}
 		case platformFile:
-			// A pin is a line in a file that stays: a deleted one is no bump this rule
-			// can scope, as a deleted variants.yaml is not.
-			if c.status == 'D' {
-				rows = append(rows, platformFile+" -> deleted: every app")
+			// A pin is a line in a file that stays: a structural edit -- keys added or
+			// removed, an unparseable side, a delete -- is no bump this rule can scope.
+			if !s.platformPinMove(c, base, head) {
+				rows = append(rows, platformFile+" -> a structural edit: every app")
 				return everything(strings.Join(rows, "\n"))
 			}
 			platform = true
