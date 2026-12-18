@@ -59,9 +59,9 @@ directory exists until you make one.
 
 The Arrs, autobrr and the box's toolbox talk XML-RPC to rTorrent, and the daemon's
 XML-RPC can run shell commands. So each caller reaches a filter that refuses every
-method it does not need: the Arrs on port 5000, the toolbox on 5001, and nothing else.
-The web page never carries `/RPC2`; ruTorrent's own browser calls go from PHP to the
-pod's socket directly.
+method it does not need: the Arrs on port 5000, the toolbox on 5001, and Flood on port
+5002 through the filter's SCGI listener when Flood drives rTorrent. The web page never
+carries `/RPC2`; ruTorrent's own browser calls go from PHP to the pod's socket directly.
 
 ## Download clients
 
@@ -69,13 +69,14 @@ Every Arr that takes qBittorrent also takes rTorrent: box gives each Sonarr, Rad
 Lidarr instance, 4K ones included, an rTorrent client at the filter's port 5000, with
 that instance's own label and its directory under `/data/downloads`. The client sits
 below qBittorrent in each Arr's order, so what the Arrs grab keeps going to qBittorrent
-until you change an Arr's priority. [autobrr](/apps/autobrr/) gets an rTorrent
-downloader beside its qBittorrent one.
+until you change an Arr's priority. [Prowlarr](/apps/prowlarr/) gets one in the
+`prowlarr` category, for a grab from its own search page, and
+[autobrr](/apps/autobrr/) gets an rTorrent downloader beside its qBittorrent one.
 
 PeerBanHelper has no rTorrent module at the version box pins, so it is not wired to this
-client; Flood is wired to qBittorrent, and pointing it at rTorrent stays a choice in its
-own settings. Turning rTorrent off leaves the clients the Arrs have: removing one is
-your choice in the Arr's own settings.
+client. [Flood](/apps/flood/) drives rTorrent by default when rTorrent is on; set
+`apps.flood.client` to point it at another client. Turning rTorrent off leaves the
+clients the Arrs have: removing one is your choice in the Arr's own settings.
 
 ## Migrating a source
 

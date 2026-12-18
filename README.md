@@ -5,20 +5,18 @@
   </picture>
 </h1>
 
-[swizzin](https://github.com/swizzin/swizzin) re-imagined for a modern era, powered by Kubernetes. A free, self-hosted seedbox environment, installed and managed by `box`. Applications wired for minimal config, hardlink-friendly, and locked down by default. Your media server isn't a pet -- stop treating it like one.
+[swizzin](https://github.com/swizzin/swizzin) re-imagined for a modern era, powered by Kubernetes. A free, self-hosted seedbox environment, installed and managed by `box`. Apps wired for minimal config, hardlink-friendly, and locked down by default. Your media server isn't a pet -- stop treating it like one.
 
 You never type `kubectl`. `box`, your familiar friend since 2017, finds or installs the cluster, asks
 you a few questions, and runs the stack. s5n is built on Kubernetes to address current
 limitations and pain points of swizzin: continuous updates tested and deployed with CI/CD, the freedom to choose
-your Linux distribution of choice, applications managed by charts, meaningful application
+your Linux distribution of choice, apps managed by charts, meaningful app
 isolation, ease of upgrading _all the things_ and a way back when something breaks.
 
-> [!WARNING]
-> s5n is in early PoC stages. While v0.8.0 is currently public, it's not quite ready for public consumption.
-> The commands `adduser`, `chpasswd`, `deluser`, `doctor`, `restart`, `backup`, `restore`,
-> `uninstall` and `update <app>` are not written yet, and a box has one user's login for now. Try it on a VM or a spare box, not on the seedbox you depend on.
-> Expect nothing yet. No support, a shifting layout with no migration path, etc.
-> The bar for support will rise once this is my daily driver.
+> [!NOTE]
+> s5n isn't 1.0 yet. Updates are tested and upgrades from older releases work, but how a
+> box is laid out can still change before 1.0. A box has one login for now, and some
+> commands are still to come (see the [roadmap](https://s5n.swizzin.ltd/project/roadmap/)).
 
 **Documentation: https://s5n.swizzin.ltd**
 

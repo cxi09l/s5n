@@ -40,8 +40,8 @@ var migrateDirs = map[string][]string{
 // the torrent group they run, carry the arrs and flood profiles' callers. The toolbox
 // profile has no caller in any e2e: its unit tables are all that prove it.
 const (
-	rpcFilterFile     = "cmd/s5n/rpc_filter.go"
-	rpcFilterTestFile = "cmd/s5n/rpc_filter_test.go"
+	rpcFilterFile     = "internal/prep/rpc_filter.go"
+	rpcFilterTestFile = "internal/prep/rpc_filter_test.go"
 	rpcFilterDir      = "internal/rpcfilter/"
 )
 
@@ -70,6 +70,18 @@ const (
 // apiScenarios is what the API's own paths run: fresh is the scenario that signs in
 // through the portal and reads the app list, the person's own row and the status stream.
 var apiScenarios = []string{"fresh"}
+
+// k0sScript and k0sSumsDir are the e2e-k0s job's own paths: only e2e-k0s runs the
+// script, and only e2e-k0s and the cheap Go checks read hack/k0s-sums. A change to
+// either runs the platform scenarios and no app cell unless an app is also selected.
+const (
+	k0sScript  = "hack/e2e-k0s.sh"
+	k0sSumsDir = "hack/k0s-sums/"
+)
+
+func isK0sPath(path string) bool {
+	return path == k0sScript || strings.HasPrefix(path, k0sSumsDir)
+}
 
 // confPackages maps a pre-start config seeder to the app whose file it writes. These
 // directories are named for the file they write, not for the app that reads it.
@@ -176,6 +188,15 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 		return dependencyVerdict(rows, depLines, pins)
 	}
 	rest, rows := besideDeps(kept, kinds, depLines, rows)
+	// Solved after depPass so Renovate's workflow-pin diff keeps its own line.
+	rest, rows, skipped := withoutOtherWorkflows(rest, rows)
+	if skipped {
+		if pins {
+			return platformOnly(rows)
+		}
+		rows = append(rows, "the e2e is skipped: no e2e runs what changed")
+		return Verdict{Reason: strings.Join(rows, "\n")}
+	}
 	// The apps the head chart declares: a selection may only name one of them, because a
 	// cell and a group are built from this manifest.
 	names, err := s.catalogApps(head)
@@ -193,6 +214,11 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 			paths = append(paths, c.old)
 		}
 		for _, path := range paths {
+			if isK0sPath(path) {
+				rows = append(rows, path+" -> the platform scenarios")
+				pins = true
+				continue
+			}
 			if isAPI(path) {
 				rows = append(rows, path+" -> the dashboard API: "+strings.Join(apiScenarios, " "))
 				api = true
@@ -214,6 +240,9 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 		return everything(strings.Join(rows, "\n"))
 	}
 	if len(want) == 0 && !api {
+		if pins {
+			return platformOnly(rows)
+		}
 		// Every changed path is outside the app entries a chart file keeps, which is a
 		// comment: a parsed diff sees nothing an e2e asserts.
 		rows = append(rows, "the e2e is skipped: no app entry changed")
@@ -226,6 +255,13 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 		rows = append(rows, "selection: "+strings.Join(apps, " "))
 	}
 	v := Verdict{Run: true, Apps: apps, Cells: len(apps) > 0}
+	if pins {
+		// A pin runs the platform scenarios in full, beside any app or API path.
+		rows = append(rows, "platform: runs")
+		v.Platform = true
+		v.Reason = strings.Join(rows, "\n")
+		return v
+	}
 	if !api {
 		rows = append(rows, "platform: skipped")
 		v.Reason = strings.Join(rows, "\n")
@@ -237,16 +273,36 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 	return v
 }
 
-// noE2E is the log row for a path no e2e runs -- this command, and the chart's validation
-// script -- on both sides of a rename. Its proof is a cheap job's.
+// noE2E is the log row for a path no e2e runs -- a Go test, box's help text, this command,
+// and the chart's validation script -- on both sides of a rename. Its proof is a cheap job's.
 func noE2E(c change) (string, bool) {
 	switch {
+	case isTestFileChange(c):
+		return c.path + " -> a Go test: the go job", true
+	case isBoxHelpChange(c):
+		return c.path + " -> box's help text: the go job", true
 	case isSelector(c.path) && (c.old == "" || isSelector(c.old)):
 		return c.path + " -> the selection itself: its tests prove it", true
 	case c.path == chartCheck && (c.old == "" || c.old == chartCheck):
 		return c.path + " -> the chart's validation: the chart job runs it", true
 	}
 	return "", false
+}
+
+// withoutOtherWorkflows drops non-test workflow changes from rest, logging them, and
+// reports whether nothing is left.
+func withoutOtherWorkflows(rest []change, rows []string) ([]change, []string, bool) {
+	kept := make([]change, 0, len(rest))
+	workflow := false
+	for _, c := range rest {
+		if isOtherWorkflowChange(c) {
+			rows = append(rows, c.path+" -> a workflow: the lint job")
+			workflow = true
+			continue
+		}
+		kept = append(kept, c)
+	}
+	return kept, rows, workflow && len(kept) == 0
 }
 
 // bump is an automatic release's own diff, wherever it is proven: an image bump's pull
@@ -311,10 +367,10 @@ func (s selector) bumpE2E(changed []change, base, head string) Verdict {
 				want[app] = true
 			}
 		case platformFile:
-			// A pin is a line in a file that stays: a deleted one is no bump this rule
-			// can scope, as a deleted variants.yaml is not.
-			if c.status == 'D' {
-				rows = append(rows, platformFile+" -> deleted: every app")
+			// A pin is a line in a file that stays: a structural edit -- keys added or
+			// removed, an unparseable side, a delete -- is no bump this rule can scope.
+			if !s.platformPinMove(c, base, head) {
+				rows = append(rows, platformFile+" -> a structural edit: every app")
 				return everything(strings.Join(rows, "\n"))
 			}
 			platform = true

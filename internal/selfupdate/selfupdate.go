@@ -26,6 +26,10 @@ const (
 	// DefaultBaseURL is where box's releases are published; tests replace it.
 	DefaultBaseURL = "https://github.com/swizzin/s5n"
 
+	// DefaultStoneParent is where stepping stones are fetched: root's own state
+	// tree, never $TMPDIR.
+	DefaultStoneParent = "/var/lib/s5n"
+
 	// tagPrefix is the tag family box releases live in; only one is latest
 	// (docs/box.md, "Where a release lives").
 	tagPrefix = "box-v"
@@ -56,6 +60,10 @@ type Options struct {
 	// Packaged names the package manager that installed box. A packaged box
 	// never overwrites itself: the manager owns the file and would undo it.
 	Packaged string
+
+	// StoneParent is the directory stepping stones are fetched under; empty is
+	// DefaultStoneParent. It is never $TMPDIR, which hardened hosts mount noexec.
+	StoneParent string
 
 	// Hold is the operator's decision not to take this update.
 	Hold bool
@@ -220,13 +228,13 @@ func Reexecuted(version string) bool {
 	return strings.TrimSpace(os.Getenv(ReexecEnv)) == strings.TrimSpace(version)
 }
 
-// checkRoot refuses the replacement a user's box cannot make: the binary is
-// root-owned.
+// checkRoot refuses an update or stepping stone a non-root process cannot run:
+// box verifies and runs release binaries as root.
 func checkRoot(o Options) error {
 	if euid(o) == 0 {
 		return nil
 	}
-	return fmt.Errorf("box replaces its own binary as root, and this process is not root: root's next `box update` installs the new box")
+	return fmt.Errorf("box updates itself only as root. Run `sudo box update`")
 }
 
 func euid(o Options) int {

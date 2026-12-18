@@ -21,9 +21,9 @@ there, not here.
   installs: k0s with its per-architecture sha256, each platform chart, each with its
   `# renovate:` comment). Chart.yaml's `box.s5n/min-box` and `box.s5n/upgrade-from` say which
   boxes may install it and which releases it upgrades from.
-- `cmd/s5n/` — the one binary the image ships: `wiring` (the Job), the init containers'
-  `qbt-config`, `tautulli-config`, `bazarr-config`, `sabnzbd-config` and `jellyfin-config`,
-  `probe` (the network proofs' dialler and target), `version`.
+- `cmd/s5n/` — the one binary the image ships: `wiring` (the Job), `seed <app>` (every app's
+  config init container), `jfa-account` (jfa-go's Jellyfin account), `probe` (the network
+  proofs' dialler and target), `version`.
 - `cmd/box/` — the host CLI: `bootstrap`, `configure` (`init` is its hidden alias), `apply`,
   `update`, `status`, `pin`/`unpin`, `rollback`, `migrate discover|cutover|apply`. It parses
   flags, picks the UI (`tui.Decide`), opens the run log and calls the flows below.
@@ -164,9 +164,10 @@ concise, declarative and factual.
    or digest inside its repository; a tag pin reaches Helm as `repo:tag@digest`. No `:latest`,
    no `:rolling`, no arbitrary registry.
 7. **No secrets in values, ConfigMaps, the repo or logs.** Credentials live in the Secret
-   (preserved across upgrades via `lookup`); the wiring config points at file paths in it. A
-   *transient* answer (the Plex claim token) reaches one apply through
-   `release.Options.AfterConfirm` and is dropped from diffs by `Options.TransientKeys`.
+   (preserved across upgrades via `lookup`); the wiring config and every seed container's
+   settings point at file paths in it, since those settings are pod arguments anyone who can
+   read the pod spec sees. A *transient* answer (the Plex claim token) reaches one apply
+   through `release.Options.AfterConfirm` and is dropped from diffs by `Options.TransientKeys`.
 8. **No per-user limits or accounting.** s5n gives each person a seedbox; it does not meter,
    cap or bill them: no quotas, bandwidth accounting or account suspension. More than one
    person per box is on the roadmap, last.

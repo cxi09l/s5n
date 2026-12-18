@@ -19,43 +19,67 @@ sudo box bootstrap
 
 ## What bootstrap does
 
-`bootstrap` does three things, and every one of them is safe to run again:
+Bootstrap does three things. Each one is safe to run again.
 
-1. **Finds a cluster or installs one.** On a clean host it installs a pinned k0s (single
-   node). If the server already runs a usable single-node cluster, box uses that instead,
-   and never installs a second one over it.
-2. **Installs the platform layer** a bare cluster lacks: the Gateway API, Envoy Gateway,
-   MetalLB, cert-manager and the login (Authelia). It uses whatever already works, and stops
-   with the reason when something would conflict.
-3. **Runs `box configure`,** which asks for your domain, your data and config paths, which apps
-   you want, the login's password (leave it empty and box makes one) and where box should
-   post notices, then installs them. A password you set is at least 12 characters and not one
-   of the common ones; there are no other rules. Just before its last question, which installs
-   the platform and the seedbox together, box turns the host guard on: it restricts pod
-   network access from the host, the plan says so, and the answer is kept in
-   `/etc/s5n/box.yaml` so no later run asks. A server that already runs a cluster box did not
-   install gets one question about it instead, default yes. Either way `guard.host: off` in
-   `/etc/s5n/box.yaml` and another `sudo box bootstrap` turn it off. A host whose kernel
-   can't filter packets says `host guard off: this kernel can't filter packets` once and
-   carries on; `box status` shows `guard off · kernel can't filter`.
+1. **Finds a cluster or installs one.** On a clean server it installs k0s (single node).
+   If the server already runs a usable single-node cluster, box uses it instead. It never
+   installs a second one.
+2. **Installs the platform** (Gateway API, Envoy Gateway, MetalLB, cert-manager and
+   Authelia for the login). Anything already installed and working is used as is. If
+   something would conflict, bootstrap stops and tells you why.
+3. **Runs `box configure`,** which asks for:
+   - your domain
+   - your data and config paths
+   - which apps you want
+   - the login's password (leave it empty and box generates one)
+   - where box should send notices (optional)
+
+   A password must be at least 12 characters and not a common one. There are no other
+   rules.
+
+### Host guard
+
+Before it installs the platform and the seedbox, bootstrap turns on the host guard. The
+host guard stops non-root processes on the server from reaching Kubernetes networking,
+such as pod IPs. The setting is kept in
+`/etc/s5n/box.yaml`, so later runs don't ask again. If box didn't install your cluster,
+it asks first (default yes).
+
+To turn it off, set `guard.host: off` in `/etc/s5n/box.yaml` and run
+`sudo box bootstrap`.
+
+If your kernel can't filter packets, box prints `host guard off: this kernel can't filter
+packets` once and carries on. `box status` shows `guard off · kernel can't filter`.
 
 ## After the install
 
-Open `https://<your domain>/<app name>` and sign in with the account box asked for (the one you
-ran `sudo` as, by default). The gateway answers only on the DNS you configured, not the bare IP.
-If necessary, open ports 80, 443 and the torrent port box prints at the end, and
-[close the rest](/guides/firewall/). If your supplied DNS
-is invalid or doesn't exist, `box` provisions a self-signed certificate instead.
+Open `https://<your domain>/` and sign in with the account box asked for (by default, the
+user you ran `sudo` as). The dashboard there lists your apps. Each path app is also at
+`https://<your domain>/<app name>`; Plex, Jellyfin, Emby, Seerr and PeerBanHelper are at
+`https://<app>.<your domain>`. Apps are only served on the domain you configured, not the
+bare IP.
+
+If necessary, open ports 80, 443 and the peer port box prints for each torrent client. We recommend
+taking a moment to [close the rest](/guides/firewall/).
+
+If your domain is invalid or doesn't resolve, box provisions a self-signed certificate
+instead.
 
 Your seedbox gets a namespace of its own (`s5n-<login>`). Multi-user support is on the roadmap.
 
 ## Unattended installs
 
-Every question is a flag or a key in the values file. `--apps` is required: a comma
-separated list of catalog names, or `none` for a box with nothing on it yet.
-`--set-transient secrets.plexClaimToken=claim-...` carries the Plex claim token, which lives
-in no file. Without `--password-file`, box generates the login's password and prints it
-once:
+Every seedbox question can be answered with a flag. The notice address lives in root's
+`/etc/s5n/box.yaml` as `notices.url`, and box asks for it when it is empty. This example
+answers the main ones with flags:
+
+| flag | what it does |
+|---|---|
+| `--yes` | ask nothing; the flags answer |
+| `--domain` | your domain |
+| `--data-path` | where downloads and media live |
+| `--config-path` | where the apps keep their settings |
+| `--apps` | required: a comma-separated list of apps, or `none` |
 
 ```sh
 sudo box bootstrap --yes --domain box.example.com \
@@ -63,4 +87,9 @@ sudo box bootstrap --yes --domain box.example.com \
   --apps qbittorrent,sonarr,radarr,prowlarr,plex,tautulli,seerr
 ```
 
-`box bootstrap --dry-run` prints what it would decide, without changing anything.
+Without `--password-file`, box generates the login's password and prints it once. To
+pass a Plex claim token, add `--set-transient secrets.plexClaimToken=claim-...`.
+`sudo box bootstrap --help` lists every flag.
+
+`box bootstrap --dry-run` performs a dry run: it prints what bootstrap would do, and
+changes nothing.

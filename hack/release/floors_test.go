@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/swizzin/s5n/internal/update"
 )
 
 // chartYAML is a charts/s5n/Chart.yaml with only the fields the floors are read from.
@@ -14,7 +16,7 @@ func chartYAML(upgradeFrom string) []byte {
 		"  " + upgradeFromKey + ": \"" + upgradeFrom + "\"\n")
 }
 
-// e2eSh with one UPGRADE_FROM= assignment, the way hack/e2e-box.sh's upgrade scenario has it.
+// e2eSh with one UPGRADE_FROM= assignment, the way hack/e2e/scenarios/upgrade.sh has it.
 func e2eSh(upgradeFrom string) []byte {
 	return []byte("#!/usr/bin/env bash\nset -euo pipefail\n\nUPGRADE_FROM=" + upgradeFrom + "\n")
 }
@@ -82,6 +84,109 @@ func TestCheckUpgradeFrom(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCheckFloorTable: box's install floor table is valid, the floor never passes the
+// chart's upgrade-from, and each stone is a published box tag outside a cut.
+func TestCheckFloorTable(t *testing.T) {
+	one := []update.FloorRaise{{Floor: "0.9.0", Stone: "0.8.25"}}
+	chart := func(upgradeFrom string) chartFloors {
+		return chartFloors{Version: "0.8.0", MinBox: "0.7.0", UpgradeFrom: upgradeFrom}
+	}
+	tests := []struct {
+		name    string
+		history []update.FloorRaise
+		floor   string
+		chart   chartFloors
+		tags    []string
+		cut     bool
+		wantErr []string
+	}{
+		{
+			name:  "today's empty table at the chart's floor",
+			floor: "0.6.0",
+			chart: chart("0.6.0"),
+		},
+		{
+			name:    "a stone is a published box tag",
+			history: one,
+			floor:   "0.9.0",
+			chart:   chart("0.9.0"),
+			tags:    []string{"box-v0.8.25"},
+		},
+		{
+			name:    "a stone with no box tag is refused",
+			history: one,
+			floor:   "0.9.0",
+			chart:   chart("0.9.0"),
+			tags:    []string{"box-v0.8.24"},
+			wantErr: []string{"stepping-stone box 0.8.25", "box-v0.8.25"},
+		},
+		{
+			name:    "a cut in progress skips the box tag check",
+			history: one,
+			floor:   "0.9.0",
+			chart:   chart("0.9.0"),
+			cut:     true,
+		},
+		{
+			name:    "the install floor above the chart's upgrade-from is refused",
+			history: []update.FloorRaise{{Floor: "0.7.0", Stone: "0.6.20"}},
+			floor:   "0.7.0",
+			chart:   chart("0.6.0"),
+			wantErr: []string{"install floor 0.7.0 is above", upgradeFromKey + " 0.6.0"},
+		},
+		{
+			name:    "a malformed floor table is refused",
+			history: []update.FloorRaise{{Floor: "0.9.0", Stone: "latest"}},
+			floor:   "0.9.0",
+			chart:   chart("0.9.0"),
+			wantErr: []string{"stone \"latest\" is not a version"},
+		},
+		{
+			name:    "a raised floor with no row is refused",
+			floor:   "0.7.0",
+			chart:   chart("0.7.0"),
+			wantErr: []string{"no stepping stone"},
+		},
+		{
+			name:    "a chart without upgrade-from is refused",
+			floor:   "0.6.0",
+			chart:   chart(""),
+			wantErr: []string{"no " + upgradeFromKey},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkFloorTable(tt.history, tt.floor, tt.chart, tt.tags, tt.cut)
+			if len(tt.wantErr) == 0 {
+				if err != nil {
+					t.Fatalf("checkFloorTable: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("checkFloorTable accepted the drift")
+			}
+			for _, want := range tt.wantErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal %q does not name %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestTheShippedFloorTable runs check over the floor table that ships.
+func TestTheShippedFloorTable(t *testing.T) {
+	root := filepath.Join("..", "..")
+	f, err := readChartFloors(filepath.Join(root, chartFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkInstallFloor(f, nil, false); err != nil {
+		t.Fatalf("the shipped install floor table: %v", err)
 	}
 }
 

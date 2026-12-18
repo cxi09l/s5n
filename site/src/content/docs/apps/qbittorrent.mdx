@@ -34,7 +34,7 @@ but `home-operations` is swizzin's own:
 | `lt1.2-10g`, `lt2.1-10g` | the same, with larger peer buffers for a 10 Gbit link and [mimalloc](https://github.com/microsoft/mimalloc) |
 | `home-operations` | the home-operations libtorrent 2.x base -- direct drop-in |
 
-The Zen 3 builds were retired in 0.8.17. A values file naming one fails to render: set
+The Zen 3 builds have been retired. A values file naming one fails to render: set
 `lt1.2-10g` or `lt2.1-10g` instead. The `lt2.1-10g` builds also get a 512 MiB disk queue, the size a 10 Gbit
 link was measured with, unless a [preset](#presets) is chosen.
 
@@ -56,10 +56,11 @@ box, and `none` on one that already runs. `--qbittorrent-preset <preset>` is the
 `--yes`, where a new box gets `1g` without it and an existing one is left as it is.
 
 box writes a preset once, into `[BitTorrent]` in `qBittorrent.conf` (each key is
-`Session\<setting>`), and only where the file has no value. Changing
-`apps.qbittorrent.preset` later seeds nothing: change the settings in qBittorrent, under
-Tools > Options, or use `box preset` below. A migrated box gets no preset and keeps its own
-values; the table lists what to set by hand.
+`Session\<setting>`), and only where the file has no value. Setting
+`apps.qbittorrent.preset` on a box that has never had one seeds it once. After that,
+changing it seeds nothing: change the settings in qBittorrent, under Tools > Options, or
+use `box preset` below. A migrated box gets no preset and keeps its own values; the table
+lists what to set by hand.
 
 `box preset qbittorrent <preset>` sets a running box to a preset and replaces the values it
 has. It lists every change and asks first, stops qBittorrent, saves the old file under

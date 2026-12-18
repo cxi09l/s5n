@@ -17,14 +17,15 @@ software for now.
 - **Its first-run wizard, closed.** The wizard is finished inside the pod before the server
   answers, so nobody else can claim a fresh server.
 - **Your account.** On the first install, box makes your login's account Jellyfin's
-  administrator, with your box password. Change it in Jellyfin as you like afterwards; box
-  keeps a separate account of its own for its later runs.
+  administrator, with a generated password box prints once on the apply that installs
+  Jellyfin. Change it in Jellyfin as you like afterwards; box keeps a separate account of
+  its own for its later runs.
 - **A library for each Arr instance,** pointing at its folder under `/data/media`. A library
   that already uses that path is adopted, not duplicated.
 - **Its known proxies,** so Jellyfin sees each visitor's real address instead of treating
   every request through the gateway as local.
-- **Seerr,** when Plex is not on the box, or a second Seerr (`seerr-jellyfin`) when it is.
-  See [Seerr](/apps/seerr/).
+- **Seerr,** when Plex is not on the box. With Plex too, a second Seerr instance
+  (`seerr-jellyfin`) against Jellyfin can be added in the grant. See [Seerr](/apps/seerr/).
 
 A migrated Jellyfin keeps its own accounts, and box only reports what it finds.
 

@@ -60,37 +60,93 @@ if helm template t charts/s5n -n seedbox --set auth.edge=true --set gateway.host
 fi
 echo "== default render: no PLEX_NO_AUTH_NETWORKS"
 
-# A chart bump restarts only the apps it changed: a pod template carries no label naming the
-# chart version, because Kubernetes rolls a pod when its template changes and a new version
-# in every template would restart every app on an update that changed nothing they run.
-# Secrets are re-minted by a render with no cluster (`lookup` answers nothing) and are no
-# part of a pod template.
-pods_of() { # pods_of <render>: every pod template, Secret documents left out
-  awk '/^---$/ { kind = ""; want = 0 }
-       /^kind: / { kind = $2 }
-       /^  template:$/ && kind != "Secret" { want = 1; print; next }
-       want { if ($0 ~ /^ ? ?[^ ]/) { want = 0; next } print }' "$1"
+# A host that enforces AppArmor confines every pod at the runtime's default profile, so
+# the chart names it there; a kubelet on a host without AppArmor refuses a pod that names
+# one, so it is never a default.
+all_apps() { # all_apps [helm argument]...: the whole catalog as a render
+  helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set gateway.host=box.example.com "$@"
+}
+plain=$(all_apps)
+pods=$(grep -c '^  template:$' <<<"$plain" || true)
+[ "$pods" -gt 10 ] || { echo "the all-apps render carries ${pods} pod templates: nothing was counted"; exit 1; }
+grep -q '^ *appArmorProfile:' <<<"$plain" &&
+  { echo "the default render names an AppArmor profile: a kubelet on a host without AppArmor refuses such a pod"; exit 1; }
+confined=$(all_apps --set global.appArmor=true | grep -c '^ *appArmorProfile:' || true)
+[ "$confined" = "$pods" ] ||
+  { echo "global.appArmor=true names the runtime's profile in ${confined} of ${pods} pod templates"; exit 1; }
+# The field is the API server's, not the chart's: a render that names it must still be a
+# Pod every version this chart supports accepts.
+on=$(mktemp)
+all_apps --set global.appArmor=true --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32' >"$on"
+if ! summary=$(kubeconform -strict -summary -kubernetes-version "$KUBE" \
+  -schema-location default -schema-location "$CRDS" - <"$on"); then
+  echo "the AppArmor render is not valid on ${KUBE}:"
+  echo "$summary"
+  rm -f "$on"
+  exit 1
+fi
+rm -f "$on"
+echo "== AppArmor: named on every pod only when the host's answer is true, never by default, and valid on ${KUBE}"
+
+# A chart bump restarts only the pods that run the version-tagged s5n image: the wiring Job
+# and dashboard Deployment. App pods' init containers and rpc-filter run the content-tagged
+# s5n-prep image, so a version and appVersion bump leaves every app pod template identical.
+# Secrets are re-minted by a render with no cluster (`lookup` answers nothing).
+pods_of() { # pods_of <render> <all|apps>: pod templates, Secrets left out; apps drops the two that may roll
+  awk -v mode="$2" '
+    /^---$/ { kind = ""; name = ""; want = 0; meta = 0; next }
+    /^kind: / { kind = $2 }
+    /^metadata:$/ { meta = 1; next }
+    meta && /^  name: / { name = $2; meta = 0; next }
+    meta && !/^  / { meta = 0 }
+    /^  template:$/ && kind != "Secret" {
+      keep = 1
+      if (mode == "apps" && ((kind == "Job" && name == "t-wiring") ||
+                             (kind == "Deployment" && name == "t-dashboard-api"))) keep = 0
+      if (keep) { want = 1; print } else { want = 0 }
+      next
+    }
+    want { if ($0 ~ /^ ? ?[^ ]/) { want = 0; next } print }
+  ' "$1"
+}
+pod_template_of() { # pod_template_of <render> <kind> <name>: one pod's template block
+  awk -v want_kind="$2" -v want_name="$3" '
+    /^---$/ { kind = ""; name = ""; want = 0; meta = 0 }
+    /^kind: / { kind = $2 }
+    /^metadata:$/ { meta = 1; next }
+    meta && /^  name: / { name = $2; meta = 0; next }
+    meta && !/^  / { meta = 0 }
+    /^  template:$/ && kind == want_kind && name == want_name { want = 1; print; next }
+    want { if ($0 ~ /^ ? ?[^ ]/) { want = 0; next } print }
+  ' "$1"
 }
 tmp=$(mktemp -d)
 cp -a charts/s5n "$tmp/chart"
-sed -i 's/^version: .*/version: 999.999.999/' "$tmp/chart/Chart.yaml"
+sed -i -e 's/^version: .*/version: 999.999.999/' \
+       -e 's/^appVersion: .*/appVersion: "999.999.999"/' "$tmp/chart/Chart.yaml"
 helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
   --set gateway.host=box.example.com >"$tmp/now.yaml"
 helm template t "$tmp/chart" -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
   --set gateway.host=box.example.com >"$tmp/bumped.yaml"
-pods_of "$tmp/now.yaml" >"$tmp/now.pods"
-pods_of "$tmp/bumped.yaml" >"$tmp/bumped.pods"
+pods_of "$tmp/now.yaml" apps >"$tmp/now.pods"
+pods_of "$tmp/bumped.yaml" apps >"$tmp/bumped.pods"
 if [ "$(grep -c '^  template:$' "$tmp/now.pods")" -lt 10 ]; then
-  echo "the version-bump render carries no pod templates: nothing was compared"
+  echo "the version-bump render carries no app pod templates: nothing was compared"
   rm -rf "$tmp"; exit 1
 fi
 if ! diff "$tmp/now.pods" "$tmp/bumped.pods" >"$tmp/pods.diff"; then
   changed=$(grep -c '^[<>]' "$tmp/pods.diff" || true)
-  echo "a chart version bump changes ${changed} lines of a pod template: every app would restart, not only the ones it changed"
+  echo "a chart version and appVersion bump changes ${changed} lines of an app pod template, other than the wiring Job and the dashboard Deployment: every app would restart, not only the ones it changed"
   rm -rf "$tmp"; exit 1
 fi
+for pair in "Job:t-wiring" "Deployment:t-dashboard-api"; do
+  kind=${pair%%:*}; name=${pair#*:}
+  [ -n "$(pod_template_of "$tmp/now.yaml" "$kind" "$name")" ] ||
+    { echo "the render has no ${kind} ${name} pod template: the exception names a pod that is not there"; rm -rf "$tmp"; exit 1; }
+done
 rm -rf "$tmp"
-echo "== a chart version bump: every pod template is byte-identical, so no app restarts"
+echo "== a chart version and appVersion bump: every app pod template is byte-identical, only the wiring Job and the dashboard Deployment roll"
 
 # A client path is exempt from the login (catalog.yaml's clientPaths), so the route must
 # remove every header the login forwards on it: on a bypassed path the login adds none,
@@ -186,7 +242,7 @@ echo "== default qBittorrent: the project's own build, with home-operations stil
 qbt_seed() { # qbt_seed <variant>: how many disk queue seeds that variant's init container carries
   helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml \
     --set apps.qbittorrent.image.variant="$1" |
-    awk '/name: webui-credentials/,/securityContext/' | grep -c -- '--disk-queue-size=536870912' || true
+    awk '/name: seed/,/securityContext/' | grep -cF -- '\"diskQueueSize\":536870912' || true
 }
 [ "$(qbt_seed lt2.1-10g)" = 1 ] ||
   { echo "the lt2.1-10g render does not seed a 512 MiB disk queue"; exit 1; }
@@ -197,26 +253,33 @@ done
 echo "== qBittorrent: the 10 Gbit libtorrent 2.1 variants seed a 512 MiB disk queue, no other does"
 
 # A preset replaces that seed and names the libtorrent line its disk queue depends on. No
-# preset adds no argument at all, and a name outside the three is refused by the schema.
-qbt_args() { # qbt_args [helm args...]: the qbt-config arguments the init container carries
+# preset adds none of the three settings, and a name outside the three is refused by the schema.
+qbt_args() { # qbt_args [helm args...]: the qbt seed's preset, libtorrent and diskQueueSize settings
   helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml "$@" |
-    awk '/name: webui-credentials/,/securityContext/' | grep -E -- '--(preset|libtorrent|disk-queue-size)=' |
-    tr -d ' "' | tr '\n' ' ' || true
+    awk '/name: seed/,/securityContext/' |
+    python3 -c 'import json, sys, yaml
+line = next((l.strip() for l in sys.stdin if "--settings=" in l), None)
+if line is None:
+    sys.exit("the qBittorrent render carries no seed settings")
+item = yaml.safe_load(line)[0]
+settings = json.loads(item[len("--settings="):])
+print(" ".join("%s=%s" % (k, settings[k]) for k in ("preset", "libtorrent", "diskQueueSize") if k in settings))
+'
 }
 qbt_preset() { # qbt_preset <want> [helm args...]
   local want="$1" got
   shift
   got=$(qbt_args "$@")
-  [ "$got" = "$want" ] || { echo "qBittorrent's preset arguments with '$*' are '${got}', want '${want}'"; exit 1; }
+  [ "$got" = "$want" ] || { echo "qBittorrent's preset settings with '$*' are '${got}', want '${want}'"; exit 1; }
 }
 qbt_preset ''
 for line in default:2.1 lt2.1:2.1 lt2.1-10g:2.1 home-operations:2.1 lt1.2:1.2 lt1.2-10g:1.2; do
   for preset in light 1g 10g+; do
-    qbt_preset "---preset=${preset} ---libtorrent=${line##*:} " \
+    qbt_preset "preset=${preset} libtorrent=${line##*:}" \
       --set "apps.qbittorrent.image.variant=${line%%:*}" --set-string "apps.qbittorrent.preset=${preset}"
   done
 done
-qbt_preset '---preset=10g+ ---libtorrent=1.2 ' \
+qbt_preset 'preset=10g+ libtorrent=1.2' \
   --set apps.qbittorrent.image.tag=5.3.1-lt1.2-10g --set-string apps.qbittorrent.preset=10g+
 helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml \
   --set-string apps.qbittorrent.preset=20g >/dev/null 2>&1 &&
@@ -392,7 +455,7 @@ echo "== bazarr half pair: one side wired, the other absent from the Job's confi
 # are refused when verify_xff_header is off, so the route strips them. The render must carry
 # the sealed settings, the minted key and the download paths.
 sab=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in '- sabnzbd-config' '--url-base=/sabnzbd'             '--complete-dir=/data/downloads' '--download-dir=/data/downloads/incomplete'             '--api-key-file=/etc/s5n/keys/sabnzbd-apikey'             '- name: SABNZBD__API_KEY' '- name: SABNZBD__HOST_WHITELIST_ENTRIES'             'sabnzbd-apikey:' '"sabnzbd":{"apiKeyFile":"/etc/s5n/keys/sabnzbd-apikey"'             'path: /sabnzbd/api?mode=version&output=json'; do
+for want in '- sabnzbd' '\"urlBase\":\"/sabnzbd\"'             '\"completeDir\":\"/data/downloads\"' '\"downloadDir\":\"/data/downloads/incomplete\"'             '\"apiKeyFile\":\"/etc/s5n/keys/sabnzbd-apikey\"'             '- name: SABNZBD__API_KEY' '- name: SABNZBD__HOST_WHITELIST_ENTRIES'             'sabnzbd-apikey:' '"sabnzbd":{"apiKeyFile":"/etc/s5n/keys/sabnzbd-apikey"'             'path: /sabnzbd/api?mode=version&output=json'; do
   grep -qF -- "$want" <<<"$sab" || { echo "the sabnzbd render has no ${want}"; exit 1; }
 done
 printf '%s' "$sab" | python3 -c '
@@ -446,10 +509,10 @@ print("image: %s:%s@%s" % (v["repository"], v["tag"], v["digest"]))' "$1"
 # downloads on /data, the login empty, the authorized addresses box wrote, and one category per
 # Arr. Its readiness route is the JSON-RPC version a GET answers without a login.
 nzb=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in '- name: defaults' '- name: config' '- nzbget-config' \
-            '--main-dir=/config' '--dest-dir=/data/downloads' \
-            '--inter-dir=/data/downloads/incomplete' '--authorized-ip=10.244.0.0/16' \
-            '--category=movies' '--category=music' '--category=tv' \
+for want in '- name: defaults' '- name: seed' '- nzbget' \
+            '\"mainDir\":\"/config\"' '\"destDir\":\"/data/downloads\"' \
+            '\"interDir\":\"/data/downloads/incomplete\"' '\"authorizedIp\":[\"10.244.0.0/16\"]' \
+            '\"movies\"' '\"music\"' '\"tv\"' \
             '- name: NZBGET__PORT' 'path: /jsonrpc/version' \
             '"nzbget":{"url":"http://nzbget:6789"}' \
             "$(variant_image nzbget)"; do
@@ -466,7 +529,7 @@ echo "== nzbget render: template copy, sealed paths and addresses, categories, r
 # Transmission's RPC is behind the route's prefix and asks for no login: the init container
 # seals both, and the Job is given the same prefix so every Arr's client dials /transmission/rpc.
 tr=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in '- transmission-config' '--rpc-url=/transmission/' '--download-dir=/data/downloads' \
+for want in '- name: seed' '\"rpcUrl\":\"/transmission/\"' '\"downloadDir\":\"/data/downloads\"' \
             'path: /transmission/web/' \
             '"transmission":{"url":"http://transmission:9091","urlBase":"/transmission/"}' \
             "$(variant_image transmission)"; do
@@ -812,12 +875,13 @@ echo "== filebrowser render: one wait-for-login on its own pod, none on qui or a
 
 # No app route keeps Envoy's 15s request timeout: a long request (autobrr cleaning a large
 # database, an Arr's bulk import) answered 504 by the gateway is cut off in the app too.
-# Only the slash redirect, which has no backend, has none to set.
+# Only the slash redirect, which has no backend, has none to set. The dashboard route is
+# checked with its own block: its API rule lifts the timeout, its page rule serves files.
 routes=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml |
-  awk '/^---/{if(kind=="HTTPRoute")print name, refs, zero; kind=""; name=""; refs=0; zero=0}
+  awk '/^---/{if(kind=="HTTPRoute" && name != "t-dashboard")print name, refs, zero; kind=""; name=""; refs=0; zero=0}
        /^kind: /{kind=$2} /^  name: /{if(name=="")name=$2}
        /^ *backendRefs:/{refs++} /^ *request: 0s$/{zero++}
-       END{if(kind=="HTTPRoute")print name, refs, zero}')
+       END{if(kind=="HTTPRoute" && name != "t-dashboard")print name, refs, zero}')
 [ -n "$routes" ] || { echo "the catalog render has no HTTPRoute"; exit 1; }
 while read -r name refs zero; do
   [ "$refs" -gt 0 ] || continue
@@ -1070,8 +1134,8 @@ grep -q 'name: startup-wizard' <<<"$jf" ||
 grep -q '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses>' <<<"$jf" ||
   { echo "the wizard's server is not bound to loopback: a pod-network peer could reach the open wizard"; exit 1; }
 jf_inits=$(awk '/^      initContainers:/{f=1; next} /^      containers:/{f=0} f && /^        - name: /{print $3}' <<<"$jf")
-[ "$jf_inits" = "$(printf 'startup-wizard\nnetwork-config')" ] ||
-  { echo "jellyfin's init containers are '$(tr '\n' ' ' <<<"$jf_inits")': the wizard runs first and network-config, which owns the bind address, runs last"; exit 1; }
+[ "$jf_inits" = "$(printf 'startup-wizard\nseed')" ] ||
+  { echo "jellyfin's init containers are '$(tr '\n' ' ' <<<"$jf_inits")': the wizard runs first and seed, which owns the bind address, runs last"; exit 1; }
 if grep -q 'value: /Startup' <<<"$jf_render" || grep -q 'value: /Library/VirtualFolders' <<<"$jf_render"; then
   echo "an HTTPRoute rule names a Jellyfin first-run prefix: the window is closed in the pod, not at the edge"
   exit 1
@@ -1088,13 +1152,11 @@ jf_noproxy_render=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catal
   --set-json 'apps.jellyfin.knownProxies=[]')
 jf_noproxy=$(awk 'BEGIN{RS="\n---\n"} /kind: StatefulSet/ && /\n  name: jellyfin\n/ {print; exit}' <<<"$jf_noproxy_render")
 [ -n "$jf_noproxy" ] || { echo "the render with no knownProxies has no jellyfin StatefulSet"; exit 1; }
-grep -q 'name: network-config' <<<"$jf_noproxy" ||
-  { echo "a box with no knownProxies renders no network-config container: nothing would clear the bind address"; exit 1; }
-if grep -q -- '--known-proxy=' <<<"$jf_noproxy"; then
-  echo "a box with no knownProxies renders a --known-proxy flag"
-  exit 1
-fi
-echo "== jellyfin: the wizard runs in an init container on loopback, network-config owns the bind address after it, the app container never sees its password"
+grep -q 'name: seed' <<<"$jf_noproxy" ||
+  { echo "a box with no knownProxies renders no seed container: nothing would clear the bind address"; exit 1; }
+grep -qF '\"knownProxies\":[]' <<<"$jf_noproxy" ||
+  { echo "a box with no knownProxies does not render an empty knownProxies list"; exit 1; }
+echo "== jellyfin: the wizard runs in an init container on loopback, seed owns the bind address after it, the app container never sees its password"
 
 # Netronome's configuration is one config.toml the chart owns, written by an init container as the
 # app's user: a ConfigMap's mount point on the config claim is created root's, and a migrated tree
@@ -1102,8 +1164,8 @@ echo "== jellyfin: the wizard runs in an init container on loopback, network-con
 # values the chart passes it, that no ConfigMap is mounted over the claim, and the public readiness
 # route that reads the database.
 net=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml)
-for want in 'netronome-config' '--conf=/config/config.toml' '--port=7575' '--base-url=/netronome' \
-            '--database=/config/netronome.db' '--config=/config/config.toml' '- name: HOME' \
+for want in '- name: seed' '--settings=' '\"port\":7575' '\"baseUrl\":\"/netronome\"' \
+            '\"database\":\"/config/netronome.db\"' '--config=/config/config.toml' '- name: HOME' \
             'path: /netronome/api/auth/status'; do
   grep -qF -- "$want" <<<"$net" || { echo "the netronome render has no ${want}"; exit 1; }
 done
@@ -1203,9 +1265,10 @@ dl_off=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.y
   --set apps.deluge.thinClient.enabled=false)
 dl_no_autobrr=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/catalog-values.yaml \
   --set apps.autobrr.enabled=false)
-for want in 'name: deluge-daemon' 'nodePort: 30084' '--thin-client' \
+# The init container's settings are one JSON object, rendered as a quoted YAML string.
+for want in 'name: deluge-daemon' 'nodePort: 30084' '\"thinClient\":true' \
             '/etc/s5n/keys/deluge-thin-client-password' 'deluge-thin-client-password' \
-            '--thin-user=' '--autobrr' '/etc/s5n/keys/deluge-autobrr-password'; do
+            '\"thinUser\":' '\"autobrr\":true' '/etc/s5n/keys/deluge-autobrr-password'; do
   grep -qF -- "$want" <<<"$dl_on" || { echo "the deluge render with the thin client on has no ${want}"; exit 1; }
 done
 # The peer Service is the app's on either switch, on the granted port, both protocols.
@@ -1216,16 +1279,16 @@ if grep -qF 'name: deluge-daemon' <<<"$dl_off"; then
   echo "the deluge render with the thin client off still exposes the daemon's port"
   exit 1
 fi
-for want in 'deluge-thin-client-password' '--thin-client'; do
+for want in 'deluge-thin-client-password' '\"thinClient\":true'; do
   if grep -qF -- "$want" <<<"$dl_off"; then
     echo "the deluge render with the thin client off still names ${want}"
     exit 1
   fi
 done
-grep -qF -- '--thin-user=' <<<"$dl_off" ||
+grep -qF -- '\"thinUser\":' <<<"$dl_off" ||
   { echo "the deluge render with the thin client off does not name the account any more: a line it left would stay in auth"; exit 1; }
 # autobrr's account is autobrr's: neither it nor its password renders when autobrr is off.
-for want in '--autobrr' '/etc/s5n/keys/deluge-autobrr-password'; do
+for want in '\"autobrr\":true' '/etc/s5n/keys/deluge-autobrr-password'; do
   if grep -qF -- "$want" <<<"$dl_no_autobrr"; then
     echo "the deluge render with autobrr off still names ${want}"
     exit 1
@@ -1421,7 +1484,7 @@ if grep -qF 'name: syncthing-sync' <<<"$closed_sync"; then
   echo "apps.syncthing.sync.enabled=false still renders syncthing-sync"
   exit 1
 fi
-grep -qF -- '--sync-port=30081' <<<"$closed_sync" ||
+grep -qF -- '\"syncPort\":30081' <<<"$closed_sync" ||
   { echo "apps.syncthing.sync.enabled=false took the sync port the app listens on"; exit 1; }
 echo "== apps.<app>.<block>.enabled: a closed granted port renders no node Service, keeps the app's own port and the release's ClusterIP path; peer and sync ports start open, Deluge's daemon port closed"
 
@@ -1470,15 +1533,23 @@ if "routes" in json.loads(os.environ["ROUTES_DEFAULT"]):
 PY
 echo "== apps.<app>.route: wiring.json carries the printed apps' state, false only where the Gateway publishes none"
 
-# The dashboard is off by default, so the default render carries none of it. On, it is one
-# ConfigMap, one Deployment and Service under the API's own ServiceAccount, a route whose
-# API rule has no request timeout (the status stream is one connection) and whose page rule
-# goes to the same Service, and the API's own policy. The API reads each app's status from
-# its Service's EndpointSlices, so its Role is endpointslices get/list/watch and nothing
-# else, no app's policy admits it, and its only egress is the API server. The page's files
-# are in the s5n image, so the one pod serves them.
-if grep -qi dashboard <<<"$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml)"; then
-  echo "the default render carries the dashboard: it is off by default"; exit 1
+# The dashboard is on by default: the default render carries the ConfigMap, Deployment,
+# Service, route, Role and NetworkPolicy, and a render that turns it off carries none of
+# them. On, it is one pod serving the page and the API: a route whose API rule has no
+# request timeout (the status stream is one connection) and whose page rule goes to the
+# same Service, and the API's own policy. The API reads each app's status from its
+# Service's EndpointSlices, so its Role is endpointslices get/list/watch and nothing else,
+# no app's policy admits it, and its only egress is the API server. The page's files are
+# in the s5n image, so the one pod serves them.
+default_dashboard_objects=$(route_objects charts/s5n/ci/default-values.yaml)
+for want in ConfigMap/t-dashboard Deployment/t-dashboard-api Service/t-dashboard-api \
+            HTTPRoute/t-dashboard Role/t-dashboard-api NetworkPolicy/t-dashboard-api; do
+  has_object "$want" "$default_dashboard_objects" ||
+    { echo "the default render has no ${want}: the dashboard is on by default"; exit 1; }
+done
+if grep -qi dashboard <<<"$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/default-values.yaml \
+  --set dashboard.enabled=false)"; then
+  echo "dashboard.enabled=false still renders the dashboard"; exit 1
 fi
 dash=$(helm template t charts/s5n -n seedbox -f charts/s5n/ci/dashboard-values.yaml \
   --set 'networkPolicy.apiServerCIDRs[0]=10.0.0.1/32')
@@ -1613,4 +1684,68 @@ docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "t-dashboard")
 print(next(a.get("version", "-") for a in json.loads(cm["data"]["apps.json"])["apps"] if a["id"] == "sonarr"))')
 [ "$digest_version" = - ] || { echo "a digest-only pin still names a version ($digest_version)"; exit 1; }
-echo "== dashboard: off by default; on, one pod serves the page and the API, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, and the attention record is an optional read-only mount"
+echo "== dashboard: on by default; one pod serves the page and the API, status comes from EndpointSlices under a get/list/watch Role, no app admits the API, its egress is the API server, the attention record is an optional read-only mount, and off renders none of it"
+
+# Every config init container's settings are the chart's JSON, decoded strictly by the
+# app's seeder at pod start. s5n seed --check decodes each rendered container's settings,
+# with stand-in secrets: a template key the seeder does not know, a wrong type or a missing
+# required setting fails here rather than in the pod. A secret path anywhere in
+# the settings needs the keys mount, and every root the container names is one it mounts.
+# The release validates a copy of the chart with no Go tree beside it; that copy differs
+# from the tree only in s5n's image tag and digest, and the tree's chart job ran this.
+if [ ! -f go.mod ]; then
+  echo "== seed: not checked, no Go tree here (the release's chart copy)"
+  exit 0
+fi
+seed_bin=$(mktemp -d)
+trap 'rm -rf "$seed_bin"' EXIT
+go build -o "$seed_bin/s5n" ./cmd/s5n
+helm template t charts/s5n -n seedbox -f charts/s5n/ci/all-apps-values.yaml \
+    --set gateway.host=box.example.com |
+  SEED_BIN="$seed_bin/s5n" SEED_TMP="$seed_bin" python3 -c '
+import json, os, subprocess, sys, yaml
+KEYS = "/etc/s5n/keys/"
+def strings(v):
+    if isinstance(v, str): yield v
+    elif isinstance(v, dict):
+        for x in v.values(): yield from strings(x)
+    elif isinstance(v, list):
+        for x in v: yield from strings(x)
+def swap(v, keys):
+    if isinstance(v, str) and v.startswith(KEYS):
+        p = os.path.join(keys, v[len(KEYS):].replace("/", "_"))
+        with open(p, "w") as f: f.write("Standin-Secret-0123456789abcdef\n")
+        return p
+    if isinstance(v, dict): return {k: swap(x, keys) for k, x in v.items()}
+    if isinstance(v, list): return [swap(x, keys) for x in v]
+    return v
+problems, seen = [], set()
+for doc in yaml.safe_load_all(sys.stdin):
+    if not doc or doc.get("kind") not in ("Deployment", "StatefulSet", "Job"): continue
+    name = doc["metadata"]["name"]
+    for c in doc["spec"]["template"]["spec"].get("initContainers") or []:
+        if c["name"] != "seed": continue
+        app, args = c["args"][1], c["args"][2:]
+        where = "%s (%s)" % (name, app)
+        seen.add(app)
+        settings = json.loads(next(a for a in args if a.startswith("--settings="))[len("--settings="):])
+        roots = dict(a[len("--root="):].split("=", 1) for a in args if a.startswith("--root="))
+        roots.setdefault("config", "/config")
+        mounts = {m["mountPath"] for m in c.get("volumeMounts") or []}
+        if any(s.startswith(KEYS) for s in strings(settings)) and KEYS.rstrip("/") not in mounts:
+            problems.append("%s: a setting names a key file, and the keys Secret is not mounted" % where)
+        for root, path in roots.items():
+            if path not in mounts:
+                problems.append("%s: root %s=%s is not a mount" % (where, root, path))
+        base = os.path.join(os.environ["SEED_TMP"], name)
+        keys = os.path.join(base, "keys"); os.makedirs(keys)
+        cmd = [os.environ["SEED_BIN"], "seed", app, "--check", "--settings=" + json.dumps(swap(settings, keys))]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode:
+            problems.append("%s: s5n seed refused the rendered settings: %s" % (where, r.stderr.strip()))
+if not seen:
+    problems.append("the all-apps render has no seed init container")
+if problems:
+    print("seed init containers:\n  " + "\n  ".join(problems)); sys.exit(1)
+print("== seed: %d apps decode their rendered settings, mount the keys they name and the roots they write" % len(seen))
+' || exit 1

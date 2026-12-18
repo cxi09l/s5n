@@ -105,9 +105,9 @@ Root's own seedbox works the same way, with root as the user.
 `internal/seedbox` implements the split: it loads both files, merges them (a grant key in
 values is an error naming the key and its line), checks the result against a chart
 release's `values.schema.json`, and edits either file by splicing the bytes of the one
-key that changed, so comments, key order, blank lines and indentation survive. `box` is
-not wired to it yet. The per-key decision of what the grant owns lives in
-`internal/seedbox/grant.go`; the torrent port below is treated as the grant's for now.
+key that changed, so comments, key order, blank lines and indentation survive. `box` reads
+and writes both files through it. The per-key decision of what the grant owns lives in
+`internal/seedbox/grant.go`.
 
 ### The grant allows apps; values turns them on (decided)
 
@@ -441,8 +441,8 @@ a first run or a change: a stored login is a hash and is never read back or re-c
 directly, and Seerr's users are the Plex server's friends, so these two stay outside
 the provider. Skipping the Plex claim at `configure` stays allowed, with a warning that
 until the server is claimed, whoever signs in to Seerr first becomes its owner. A
-migrated server that is already claimed needs no warning. Seerr's first admin is that
-one interactive sign-in and nothing in a release can create it, so the wiring Job's
+migrated server that is already claimed needs no warning. A Plex Seerr's first admin is
+that one interactive sign-in and nothing in a release can create it, so the wiring Job's
 receipt asks for it only where there is none: it reads Seerr's own `initialized`
 flag, prints no row on a box whose Seerr already has its admin (a migrated one does,
 from the settings its snapshot carried), and names `seerr.<domain>` — never a
@@ -495,13 +495,14 @@ the gate) and edits nothing else, on every start. It is also the container that 
 a proxy list the values no longer justify, and it runs whether or not the box names
 proxies at all.
 
-The person's password is the one app credential box shows, once, on the run that
-made it: the chart generates it into the release Secret and box reads it back after
-that apply, so no values file and no later run carries it. The release Secret is its
-only copy, so a person who changes it in the app breaks nothing and a re-run never
-resets it. Emby's is the same rule and the same shape -- a key in the Secret, shown
-by the apply that made it -- and a migrated Emby keeps the accounts it had: its
-wizard flag is `config/system.xml`'s `IsStartupWizardCompleted`, and the chart's init
+The person's Jellyfin password is shown once, on the run that made it: the chart generates
+it into the release Secret and box reads it back after that apply, so no values file and no
+later run carries it. The release Secret is its only copy, so a person who changes it in
+the app breaks nothing and a re-run never resets it. Emby's is the same rule and the same
+shape -- a key in the Secret, shown by the apply that made it -- and Calibre-Web's,
+Navidrome's and Deluge's desktop-client account follow it too; a migrated Emby keeps the
+accounts it had: its wizard flag is `config/system.xml`'s
+`IsStartupWizardCompleted`, and the chart's init
 container finds it complete, so it names nobody and writes no password over an
 account the source had. A person signs in to a migrated one with the account they
 already used. A migrated server keeps the accounts it had -- the database rewriter
@@ -532,8 +533,11 @@ is a fact about the cluster rather than a guess in a file. It is the same contai
 that owns the bind address, and it writes the list even when the box names none: the
 app saves the file whole, so an earlier values file's list would otherwise outlive it.
 
-Seerr stays on Plex: nothing in this release wires a Jellyfin server to it, so a box
-that runs both has one media server per requester rather than a shared library.
+Seerr talks to one media server: it runs on Plex when Plex is on, and Jellyfin otherwise,
+and a box with both can add a second instance against the other. For a Jellyfin Seerr, the
+wiring Job signs in as the person's account, syncs the server's libraries, switches on the
+ones box made, stores the address people reach Jellyfin at, and initializes it; a Seerr
+that is already set up is left as it is.
 Hardware transcoding is not here either; Jellyfin transcodes in software until a GPU
 is a platform feature Plex and Jellyfin share (architecture.md, "Catalog").
 
@@ -1312,7 +1316,7 @@ interfaces, not the code:
 
 - the values schema and the grant key set (what box may write and merge);
 - `status.json` in the wiring ConfigMap (what `status` and `doctor` (planned) read);
-- the catalog manifest, once it exists (what `configure` and `install` (planned) ask);
+- the catalog manifest (what `configure` and `install` ask);
 - the migration floor (which older releases a release can upgrade from).
 
 **A minimum box version (decided).** The chart declares it in `Chart.yaml`, next to
@@ -1341,6 +1345,27 @@ platform version every release back to its floor pins. That isn't hypothetical:
 release between those two steps, and for longer when the chart step fails. A release
 older than box's floor is one box will only update.
 
+**An install floor (decided).** box carries an install floor in code: the oldest installed
+release it updates, applies or rolls back from, matching the chart's current
+`upgrade-from`. Below the floor, `box update` steps the install over it with a
+stepping-stone box: an older published box that still reads installs from the previous
+floor, verified over its tag and checksums exactly as a self-update is, written by root
+to a fresh 0700 directory under `/var/lib/s5n` (never `$TMPDIR`, which hardened hosts
+may mount `noexec`) and run as `<stone> update --hold-box --chart-version <reach>` for
+the newest chart it meets `min-box` for. The stone pass runs before box parses the rest
+of the install's state and reads only two floor-stable values, the kubeconfig path in
+the cluster record and the grant's `namespace`; raising the floor may never change the
+shape of either. Each stone re-reads the installed release, so an install several
+raises behind takes one stone per raise; a packaged box still runs stones, stones need
+root, and `--check` lists them without running any. `box apply` and `box rollback`
+below the floor refuse before writing anything and name `box update`.
+
+box compiles the raises in oldest-first: each row gives the new floor and the newest box
+that still reads the previous floor. Raising the floor is one change: delete the
+compatibility code and add its row, naming a published box release, in the same commit.
+`hack/release floors` checks the table, keeps the floor at or below the chart's
+`upgrade-from`, and requires each stone's box tag outside a cut.
+
 **box only uses published charts (decided).** It pulls a released chart by version from
 the OCI registry and reads the schema, manifest and annotations from that artifact. It
 never loads `charts/` from its own tree, so a box built from main can't depend on
@@ -1362,6 +1387,17 @@ republishes the chart.
   and is never marked latest.
 - A `box-v<version>` tag publishes box's binaries with a `sha256sums.txt` as assets of a
   GitHub release, which is marked latest, so `releases/latest` always means box.
+
+**The app pods' commands are a content-tagged image (decided).** `ghcr.io/swizzin/s5n-prep`
+carries `seed`, `probe`, `wait-login`, `jfa-account` and `rpc-filter`, the commands an app
+pod runs beside its own image. Its tag is `c-` followed by the first 16 hex digits of a
+SHA-256 over what the Dockerfile builds from (the module source and embeds of
+`cmd/s5n-prep`'s dependencies, the module path and `go` and `toolchain` directives in
+`go.mod`, each other module's path, version and `go.sum` `h1:` lines, `Dockerfile.prep` and
+its Go builder image), printed by `go run ./hack/release prep-tag`; CI refuses a chart whose
+`s5n-prep` tag is not that value. A release pushes the tag only when the registry does not
+already have it, and the image is neither signed nor attested, as the s5n image is not. The
+wiring Job and the dashboard API keep `ghcr.io/swizzin/s5n`, tagged by the release version.
 
 Because the platform pins ship in the chart (see "The platform layer"), a platform patch
 is a chart release too, and a `box-v*` release only ever carries box's own code.
@@ -1671,7 +1707,7 @@ what a tag alone cannot say.
 deleted from `variants.yaml` in the release that retires it, with no alias and no rename
 in box: a values file that still names it fails the render, which lists the variants the
 chart has, and its owner picks one. The Zen 3 builds (`lt1.2-10g-znver3`,
-`lt2.1-10g-znver3` and the older `lt1.2-10g-znver3-mimalloc`) left in 0.8.17; `lt1.2-10g`
+`lt2.1-10g-znver3` and the older `lt1.2-10g-znver3-mimalloc`) have been retired; `lt1.2-10g`
 and `lt2.1-10g` are the same builds for every x86-64.
 
 ### uninstall (decided, planned)
@@ -1689,7 +1725,8 @@ data. Everything it will change is written down before it changes anything.
 
 - **Three verbs (decided).** `box migrate discover [--rehearsal]` reads a source and
   writes the plan, `box migrate cutover [--replace-cluster]` takes the final snapshot on
-  the source host, and `box migrate apply [file]` installs or adopts from a snapshot.
+  the source host, and `box migrate apply [file]` installs or adopts from a snapshot
+  file or an unpacked snapshot directory.
   Each of them takes `--values`, and applies exactly that file's values.
 - **One place for snapshots (decided).** They live in `/var/lib/s5n/migrate/`; discover
   writes there, or where `--out` names a file, and `box migrate apply` with no file
@@ -1712,8 +1749,10 @@ data. Everything it will change is written down before it changes anything.
   rewriter's check pass, which writes nothing, against the draft plan. An address or a
   path that cannot be settled becomes a plan entry with a default and a one-line reason
   rather than a refusal after install; a guided run asks those questions, an unattended
-  one writes the defaults and says so. apply refuses only for drift: a plan edited by
-  hand, or an adoption into a box that already runs something the plan names.
+  one writes the defaults and says so. apply refuses only for drift: a snapshot entry
+  edited or damaged since it was taken, or an adoption into a box that already runs
+  something the plan names. A plan edited by hand is the exception: unpack the snapshot
+  and apply the directory.
 - **box never stops or resets a source (decided).** It prints the command for the
   platform it found — `kubectl scale`, `docker stop`, `systemctl stop`, the reset recipe
   for a cluster it didn't install — shown as one to double-check, and the operator runs
@@ -1730,6 +1769,9 @@ data. Everything it will change is written down before it changes anything.
   same source -- the host in its `source` block and the namespaces it was read for -- and
   the run says which one it compared against. An app this read has and the earlier one did
   not is new, listed and kept. A read the cutover stops on is kept as a survey either way.
+  If the same app at the same path asks the same question, cutover reuses the earlier
+  read's answer and lists the answers it reused. If the source changed, the question is
+  asked again.
 - **The source's cluster is kept by default (decided).** A kept cluster is self-managed:
   box installs onto it, manages none of its version, and the whole cutover runs in one
   go — platform, install, adoption — with the source's workloads left at 0. Before it
@@ -1793,7 +1835,10 @@ data. Everything it will change is written down before it changes anything.
   are inside it, and its mode says which of those apply may run. It holds secrets — API keys, the Plex token, qBittorrent's password
   hash — so it is root-only, 0600. `box backup` (planned) writes the same file from box
   itself, and `restore` (planned) is `migrate apply` of that snapshot: one format, one
-  apply path.
+  apply path. A snapshot may be unpacked with `tar xzf` and passed to `box migrate
+  apply` as a directory; that is how a plan edited by hand is applied. Every entry but
+  `plan.yaml` is checked against the manifest, and `plan.yaml` may be edited and is
+  parsed as usual.
 - **A config travels as what the app cannot rebuild (decided, hers).** Every app's config
   directory is copied whole — apply rewrites the copy and a file a rewriter never reads
   still has to come across — except the media servers whose config is mostly a library.
@@ -2078,9 +2123,10 @@ data. Everything it will change is written down before it changes anything.
   changes with counts per file and table and asks once. Unattended,
   `box migrate apply <snapshot> --yes` runs the plan and nothing else. The snapshot
   carries the configs apply will rewrite, so the checks discover and cutover ran are the
-  checks apply repeats: what apply refuses for is drift — a plan or a config that
-  changed since the snapshot was taken — and it refuses before its first write, naming
-  the app, the file and the plan key that would settle it.
+  checks apply repeats: what apply refuses for is drift — a config or other entry that
+  changed since the snapshot was taken (except `plan.yaml` when the unpacked directory
+  is applied) — and it refuses before its first write, naming the app, the file and the
+  plan key that would settle it.
 - **The path table is per app (proposed).** Each app saw its own paths: an Arr may see
   the library at `/library` while qBittorrent sees the same downloads at `/downloads`.
   So the plan maps paths per app, from the mounts discovery found:

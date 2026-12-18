@@ -24,7 +24,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// The exit codes `s5n probe` reports (cmd/s5n/probe.go), the contract between
+// The exit codes `s5n probe` reports (internal/prep/probe.go), the contract between
 // this package and the binary, pinned from both sides.
 const (
 	exitAsAsked  = 0

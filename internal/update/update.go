@@ -105,6 +105,9 @@ type Options struct {
 	// held, which selection otherwise skips, and no other. The hold is lifted for
 	// this run only; a step that fails again records it as any failure does.
 	Retry bool
+	// GrantAnswerChanged says box rewrote the grant's AppArmor answer before the
+	// plan: a box already on the target release re-applies it so the apps roll.
+	GrantAnswerChanged bool
 }
 
 // The gates a step passes, as the record names them. The first is the host and
@@ -633,7 +636,7 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 	if cmp >= 0 {
 		// The release has nowhere to go; a rebuilt tag still moves its app, and a
 		// step that installs the same release is how apply moves a values pin.
-		if !anyPinMoves(answers) {
+		if !anyPinMoves(answers) && !opts.GrantAnswerChanged {
 			res.Current = true
 			res.state.Checked(u.now())
 			if err := u.State.Save(res.state); err != nil {

@@ -139,7 +139,7 @@ func TestURLBasesMatchTheTemplates(t *testing.T) {
 			// Tautulli's base is its own http_root, which the init container
 			// seals on every start: it is a file setting, not an environment
 			// variable, and the route keeps the prefix instead of stripping it.
-			if app == "tautulli" && !strings.Contains(workloads, "--http-root={{ $urlBase }}") {
+			if app == "tautulli" && !strings.Contains(workloads, `"httpRoot" $urlBase`) {
 				t.Error("tautulli: the chart gives it /<instance>, and the init container does not seal http_root to it")
 			}
 			// FileBrowser Quantum's prefix is its http.baseURL, in the ConfigMap
@@ -149,19 +149,19 @@ func TestURLBasesMatchTheTemplates(t *testing.T) {
 				t.Error("filebrowser: the chart gives it /<instance>, and its config.yaml does not set http.baseURL")
 			}
 			// Netronome's prefix reaches its config.toml through the init
-			// container's --base-url, and the app builds its asset and API URLs
+			// container's baseUrl, and the app builds its asset and API URLs
 			// from it.
-			if app == "netronome" && !strings.Contains(workloads, `- --base-url={{ $urlBase }}`) {
+			if app == "netronome" && !strings.Contains(workloads, `"baseUrl" $urlBase`) {
 				t.Error("netronome: the chart gives it /<instance>, and its init container is not told the base URL")
 			}
 			// Jackett's prefix is its own BasePathOverride in ServerConfig.json,
 			// sealed by the init container and read as the app mounts its routes.
-			if app == "jackett" && !strings.Contains(workloads, `- --base-path={{ $urlBase }}`) {
+			if app == "jackett" && !strings.Contains(workloads, `"basePath" $urlBase`) {
 				t.Error("jackett: the chart gives it /<instance>, and its init container is not told the base path")
 			}
 			// NZBHydra2's prefix is its own main.urlBase, sealed in nzbhydra.yml
 			// before every start.
-			if app == "nzbhydra2" && !strings.Contains(workloads, `- --base-path={{ $urlBase }}`) {
+			if app == "nzbhydra2" && !strings.Contains(workloads, `"app" "nzbhydra2" "settings" (dict "port" $cfg.port "basePath" $urlBase)`) {
 				t.Error("nzbhydra2: the chart gives it /<instance>, and its init container is not told the base path")
 			}
 		case "/srv/":

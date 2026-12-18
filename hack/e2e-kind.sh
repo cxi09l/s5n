@@ -105,6 +105,9 @@ HELM="helm --kube-context ${CTX}"
 # tag carries the checkout's id: the docker store is the machine's.
 IMAGE_TAG="e2e-${E2E_ID}"
 IMAGE="ghcr.io/swizzin/s5n:${IMAGE_TAG}"
+# The app pods' image, tagged by its content and named by the chart's variants.yaml.
+PREP_TAG=$(go run ./hack/release prep-tag)
+PREP_IMAGE="ghcr.io/swizzin/s5n-prep:${PREP_TAG}"
 WORK=$(mktemp -d)
 # The last line of every log is the run's own answer, whatever the cleanup says.
 trap 'code=$?; rm -rf "$WORK"; printf "E2E EXIT: %s\n" "$code"' EXIT
@@ -183,19 +186,22 @@ fi
 
 if [ -n "${S5N_E2E_PREBUILT:-}" ]; then
   # The directory hack/e2e-box.sh all builds into and passes its scenarios: it
-  # holds the image's tag, not the image, so this only refuses a directory with
+  # holds the images' tags, not the images, so this only refuses a directory with
   # no tag or another one. This script needs nothing else from it.
   prebuilt_tag=$(cat "${S5N_E2E_PREBUILT}/image" 2>/dev/null || true)
-  [ "$prebuilt_tag" = "$IMAGE" ] || {
-    echo "S5N_E2E_PREBUILT=${S5N_E2E_PREBUILT} carries image '${prebuilt_tag}', not ${IMAGE}"
+  prebuilt_prep_tag=$(cat "${S5N_E2E_PREBUILT}/prep-image" 2>/dev/null || true)
+  if [ "$prebuilt_tag" != "$IMAGE" ] || [ "$prebuilt_prep_tag" != "$PREP_IMAGE" ]; then
+    echo "S5N_E2E_PREBUILT=${S5N_E2E_PREBUILT} carries images '${prebuilt_tag}' and '${prebuilt_prep_tag}', not ${IMAGE} and ${PREP_IMAGE}" >&2
     exit 1
-  }
-  log "loading the s5n image all built once (wiring Job + qBittorrent credential seed)"
+  fi
+  log "loading the s5n and s5n-prep images all built once"
 else
-  log "building the s5n image (wiring Job + qBittorrent credential seed)"
+  log "building the s5n and s5n-prep images"
   docker build -q -t "$IMAGE" .
+  docker build -q -f Dockerfile.prep -t "$PREP_IMAGE" .
 fi
 $KIND load docker-image --name "$CLUSTER" "$IMAGE"
+$KIND load docker-image --name "$CLUSTER" "$PREP_IMAGE"
 
 # Only what `box configure` creates on a real host, repeated inside the node because
 # this host is not the node: the two volume roots and one /config/<instance>
@@ -1475,10 +1481,13 @@ if [ -n "$asset" ]; then
 fi
 code=$(host_get "$SEERR_HOST" /api/v1/settings/public /dev/null)
 echo "GET https://${SEERR_HOST}/api/v1/settings/public -> ${code}"; [ "$code" = 200 ] || fail=1
-# The old path is gone from the box's own host: /seerr finds no route.
-code=$(gw_get -s -o /dev/null -w '%{http_code}' "https://${DOMAIN}/seerr/" || true)
-echo "GET https://${DOMAIN}/seerr/ -> ${code} (want 404)"
-[ "$code" = 404 ] || { echo "/seerr still answers ${code} on the box's host: a path route was left behind"; fail=1; }
+# The old path is gone from the box's own host: no route serves Seerr there, so
+# the dashboard's front-door route catches /seerr/ and answers its shell.
+code=$(gw_get -s -o "$WORK/seerr-old-path.html" -w '%{http_code}' "https://${DOMAIN}/seerr/" || true)
+echo "GET https://${DOMAIN}/seerr/ -> ${code} (want 200: the dashboard's shell)"
+[ "$code" = 200 ] || { echo "/seerr answered ${code} on the box's host, want the dashboard's shell"; fail=1; }
+grep -q '<title>s5n' "$WORK/seerr-old-path.html" ||
+  { echo "/seerr on the box's host did not land on the dashboard shell: a path route was left behind"; fail=1; }
 
 # Port 80 for the box's own name is a redirect; each app host's port-80 listener exists
 # for the challenge and the redirect.
@@ -1662,7 +1671,7 @@ esac
 # network.xml, and a trap does not run on SIGKILL: an OOM kill, an eviction or a reboot
 # leaves the value. The next start never runs the wizard again, so the app would bind
 # loopback, unreachable and never Ready, for good. The pod is put in that state and
-# restarted here, and the chart's network-config container must put the element back.
+# restarted here, and the chart's seed container must put the element back.
 jf_net=/srv/s5n/config/jellyfin/config/network.xml
 jf_before=$($K -n "$NS" get pod jellyfin-0 -o jsonpath='{.metadata.uid}')
 docker exec "${CLUSTER}-control-plane" bash -c '
@@ -1705,12 +1714,12 @@ fi
 jf_wiz_again=$($K -n "$NS" logs jellyfin-0 -c startup-wizard 2>/dev/null || true)
 grep -q 'startup wizard: already complete' <<<"$jf_wiz_again" ||
   { echo "the restarted pod did not skip a complete wizard"; fail=1; }
-jf_net_exit=$($K -n "$NS" get pod jellyfin-0 -o jsonpath='{.status.initContainerStatuses[?(@.name=="network-config")].state.terminated.exitCode}' || true)
-jf_net_log=$($K -n "$NS" logs jellyfin-0 -c network-config 2>/dev/null || true)
-echo "network-config on the restart: exit ${jf_net_exit}, $(grep -m1 'jellyfin-config:' <<<"$jf_net_log" || true)"
-[ "$jf_net_exit" = 0 ] || { echo "network-config did not succeed on the restart (${jf_net_exit}): the bind address is not cleared"; fail=1; }
-grep -q 'binds every interface' <<<"$jf_net_log" ||
-  { echo "network-config did not clear the bind address on the restart"; fail=1; }
+jf_net_exit=$($K -n "$NS" get pod jellyfin-0 -o jsonpath='{.status.initContainerStatuses[?(@.name=="seed")].state.terminated.exitCode}' || true)
+jf_net_log=$($K -n "$NS" logs jellyfin-0 -c seed 2>/dev/null || true)
+echo "seed on the restart: exit ${jf_net_exit}, $(grep -m1 'jellyfin:' <<<"$jf_net_log" || true)"
+[ "$jf_net_exit" = 0 ] || { echo "seed did not succeed on the restart (${jf_net_exit}): the bind address is not cleared"; fail=1; }
+grep -q 'jellyfin: wrote config/network.xml' <<<"$jf_net_log" ||
+  { echo "seed did not clear the bind address on the restart"; fail=1; }
 jf_live_net=$(docker exec "${CLUSTER}-control-plane" grep -o '<LocalNetworkAddresses[^>]*>' "$jf_net" | head -1 || true)
 echo "network.xml after the restart: ${jf_live_net}"
 case "$jf_live_net" in
@@ -3372,9 +3381,11 @@ echo "  qui/instance: ${qui_instance} (expected ok: its dial is unchanged)"
 if $K -n "$NS" get httproute qbittorrent >/dev/null 2>&1; then
   echo "apps.qbittorrent.route=false left its HTTPRoute behind"; fail=1
 fi
-code=$(gw_get -s -o /dev/null -w '%{http_code}' "https://${DOMAIN}/qbittorrent/" || true)
-echo "GET /qbittorrent/ via gateway -> ${code} (want 404: no route carries it)"
-[ "$code" = 404 ] || { echo "an unpublished app still answers through the Gateway: ${code}"; fail=1; }
+code=$(gw_get -s -o "$WORK/qbittorrent-route-off.html" -w '%{http_code}' "https://${DOMAIN}/qbittorrent/" || true)
+echo "GET /qbittorrent/ via gateway -> ${code} (want 200: the dashboard's shell)"
+[ "$code" = 200 ] || { echo "with its route off, /qbittorrent/ answered ${code}, want the dashboard's shell"; fail=1; }
+grep -q '<title>s5n' "$WORK/qbittorrent-route-off.html" ||
+  { echo "with its route off, /qbittorrent/ was not answered by the dashboard shell"; fail=1; }
 # The workload is untouched, and qui's own page still serves the instance it lists.
 ready=$($K -n "$NS" get statefulset qbittorrent -o jsonpath='{.status.readyReplicas}' || true)
 echo "  qBittorrent ready replicas: ${ready}"

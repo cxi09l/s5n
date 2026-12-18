@@ -107,11 +107,64 @@ func TestCarriedAnswersReadAsOneLineEach(t *testing.T) {
 	now, settled := unsettled()
 	prior := &plan.Plan{
 		Version: plan.Version,
-		Apps:    map[string]plan.App{"plex": {Kind: plan.Kubernetes, Source: "plex", Config: "/srv/apps/plex"}},
-		Hosts:   []plan.HostRule{{Host: "10.244.0.94", Port: 32400, App: "plex", Why: "you chose plex"}},
+		Apps: map[string]plan.App{
+			"maintainerr": {Kind: plan.Kubernetes, Source: "maintainerr", Config: "/srv/apps/maintainerr"},
+			"plex":        {Kind: plan.Kubernetes, Source: "plex", Config: "/srv/apps/plex"},
+		},
+		Hosts: []plan.HostRule{{Host: "10.244.0.94", Port: 32400, App: "plex", Why: "you chose plex"}},
 	}
 	_, carried := CarryAnswers(now, settled, prior)
 	if got := strings.Join([]string{carried[0].Value, carried[0].Answer()}, " → "); got != "10.244.0.94:32400 → plex" {
 		t.Errorf("the row reads %q", got)
+	}
+}
+
+func TestAnAnswerIsNewWhenTheSourceMovedTheAddress(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		prior map[string]plan.App
+	}{
+		{"config path", map[string]plan.App{
+			"maintainerr": {Kind: plan.Kubernetes, Source: "maintainerr", Config: "/srv/apps/maintainerr-old"},
+			"plex":        {Kind: plan.Kubernetes, Source: "plex", Config: "/srv/apps/plex"},
+		}},
+		{"config path present", map[string]plan.App{
+			"plex": {Kind: plan.Kubernetes, Source: "plex", Config: "/srv/apps/plex"},
+		}},
+		{"source instance", map[string]plan.App{
+			"maintainerr": {Kind: plan.Kubernetes, Source: "maintainerr-old", Config: "/srv/apps/maintainerr"},
+			"plex":        {Kind: plan.Kubernetes, Source: "plex", Config: "/srv/apps/plex"},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			now, settled := unsettled()
+			prior := &plan.Plan{
+				Version: plan.Version,
+				Apps:    tt.prior,
+				Hosts:   []plan.HostRule{{Host: "10.244.0.94", Port: 32400, App: "plex", Why: "you chose plex"}},
+			}
+			left, carried := CarryAnswers(now, settled, prior)
+			if len(carried) != 0 {
+				t.Errorf("carried %v, and the source moved the question", carried)
+			}
+			if len(left) != 1 || !left[0].Items[0].Default {
+				t.Errorf("the value stopped being a default: %v", left.Lines())
+			}
+		})
+	}
+}
+
+func TestARuleNarrowedToAPathCarriesNoAnswer(t *testing.T) {
+	now, settled := unsettled()
+	prior := &plan.Plan{
+		Version: plan.Version,
+		Apps: map[string]plan.App{
+			"maintainerr": {Kind: plan.Kubernetes, Source: "maintainerr", Config: "/srv/apps/maintainerr"},
+			"plex":        {Kind: plan.Kubernetes, Source: "plex", Config: "/srv/apps/plex"},
+		},
+		Hosts: []plan.HostRule{{Host: "10.244.0.94", Port: 32400, Path: "/web", App: "plex", Why: "you chose plex"}},
+	}
+	if _, carried := CarryAnswers(now, settled, prior); len(carried) != 0 {
+		t.Errorf("carried %v from a rule that answers only one path", carried)
 	}
 }

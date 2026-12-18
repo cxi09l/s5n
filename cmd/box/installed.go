@@ -10,6 +10,7 @@ import (
 
 	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/seedbox"
+	"github.com/swizzin/s5n/internal/update"
 )
 
 // applyRelease is the release one `box apply` installs: the installed one, read
@@ -37,6 +38,9 @@ func keptVersion(cmd, wanted string, state release.ReleaseState) (string, error)
 	if asked := strings.TrimSpace(wanted); asked != "" && asked != state.ChartVersion {
 		return "", fmt.Errorf("%s keeps the installed release (%s): box update moves it to %s",
 			cmd, state.ChartVersion, asked)
+	}
+	if err := update.CheckInstallFloor(state.ChartVersion); err != nil {
+		return "", err
 	}
 	// Helm's own spelling, not the operator's.
 	return state.ChartVersion, nil

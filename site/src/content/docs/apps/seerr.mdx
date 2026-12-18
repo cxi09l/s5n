@@ -8,9 +8,11 @@ import AppFacts from '../../../components/AppFacts.astro';
 <AppFacts app="seerr" />
 
 Seerr is served at a name of its own, and people sign in to it with their media-server
-account, so box's login is not in front of it. One Seerr talks to one media server: a box
-with both Plex and Jellyfin runs `seerr` for Plex and `seerr-jellyfin` for Jellyfin, each
-at its own name.
+account, so box's login is not in front of it. One Seerr talks to one media server: the
+default `seerr` uses Plex when Plex is on, and Jellyfin otherwise. A box with both can
+run a second instance at its own name (`seerr-jellyfin`) after root adds it to the grant
+with `mediaServer: jellyfin`; switch that one on with `box install seerr --instance
+jellyfin`.
 
 ## With Plex
 

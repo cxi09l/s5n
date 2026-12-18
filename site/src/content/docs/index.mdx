@@ -28,11 +28,10 @@ sha256sum --ignore-missing -c sha256sums.txt
 sudo install -m 0755 "box-linux-\${arch}" /usr/local/bin/box
 sudo box bootstrap`;
 
-:::caution[Early days]
-s5n is public, but still under early development. Some commands, such as `backup` and
-`uninstall`, aren't built yet; the [roadmap](/project/roadmap/) lists them. A box has one
-user's login for now, and the layout may still shift. Try it on a VM or a spare box.
-Upgrades between versions are supported.
+:::note[Before 1.0]
+s5n isn't 1.0 yet. Updates are tested and upgrades from older releases work, but how a box
+is laid out can still change before 1.0. A box has one login for now, and some commands are
+still to come (see the [roadmap](/project/roadmap/)).
 :::
 
 ## From a bare server to a running seedbox
@@ -52,7 +51,12 @@ and runs the stack.
 		outside of s5n's scope.
 	</Card>
 	<Card title="Apps that already talk to each other" icon="puzzle">
-	   Applications are automatically configured to integrate with your managed applications.
+		box wires the apps together. An Arr's download clients, Prowlarr's apps and Seerr's
+		media servers are set up for you.
+	</Card>
+	<Card title="A front page for your apps" icon="laptop">
+		The s5n dashboard lists the apps on your box at `/`, behind the login. It only shows
+		status when an app is down.
 	</Card>
 	<Card title="Hardlinks first" icon="list-format">
 		One data layout for every app: imports are hardlinks, never copies, and there are no
@@ -61,25 +65,27 @@ and runs the stack.
 	<Card title="Locked down by default" icon="approve-check">
 		One login at the gateway in front of everything, HTTPS from Let's Encrypt or your own
 		root, restricted pods, default-deny networking and digest-pinned images. Behind a
-		[host firewall](/guides/firewall/), only the gateway and the torrent port answer.
+		[host firewall](/guides/firewall/), only the gateway and the torrent clients' peer ports
+		answer.
 	</Card>
 	<Card title="Automatic updates" icon="cloud-download">
-		box self-updates and checks for new application images once per hour, by default. If
-		you encounter issues that the end to end test suite doesn't catch, rollback to the
-		previous container with a pre-upgrade snapshot via `box rollback`.
+		box updates itself and checks for a new release every hour by default. Each release is
+		tested end to end first. If an app won't start on its new image, box puts it back by
+		itself, and `box rollback` does the same by hand from a snapshot taken before the
+		update.
 	</Card>
 	<Card title="Your install, moved over" icon="right-arrow">
 		`box migrate` puts a seedbox you already run on Kubernetes onto s5n in one guided
-		run, keeping settings, connections, torrents and Plex's state. A rehearsal gives you
+		run, keeping settings, connections, torrents and the media servers' state. A rehearsal gives you
 		the confidence you need to let box pull your media into the managed config.
 	</Card>
 	<Card title="The swizzin way" icon="open-book">
-		Apps at `https://box.example.com/<app>`, the way swizzin always laid them out, with 
-		support for subdomains on applications such as Plex and Seerr. As always, qBittorrent
-		gets special attention with a custom container build.
+		Apps at `https://box.example.com/<app>`, the way swizzin always laid them out, with
+		subdomains for apps such as Plex and Seerr. s5n builds its own images of qBittorrent,
+		Deluge, rTorrent and ruTorrent.
 	</Card>
 	<Card title="No obligation to use box" icon="setting">
-		The charts work on any conformant Kubernetes with plain Helm. box is the easy road,
+		The chart works on any conformant Kubernetes with plain Helm. box is the easy road,
 		not the only one.
 	</Card>
 </CardGrid>

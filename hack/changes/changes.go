@@ -78,6 +78,55 @@ func isSelector(path string) bool {
 // rehearsal copies it; no e2e calls it, so a change to it asks those two jobs and no app.
 const chartCheck = "hack/validate-chart.sh"
 
+// boxHelpFile and boxHelpDir are box's help text: its pages and their golden files. The go
+// job's TestHelpScreens proves them and no e2e asserts them.
+const (
+	boxHelpFile = "cmd/box/help.go"
+	boxHelpDir  = "cmd/box/testdata/help/"
+)
+
+func isBoxHelp(path string) bool {
+	return path == boxHelpFile || strings.HasPrefix(path, boxHelpDir)
+}
+
+// isBoxHelpChange reads both sides of a rename, as isTestFileChange does: a file moved out
+// of or into box's help text is not a help-only change.
+func isBoxHelpChange(c change) bool {
+	return isBoxHelp(c.path) && (c.old == "" || isBoxHelp(c.old))
+}
+
+// isGoTest reports whether path is a Go test file an e2e never builds, except under
+// testdata/, which non-test code can embed and so stays on the allowlist's rules.
+func isGoTest(path string) bool {
+	return strings.HasSuffix(path, "_test.go") && !inTestdata(path)
+}
+
+func inTestdata(path string) bool {
+	for _, part := range strings.Split(path, "/") {
+		if part == "testdata" {
+			return true
+		}
+	}
+	return false
+}
+
+// testWorkflow defines the e2e; every other workflow is the linter's alone.
+const testWorkflow = ".github/workflows/test.yaml"
+
+func isOtherWorkflow(path string) bool {
+	return workflowPath(path) && path != testWorkflow
+}
+
+// isTestFileChange and isOtherWorkflowChange read both sides of a rename, as isDoc does:
+// code renamed to a test file, or test.yaml renamed away, is still a change to code.
+func isTestFileChange(c change) bool {
+	return isGoTest(c.path) && (c.old == "" || isGoTest(c.old))
+}
+
+func isOtherWorkflowChange(c change) bool {
+	return isOtherWorkflow(c.path) && (c.old == "" || isOtherWorkflow(c.old))
+}
+
 func isDoc(path string) bool {
 	return strings.HasSuffix(path, ".md") || strings.HasPrefix(path, "docs/") ||
 		strings.HasPrefix(path, "site/")

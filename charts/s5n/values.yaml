@@ -17,6 +17,10 @@ global:
   puid: 1000
   pgid: 1000
   tz: Etc/UTC
+  # Name the runtime's default AppArmor profile on every pod, where the host enforces
+  # AppArmor. box sets it from the host; false keeps a plain helm install portable,
+  # because a kubelet without AppArmor refuses a pod that names a profile.
+  appArmor: false
 
 # The chart ships no login of its own, and the apps behind it are admin panels, so
 # auth.edge is the explicit statement that one sits in front of this release. box sets it
@@ -107,6 +111,15 @@ wiring:
   resources: {}
   podAnnotations: {}
 
+# Every app pod's own binary (seed, probe, wait-login, jfa-account, rpc-filter): a variant
+# from variants.yaml whose tag is its content hash, so a release leaves app pod templates
+# unchanged and only the wiring Job and the dashboard API roll.
+prep:
+  image:
+    # The s5n-prep image (this repo), by blessed variant from variants.yaml. The repository
+    # is chart-owned; tag/digest may be pinned within it.
+    variant: default
+
 # Arr API keys live here, generated once and preserved across upgrades (lookup).
 secrets:
   existingSecret: ""
@@ -121,11 +134,11 @@ secrets:
   # while unclaimed, so it does nothing on an upgrade.
   plexClaimToken: ""
 
-# The dashboard: the box's front page at /, and the read-only API it reads its data from
-# (contract/box-api-v1.schema.json, served under /api/box/v1/). The page's files are in
-# the s5n image, so one pod serves both. Off by default.
+# The s5n dashboard: the apps on your box, at / behind the login. Its read-only API
+# under /api/box/v1/ answers from memory, and the page's files are in the s5n image, so
+# one pod serves both. On by default. To turn it off, set dashboard.enabled: false.
 dashboard:
-  enabled: false
+  enabled: true
   api:
     resources:
       # A request answers from memory: the config as bytes, its gzip copy, and one status

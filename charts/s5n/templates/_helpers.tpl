@@ -26,10 +26,10 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 app.kubernetes.io/name: {{ .inst.name }}
 {{- end -}}
 
-{{- /* s5n.image: the image reference for one app (or for s5n itself), resolved from the
-       chart's variants.yaml. A value chooses a variant by name and may pin a tag or a digest
-       inside that variant's repository, never a repository, so a release cannot be pointed
-       at an image the chart has not seen.
+{{- /* s5n.image: the image reference for one app (or for s5n and s5n-prep themselves),
+       resolved from the chart's variants.yaml. A value chooses a variant by name and may pin
+       a tag or a digest inside that variant's repository, never a repository, so a release
+       cannot be pointed at an image the chart has not seen.
 
          include "s5n.image" (dict "root" $ "app" "sonarr" "path" "apps.sonarr.image" "image" $cfg.image)
 
@@ -491,6 +491,13 @@ fsGroupChangePolicy: OnRootMismatch
 runAsNonRoot: true
 seccompProfile:
   type: RuntimeDefault
+{{- /* The runtime's default AppArmor profile, only where the host enforces AppArmor:
+       kubelet refuses any profile on a host without it (pkg/security/apparmor/validate.go:78
+       at v1.37.0), and an unconfined pod is taken by a host's path-attached profile. */}}
+{{- if .Values.global.appArmor }}
+appArmorProfile:
+  type: RuntimeDefault
+{{- end }}
 {{- end -}}
 
 {{- /* s5n.readinessPath: the path an app's readinessProbe asks for, or "" for a TCP connect
@@ -601,3 +608,41 @@ seccompProfile:
 {{- range .Values.networkPolicy.apiServerCIDRs }}{{ $api = append $api . }}{{ end }}
 {{- toJson $api -}}
 {{- end -}}
+
+{{- /* s5n.seed is an app's config init container: `s5n seed <app>` with the chart's settings
+       as one JSON object (internal/seeders). Settings are inline, so a changed setting is a
+       changed pod spec and the app rolls. A secret is a setting naming a file under
+       /etc/s5n/keys, and the keys volume is mounted exactly when one does.
+       dict: root, inst (the instance), app (the seeder's name), settings, and optional roots
+       (name: path, a mount besides /config a file lives under; each also needs its mount in
+       mounts) and mounts (extra volumeMounts). */}}
+{{- define "s5n.seed" -}}
+{{- $keys := false }}
+{{- range $k, $v := .settings }}
+{{- if and (kindIs "string" $v) (hasPrefix "/etc/s5n/keys/" $v) }}{{ $keys = true }}{{ end }}
+{{- end }}
+- name: seed
+  image: {{ include "s5n.image" (dict "root" .root "app" "s5n-prep" "path" "prep.image" "image" .root.Values.prep.image) }}
+  imagePullPolicy: IfNotPresent
+  args:
+    - seed
+    - {{ .app }}
+    - {{ printf "--settings=%s" (toJson .settings) | quote }}
+    {{- range $name, $path := .roots }}
+    - {{ printf "--root=%s=%s" $name $path | quote }}
+    {{- end }}
+  securityContext:
+    {{- include "s5n.containerSecurity" .root | nindent 4 }}
+  volumeMounts:
+    - name: config
+      mountPath: /config
+      subPath: {{ .inst.name }}
+    {{- if $keys }}
+    - name: keys
+      mountPath: /etc/s5n/keys
+      readOnly: true
+    {{- end }}
+    {{- with .mounts }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

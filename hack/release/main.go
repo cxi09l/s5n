@@ -20,12 +20,13 @@
 //	release notes PREV NEW      the s5n-v* release body between two refs
 //	release notes --all REF     every app image and platform pin a ref ships
 //	release images BASE HEAD    whether a pull request only bumps those files
-//	release floors              check the chart's min-box and upgrade-from
+//	release floors              check the chart's min-box and upgrade-from and box's install floor
 //	release bump                raise every pin in variants.yaml one patch, for the chart job
 //
 // images is what a pull request into main runs when it may be an image bump (see
 // docs/box.md, "Automatic chart releases"); floors is what a cut and every pull request
-// run against the chart's two stated floors (docs/box.md, "A minimum box version").
+// run against the chart's two stated floors and box's install floor (docs/box.md, "A
+// minimum box version", "An install floor").
 package main
 
 import (
@@ -60,6 +61,8 @@ func main() {
 			usage()
 		}
 		err = floorsCmd()
+	case "prep-tag":
+		err = prepTagCmd()
 	default:
 		usage()
 	}

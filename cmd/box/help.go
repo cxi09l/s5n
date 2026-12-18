@@ -286,7 +286,7 @@ var (
 			{"box status", "print the box's state"},
 			{"box status; echo $?", "read the answer too: 0 healthy, 1 a problem listed, 2 nothing could be read"},
 		},
-		docs: "/guides/updates/#status-and-notices",
+		docs: "/guides/updates/#status",
 	}
 
 	logsHelp = helpPage{
@@ -303,7 +303,7 @@ var (
 			{"box logs sonarr -f", "follow it until Ctrl-C or the app stops"},
 			{"box logs sonarr --previous", "print the run before its last restart"},
 		},
-		docs: "/guides/updates/#status-and-notices",
+		docs: "/guides/updates/#logs",
 	}
 
 	rollbackHelp = helpPage{
@@ -319,7 +319,7 @@ var (
 			{"box rollback radarr", "put Radarr back, held until a release ships a new image"},
 			{"box rollback radarr --pin", "put Radarr back, pinned in your values"},
 		},
-		docs: "/guides/updates/#a-way-back",
+		docs: "/guides/updates/#rollbacks",
 	}
 
 	pinHelp = helpPage{
@@ -494,7 +494,7 @@ var (
 	migrateApplyHelp = helpPage{
 		summary: "Set up a box from a snapshot, or adopt the snapshot into this one.",
 		usage:   []string{"sudo box migrate apply [<snapshot>] [flags]"},
-		args:    []helpRow{{"<snapshot>", "the snapshot to apply (default: the newest in " + bundle.Dir + "/)"}},
+		args:    []helpRow{{"<snapshot>", "the snapshot file or unpacked directory to apply (default: the newest in " + bundle.Dir + "/)"}},
 		groups: []helpGroup{
 			{"Answers", []string{"domain", "login", "password-file", "config-path", "box-namespace"}},
 			{"Options", []string{"details", "yes", "plain", "trust-network-policy"}},
@@ -503,6 +503,7 @@ var (
 		examples: []helpRow{
 			{"sudo box migrate apply", "set up from the newest snapshot"},
 			{"sudo box migrate apply ./migrate-final.tar.gz", "set up from a snapshot carried from another host"},
+			{"sudo box migrate apply ./migrate-final/", "set up from an unpacked snapshot whose plan you edited"},
 		},
 		docs: "/guides/migrate/",
 	}

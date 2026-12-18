@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/bootstrap"
@@ -33,6 +38,8 @@ type updateFlags struct {
 	rollbackBox *bool
 	// releaseBase is the e2e's k0s fixture server, a dev switch and not a flag.
 	releaseBase string
+	// boxReleases is the e2e's box release page, a dev switch and not a flag.
+	boxReleases string
 }
 
 func addUpdateFlags(fs *flag.FlagSet) *updateFlags {
@@ -72,8 +79,31 @@ func (o *updateFlags) stepOptions(kc string, out say.Reporter, resolver setup.Re
 
 // runOptions keeps stepOptions: plain options would install default claims, no
 // listener, and the image a rollback avoided.
-func (o *updateFlags) runOptions(step release.Options) update.Options {
-	return update.Options{Apply: step, Check: *o.check, Retry: *o.retry}
+func (o *updateFlags) runOptions(step release.Options, grantAnswerChanged bool) update.Options {
+	return update.Options{
+		Apply:              step,
+		Check:              *o.check,
+		Retry:              *o.retry,
+		GrantAnswerChanged: grantAnswerChanged,
+	}
+}
+
+// updateSeedbox loads the grant and values and splices the host's AppArmor answer
+// when it differs. A check writes nothing and reports no change, leaving the
+// re-apply to the next real run.
+func updateSeedbox(grantPath, valuesPath string, pathsInNode, check bool) (*seedbox.Seedbox, bool, error) {
+	sb, err := seedbox.Load(grantPath, valuesPath)
+	if err != nil {
+		return nil, false, err
+	}
+	answer := hostAppArmorAnswer(pathsInNode)
+	if grantAppArmor(sb) == answer || check {
+		return sb, false, nil
+	}
+	if err := sb.SetGrant("global.appArmor", answer); err != nil {
+		return nil, false, fmt.Errorf("write the AppArmor answer to %s: %w", grantPath, err)
+	}
+	return sb, true, nil
 }
 
 // selfUpdateOptions is the version, release page, package and hold.
@@ -186,6 +216,7 @@ func runUpdate(ctx context.Context, args []string) {
 	}
 	o.pathsInNode = pathsInNode
 	o.releaseBase = k0sReleaseBase
+	o.boxReleases = boxReleases
 	if *o.valuesPath == "" {
 		// No values file is said before replacing box or opening the cluster.
 		fatal(errors.New("no values file: pass --values"), 2)
@@ -203,6 +234,18 @@ func runUpdate(ctx context.Context, args []string) {
 	defer out.Close()
 	// The confirms below are the update's, not the setup questions'.
 	setPhase(out, "update")
+	// Below the install floor, older published boxes step the release over it
+	// before this binary reads the old install's files or replaces box.
+	handled, err := floorStones(ctx, o, out, yes, plain, func(kc, namespace string) stoneMachine {
+		return newStoneMachine(o, out, kc, namespace)
+	})
+	if err != nil {
+		out.Error(err)
+		os.Exit(exitStatus(err))
+	}
+	if handled {
+		return
+	}
 	// Every update reads root's config: it says whether to take a new box, and a
 	// parse failure refuses by line rather than silently stopping updates.
 	conf, _, err := hostconf.Load(hostconf.Path(*o.record))
@@ -233,7 +276,7 @@ func runUpdate(ctx context.Context, args []string) {
 		// A timer never rolls back the box; --rollback-box is root's hand.
 		if err := t.run(ctx); err != nil {
 			out.Error(err)
-			os.Exit(1)
+			os.Exit(exitStatus(err))
 		}
 		return
 	}
@@ -253,8 +296,18 @@ func runUpdate(ctx context.Context, args []string) {
 			os.Exit(1)
 		}
 		out.Error(err)
-		os.Exit(1)
+		os.Exit(exitStatus(err))
 	}
+}
+
+// exitStatus is the code a failed update exits with: a stepping stone's own
+// status when one failed, else 1.
+func exitStatus(err error) int {
+	var exit selfupdate.StoneExit
+	if errors.As(err, &exit) && exit.Code > 0 {
+		return exit.Code
+	}
+	return 1
 }
 
 // updateCharts is the chart half: plan, steps, applies. It returns failures
@@ -269,11 +322,18 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		return err
 	}
 
-	// The grant gives the notices the namespace and the box's name.
-	sb, err := seedbox.Load(*o.grantPath, *o.valuesPath)
+	// The cluster record and the host's AppArmor answer are read before the
+	// plan: the plan and every step's apply must see the modified grant.
+	rec, err := bootstrap.FilesystemRecords{Path: *o.record}.Load()
+	if err != nil {
+		return fmt.Errorf("read cluster record: %w", err)
+	}
+	sb, answerChanged, err := updateSeedbox(*o.grantPath, *o.valuesPath, o.pathsInNode, *o.check)
 	if err != nil {
 		return err
 	}
+	warnExternalAppArmorRecord(rec, o.pathsInNode, out)
+	// The grant gives the notices the namespace and the box's name.
 	namespace, err := sb.Namespace()
 	if err != nil {
 		return err
@@ -305,6 +365,8 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		record:      *o.record,
 		kubeconfig:  *o.kubeconfig,
 		releaseBase: o.releaseBase,
+		grantPath:   *o.grantPath,
+		valuesPath:  *o.valuesPath,
 		out:         out,
 		idle:        true,
 		turnOn: &guardTurnOn{
@@ -397,7 +459,7 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		BoxVersion: version,
 		Say:        out,
 	}
-	res, err := up.Run(ctx, o.runOptions(stepOpts))
+	res, err := up.Run(ctx, o.runOptions(stepOpts, answerChanged))
 	if err != nil {
 		if errors.Is(err, release.ErrCancelled) {
 			return err
@@ -439,6 +501,270 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 		}
 	}
 	return nil
+}
+
+// stoneMachine is the stepping-stone half of update: what release is installed,
+// what charts are published, and how one stone is fetched and run. The fields
+// are functions so tests watch the flow without a cluster or a release.
+type stoneMachine struct {
+	Floor     string
+	History   []update.FloorRaise
+	Installed func(context.Context) (string, bool, error)
+	Releases  func(context.Context, string) ([]release.Published, error)
+	Run       func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error
+}
+
+// floorRecords is the floor-stable read of the cluster record: only its
+// kubeconfig line, ignoring every other key. That line's shape never changes
+// across an install-floor raise, so a raised floor may delete bootstrap's strict
+// parser without breaking stones.
+type floorRecords struct{ path string }
+
+const floorKubeconfigKey = "kubeconfig"
+
+func (r floorRecords) RecordedKubeconfig() (string, bool, error) {
+	data, err := os.ReadFile(r.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimRight(raw, "\r")
+		if line == "" || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(trimmed, ":")
+		if !ok || strings.TrimSpace(key) != floorKubeconfigKey {
+			continue
+		}
+		return floorUnquote(strings.TrimSpace(val)), true, nil
+	}
+	return "", true, nil
+}
+
+func floorUnquote(s string) string {
+	if len(s) >= 2 {
+		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			return s[1 : len(s)-1]
+		}
+	}
+	return s
+}
+
+// floorKubeconfig resolves the kubeconfig for the stone pass through
+// floorRecords. The record's kubeconfig-line shape is floor-stable: it never
+// changes across an install-floor raise.
+func floorKubeconfig(flag, record string) (string, error) {
+	return release.ResolveKubeconfig(flag, os.Getenv("KUBECONFIG"), floorRecords{path: record})
+}
+
+// floorNamespace reads only the grant's top-level namespace key, ignoring every
+// other key. That key's shape is floor-stable: it never changes across an
+// install-floor raise, and seedbox.Namespace reads the same key.
+func floorNamespace(grantPath string) (string, error) {
+	if grantPath == "" {
+		return "", errors.New("no grant path: a seedbox cannot exist without a grant")
+	}
+	data, err := os.ReadFile(grantPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("seedbox grant %s does not exist. Run `sudo box configure`", grantPath)
+		}
+		return "", fmt.Errorf("read %s: %w", grantPath, err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return "", fmt.Errorf("%s: %w", grantPath, err)
+	}
+	ns, _ := doc["namespace"].(string)
+	if strings.TrimSpace(ns) == "" {
+		return "", fmt.Errorf("%s: namespace is missing or is not a valid name", grantPath)
+	}
+	return ns, nil
+}
+
+// floorStones is the stone pass at the top of update. It reads only the two
+// floor-stable values before building the machine: the record's kubeconfig and
+// the grant's namespace. Nothing from hostconf or the strict grant parser is
+// read before the stones run.
+//
+// A box whose install cannot be read here (no record, no grant, a cluster that
+// does not answer) has nothing this pass can step: it says so and steps aside,
+// so box can still replace itself, and the chart half refuses as it always has.
+// Once the installed release is known, every failure stops the run.
+func floorStones(ctx context.Context, o *updateFlags, out say.Reporter, yes, plain bool, machine func(kc, namespace string) stoneMachine) (bool, error) {
+	if *o.rollbackBox {
+		// --rollback-box reverts box only; the chart stays where it is.
+		return false, nil
+	}
+	skip := func(err error) (bool, error) {
+		out.Warn("not checking the install floor: " + err.Error())
+		return false, nil
+	}
+	kc, err := floorKubeconfig(*o.kubeconfig, *o.record)
+	if err != nil {
+		return skip(err)
+	}
+	namespace, err := floorNamespace(*o.grantPath)
+	if err != nil {
+		return skip(err)
+	}
+	m := machine(kc, namespace)
+	version, exists, err := m.Installed(ctx)
+	if err != nil {
+		return skip(err)
+	}
+	// stepOver's first read is this one; later reads follow each stone.
+	read, first := m.Installed, true
+	m.Installed = func(ctx context.Context) (string, bool, error) {
+		if first {
+			first = false
+			return version, exists, nil
+		}
+		return read(ctx)
+	}
+	return m.stepOver(ctx, out, o, yes, plain)
+}
+
+// newStoneMachine builds the stepping-stone pass from the floor-stable reads.
+func newStoneMachine(o *updateFlags, out say.Reporter, kc, namespace string) stoneMachine {
+	charts := updateChartSource(out)
+	repo := o.chart.ref().Repo
+	return stoneMachine{
+		Floor:   update.InstallFloor,
+		History: update.FloorHistory,
+		Installed: func(ctx context.Context) (string, bool, error) {
+			h, err := updateHelm(kc, namespace)
+			if err != nil {
+				return "", false, err
+			}
+			state, err := h.State(ctx)
+			if err != nil {
+				return "", false, err
+			}
+			return state.ChartVersion, state.Exists, nil
+		},
+		Releases: func(ctx context.Context, installed string) ([]release.Published, error) {
+			return charts.Releases(ctx, release.ChartRef{Repo: repo}, installed)
+		},
+		Run: func(ctx context.Context, stoneVersion string, args []string, in io.Reader, stdout, stderr io.Writer) error {
+			return selfupdate.RunStone(ctx, o.selfUpdateOptions(o.boxReleases), stoneVersion, args, in, stdout, stderr)
+		},
+	}
+}
+
+func (m stoneMachine) floor() string {
+	if m.Floor != "" {
+		return m.Floor
+	}
+	return update.InstallFloor
+}
+
+func (m stoneMachine) history() []update.FloorRaise {
+	if m.History != nil {
+		return m.History
+	}
+	return update.FloorHistory
+}
+
+// sayStone prints the two plain lines box prints before running a stone.
+func sayStone(out say.Reporter, step update.StoneStep, floor string) {
+	out.Line(fmt.Sprintf("release %s is below the install floor %s", step.Installed, floor))
+	out.Line(fmt.Sprintf("updating to %s with box %s", step.Reach, step.Stone))
+}
+
+// stoneArgs is the stone's own update command. It takes the held box, the
+// reach it may install, the run's non-default file and chart flags, and the
+// unattended answers; every flag existed at box-v0.6.0, the oldest stone.
+func stoneArgs(o *updateFlags, yes, plain bool, step update.StoneStep) []string {
+	args := []string{updateCmd, "--hold-box", "--chart-version", step.Reach}
+	defaultValues := ""
+	if home, err := os.UserHomeDir(); err == nil {
+		defaultValues = seedbox.ValuesPath(home)
+	}
+	if *o.valuesPath != defaultValues {
+		args = append(args, "--values", *o.valuesPath)
+	}
+	if *o.grantPath != seedbox.GrantPath("root") {
+		args = append(args, "--grant", *o.grantPath)
+	}
+	if *o.kubeconfig != "" {
+		args = append(args, "--kubeconfig", *o.kubeconfig)
+	}
+	if *o.record != bootstrap.RecordPath {
+		args = append(args, "--record", *o.record)
+	}
+	if *o.chart.repo != release.DefaultChartRepo {
+		args = append(args, "--chart-repo", *o.chart.repo)
+	}
+	if yes {
+		args = append(args, "--yes")
+	}
+	if plain {
+		args = append(args, "--plain")
+	}
+	return args
+}
+
+// stepOver runs the stepping stones an install below floor needs, re-reading
+// the installed release after each. --check prints the stones and runs none,
+// returning true so the run stops before reading the old install.
+func (m stoneMachine) stepOver(ctx context.Context, out say.Reporter, o *updateFlags, yes, plain bool) (bool, error) {
+	floor := m.floor()
+	ran := map[string]bool{}
+	for {
+		installed, exists, err := m.Installed(ctx)
+		if err != nil {
+			return false, err
+		}
+		if !exists {
+			return false, nil
+		}
+		below, err := update.BelowFloor(installed, floor)
+		if err != nil {
+			return false, err
+		}
+		if !below {
+			return false, nil
+		}
+		releases, err := m.Releases(ctx, installed)
+		if err != nil {
+			return false, err
+		}
+		if *o.check {
+			steps, err := update.PlanStones(installed, floor, m.history(), releases)
+			if err != nil {
+				return false, err
+			}
+			for _, step := range steps {
+				sayStone(out, step, floor)
+			}
+			return true, nil
+		}
+		step, err := update.NextStone(installed, floor, m.history(), releases)
+		if err != nil {
+			return false, err
+		}
+		if step == nil {
+			return false, fmt.Errorf("no stepping stone takes release %s over the install floor %s. This is a bug in box; please report it", installed, floor)
+		}
+		if ran[step.Stone] {
+			return false, fmt.Errorf("box %s left the release at %s, below the install floor %s",
+				step.Stone, step.Installed, floor)
+		}
+		ran[step.Stone] = true
+		sayStone(out, *step, floor)
+		if err := m.Run(ctx, step.Stone, stoneArgs(o, yes, plain, *step), os.Stdin, os.Stdout, os.Stderr); err != nil {
+			return false, err
+		}
+		out.Line(fmt.Sprintf("updated to %s with box %s", step.Reach, step.Stone))
+	}
 }
 
 // stoppedID is the one condition a step that did not pass leaves open.

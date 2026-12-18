@@ -208,6 +208,14 @@ func cutover(ctx context.Context, o cutoverOptions, out say.Reporter, seams cuto
 	if err != nil {
 		return err
 	}
+	// Carry the earlier read's answers before any refusal can keep this read, so
+	// the kept survey does not lose what was already answered.
+	var carried []apply.KeptAnswer
+	if prior != nil {
+		settled, c := apply.CarryAnswers(read.plan, read.settled, prior.plan)
+		read.settled = settled
+		carried = c
+	}
 	running, err := seams.proof(ctx, o, read)
 	if err != nil {
 		return err
@@ -235,12 +243,7 @@ func cutover(ctx context.Context, o cutoverOptions, out say.Reporter, seams cuto
 	if err := checkPriorRead(prior, &read, o, out, func() (string, error) { return keepSurvey(&read, o, out) }); err != nil {
 		return err
 	}
-	// Carry the earlier read's answers and never ask again (rule 10).
-	if prior != nil {
-		settled, carried := apply.CarryAnswers(read.plan, read.settled, prior.plan)
-		read.settled = settled
-		showCarried(out, carried)
-	}
+	showCarried(out, carried)
 	// Ask what is left; an unattended run says how many it took.
 	if err := askDefaults(&read, out, o.discoverOptions); err != nil {
 		return err

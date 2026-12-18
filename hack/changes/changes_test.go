@@ -83,6 +83,8 @@ const testCatalog = `apps:
     description: films
   rtorrent:
     description: a torrent client
+  sabnzbd:
+    description: usenet
   sonarr:
     description: tv
 `
@@ -178,8 +180,8 @@ func fakeFiles(files map[string]string) selector {
 }
 
 // TestTheSelectionRule is the case table for the allowlist itself: a path selects the
-// apps it belongs to, one on no rule selects everything, and documentation selects
-// nothing.
+// apps it belongs to, one on no rule or a Go test selects nothing or everything as the
+// rule says, and documentation selects nothing.
 func TestTheSelectionRule(t *testing.T) {
 	files := map[string]string{
 		"base:charts/s5n/catalog.yaml": testCatalog,
@@ -193,21 +195,21 @@ func TestTheSelectionRule(t *testing.T) {
 	}{
 		{"an app's e2e file", "hack/e2e/apps/sonarr.sh", []string{"sonarr"}, false},
 		{"an app's wiring step", "internal/wiring/bazarr.go", []string{"bazarr"}, false},
-		{"an app's wiring test", "internal/wiring/bazarr_test.go", []string{"bazarr"}, false},
+		{"an app's wiring test", "internal/wiring/bazarr_test.go", nil, false},
 		{"an app's client", "internal/apps/sonarr.go", []string{"sonarr"}, false},
-		{"an app's client test", "internal/apps/sonarr_test.go", []string{"sonarr"}, false},
+		{"an app's client test", "internal/apps/sonarr_test.go", nil, false},
 		{"the shared client code", "internal/apps/http.go", nil, true},
-		{"a shared client test", "internal/apps/clients_test.go", nil, true},
-		{"a test named for no app", "internal/wiring/_test.go", nil, true},
+		{"a shared client test", "internal/apps/clients_test.go", nil, false},
+		{"a test named for no app", "internal/wiring/_test.go", nil, false},
 		{"the chart's validation", "hack/validate-chart.sh", nil, false},
 		{"an app's migration", "internal/migrate/deluge/rewrite.go", []string{"deluge"}, false},
 		{"a renamed migration directory", "internal/migrate/qbit/read.go", []string{"qbittorrent"}, false},
 		{"a shared migration", "internal/migrate/arr/arr.go", []string{"lidarr", "prowlarr", "radarr", "sonarr"}, false},
 		{"a config seeder", "internal/bazconf/conf.go", []string{"bazarr"}, false},
 		{"the rpc filter's package", "internal/rpcfilter/policy.go", []string{"flood", "rtorrent"}, false},
-		{"the rpc filter's own test", "internal/rpcfilter/filter_test.go", []string{"flood", "rtorrent"}, false},
-		{"the rpc filter's command", "cmd/s5n/rpc_filter.go", []string{"flood", "rtorrent"}, false},
-		{"the rpc filter's command test", "cmd/s5n/rpc_filter_test.go", []string{"flood", "rtorrent"}, false},
+		{"the rpc filter's own test", "internal/rpcfilter/filter_test.go", nil, false},
+		{"the rpc filter's command", "internal/prep/rpc_filter.go", []string{"flood", "rtorrent"}, false},
+		{"the rpc filter's command test", "internal/prep/rpc_filter_test.go", nil, false},
 		{"the wiring Job itself", "internal/wiring/wiring.go", nil, true},
 		{"the one pod spec", "charts/s5n/templates/workloads.yaml", nil, true},
 		{"the platform", "internal/platform/envoy.go", nil, true},
@@ -235,6 +237,82 @@ func TestTheSelectionRule(t *testing.T) {
 	}
 }
 
+// TestGoTestsAndNonTestWorkflowsSelectNoE2E: a Go test selects no e2e and runs go and
+// lint; a workflow outside test.yaml selects no e2e and runs lint; test.yaml and
+// testdata/ keep their rules.
+func TestGoTestsAndNonTestWorkflowsSelectNoE2E(t *testing.T) {
+	files := map[string]string{
+		"base:charts/s5n/catalog.yaml": testCatalog,
+		"head:charts/s5n/catalog.yaml": testCatalog,
+	}
+	for _, tc := range []struct {
+		name     string
+		changed  []change
+		run      bool
+		all      bool
+		apps     []string
+		jobs     string
+		reasonIn []string
+	}{{
+		name:     "a platform test alone",
+		changed:  []change{{status: 'M', path: "internal/platform/platform_test.go"}},
+		jobs:     goJobsLine,
+		reasonIn: []string{"internal/platform/platform_test.go -> a Go test: the go job"},
+	}, {
+		name:     "an app's own test alone",
+		changed:  []change{{status: 'M', path: "internal/apps/sabnzbd_test.go"}},
+		jobs:     goJobsLine,
+		reasonIn: []string{"internal/apps/sabnzbd_test.go -> a Go test: the go job"},
+	}, {
+		name: "an app's code and an unrelated platform test",
+		changed: []change{
+			{status: 'M', path: "internal/apps/sonarr.go"},
+			{status: 'M', path: "internal/platform/platform_test.go"},
+		},
+		run:  true,
+		apps: []string{"sonarr"},
+		jobs: allJobsLine,
+	}, {
+		name:     "a workflow outside test.yaml",
+		changed:  []change{{status: 'M', path: ".github/workflows/ci.yaml"}},
+		jobs:     lintJobsLine,
+		reasonIn: []string{".github/workflows/ci.yaml -> a workflow: the lint job"},
+	}, {
+		name:    "test.yaml defines the e2e",
+		changed: []change{{status: 'M', path: ".github/workflows/test.yaml"}},
+		run:     true,
+		all:     true,
+		jobs:    allJobsLine,
+	}, {
+		name:    "a testdata file stays on its rule",
+		changed: []change{{status: 'M', path: "internal/platform/testdata/x.yaml"}},
+		run:     true,
+		all:     true,
+		jobs:    allJobsLine,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := fakeFiles(files).decide(tc.changed, "base", "head")
+			if v.Run != tc.run {
+				t.Fatalf("Run=%t, want %t (%s)", v.Run, tc.run, v.Reason)
+			}
+			if v.All != tc.all {
+				t.Errorf("All=%t, want %t (%s)", v.All, tc.all, v.Reason)
+			}
+			if got := strings.Join(v.Apps, " "); got != strings.Join(tc.apps, " ") {
+				t.Errorf("selected apps %q, want %q", got, strings.Join(tc.apps, " "))
+			}
+			if got := jobsLine(v.Jobs); got != tc.jobs {
+				t.Errorf("jobs are\n%swant\n%s", got, tc.jobs)
+			}
+			for _, line := range tc.reasonIn {
+				if !strings.Contains(v.Reason, line) {
+					t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
+				}
+			}
+		})
+	}
+}
+
 // TestTheAPIRuleSelectsTheFreshScenario: the dashboard API's own paths run the one e2e
 // that signs in and reads it -- e2e-box's fresh -- with no app cell and no other scenario.
 // An app's path beside one is the union, a shared path is everything, and a file beside
@@ -251,28 +329,29 @@ func TestTheAPIRuleSelectsTheFreshScenario(t *testing.T) {
 		scenario []string
 		all      bool
 		cells    bool
+		skip     bool
 	}{
-		{"the API's package", []change{{status: 'M', path: "internal/boxapi/server.go"}}, nil, []string{"fresh"}, false, false},
-		{"the API's command", []change{{status: 'M', path: "cmd/s5n/api.go"}}, nil, []string{"fresh"}, false, false},
-		{"the API's command test", []change{{status: 'M', path: "cmd/s5n/api_test.go"}}, nil, []string{"fresh"}, false, false},
-		{"the contract", []change{{status: 'M', path: "contract/box-api-v1.schema.json"}}, nil, []string{"fresh"}, false, false},
-		{"a second contract version", []change{{status: 'A', path: "contract/box-api-v2.schema.json"}}, nil, []string{"fresh"}, false, false},
-		{"the dashboard template", []change{{status: 'M', path: "charts/s5n/templates/dashboard.yaml"}}, nil, []string{"fresh"}, false, false},
-		{"the dashboard's values", []change{{status: 'M', path: "charts/s5n/ci/dashboard-values.yaml"}}, nil, []string{"fresh"}, false, false},
+		{"the API's package", []change{{status: 'M', path: "internal/boxapi/server.go"}}, nil, []string{"fresh"}, false, false, false},
+		{"the API's command", []change{{status: 'M', path: "cmd/s5n/api.go"}}, nil, []string{"fresh"}, false, false, false},
+		{"the API's command test", []change{{status: 'M', path: "cmd/s5n/api_test.go"}}, nil, nil, false, false, true},
+		{"the contract", []change{{status: 'M', path: "contract/box-api-v1.schema.json"}}, nil, []string{"fresh"}, false, false, false},
+		{"a second contract version", []change{{status: 'A', path: "contract/box-api-v2.schema.json"}}, nil, []string{"fresh"}, false, false, false},
+		{"the dashboard template", []change{{status: 'M', path: "charts/s5n/templates/dashboard.yaml"}}, nil, []string{"fresh"}, false, false, false},
+		{"the dashboard's values", []change{{status: 'M', path: "charts/s5n/ci/dashboard-values.yaml"}}, nil, []string{"fresh"}, false, false, false},
 		{"the API beside its documentation", []change{
 			{status: 'M', path: "internal/boxapi/hub.go"},
 			{status: 'M', path: "docs/box.md"},
-		}, nil, []string{"fresh"}, false, false},
+		}, nil, []string{"fresh"}, false, false, false},
 		{"the API beside an app's wiring step", []change{
 			{status: 'M', path: "cmd/s5n/api.go"},
 			{status: 'M', path: "internal/wiring/sonarr.go"},
-		}, []string{"sonarr"}, []string{"fresh"}, false, true},
+		}, []string{"sonarr"}, []string{"fresh"}, false, true, false},
 		{"the API beside a shared path", []change{
 			{status: 'M', path: "cmd/s5n/api.go"},
 			{status: 'M', path: "cmd/s5n/main.go"},
-		}, nil, nil, true, true},
-		{"a file beside the API's command the rule does not name", []change{{status: 'M', path: "cmd/s5n/api_stream.go"}}, nil, nil, true, true},
-		{"a contract that is not the API's", []change{{status: 'M', path: "contract/other.schema.json"}}, nil, nil, true, true},
+		}, nil, nil, true, true, false},
+		{"a file beside the API's command the rule does not name", []change{{status: 'M', path: "cmd/s5n/api_stream.go"}}, nil, nil, true, true, false},
+		{"a contract that is not the API's", []change{{status: 'M', path: "contract/other.schema.json"}}, nil, nil, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := fakeFiles(files).decide(tc.changed, "base", "head")
@@ -285,8 +364,8 @@ func TestTheAPIRuleSelectsTheFreshScenario(t *testing.T) {
 			if got := strings.Join(v.Scenarios, " "); got != strings.Join(tc.scenario, " ") {
 				t.Errorf("selected scenarios %q, want %q", got, strings.Join(tc.scenario, " "))
 			}
-			if !v.Run {
-				t.Errorf("the e2e is skipped")
+			if v.Run == tc.skip {
+				t.Errorf("Run=%t, want %t", v.Run, !tc.skip)
 			}
 			if v.Cells != tc.cells {
 				t.Errorf("Cells=%t, want %t", v.Cells, tc.cells)
@@ -294,6 +373,9 @@ func TestTheAPIRuleSelectsTheFreshScenario(t *testing.T) {
 			// Every API path says why in the log, and an unnamed one says that.
 			if tc.scenario != nil && !strings.Contains(v.Reason, "-> the dashboard API: fresh") {
 				t.Errorf("the log does not name the API rule:\n%s", v.Reason)
+			}
+			if tc.skip && !strings.Contains(v.Reason, "a Go test: the go job") {
+				t.Errorf("the log does not say the API test is a Go test:\n%s", v.Reason)
 			}
 			if tc.all && !strings.Contains(v.Reason, "selection: every app") {
 				t.Errorf("the log does not say the selection is every app:\n%s", v.Reason)
@@ -609,7 +691,7 @@ func TestTheRPCFilterSelectsItsTwoApps(t *testing.T) {
 	}
 
 	gitIn(t, dir, "checkout", "-q", "-b", "the-filter-command", seed)
-	writeFile(t, dir, "cmd/s5n/rpc_filter.go", "package main\n")
+	writeFile(t, dir, "internal/prep/rpc_filter.go", "package prep\n")
 	commitAll(t, dir, "s5n: the filter command")
 	if v, err := r.pr(seed, headOf(t, dir)); err != nil || !v.Run || v.All || strings.Join(v.Apps, " ") != "flood rtorrent" {
 		t.Fatalf("a pull request of the filter command = %+v, %v; want flood and rtorrent", v, err)
@@ -765,6 +847,16 @@ func TestABumpScopesItsOwnDiff(t *testing.T) {
 			platformFile: platformFixture("v1.37.3+k0s.0"),
 		},
 		want: "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:    "a platform key added",
+		changed: []change{{status: 'M', path: platformFile}},
+		head:    map[string]string{platformFile: platformFixture("v1.37.3+k0s.0") + "envoyGateway: 1.5.0\n"},
+		want:    "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:    "a platform key removed",
+		changed: []change{{status: 'M', path: platformFile}},
+		head:    map[string]string{platformFile: "k0s: v1.37.3+k0s.0\n"},
+		want:    "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
 	}, {
 		// The e2e is everything -- go.mod is not a bump file -- and the cheap jobs are
 		// what the two paths can reach: no script moved, so shellcheck does not run.
@@ -1237,7 +1329,10 @@ func TestADependencyUpdateRunsNoE2EOnDevelop(t *testing.T) {
 	}, {
 		name:   "a pin and a new step in the same workflow",
 		writes: map[string]string{".github/workflows/docs.yaml": newStep},
-		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+		want:   "e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n" + lintJobsLine,
+		reasonIn: []string{
+			".github/workflows/docs.yaml -> a workflow: the lint job",
+		},
 	}, {
 		name:     "a pin beside a Go module bump",
 		writes:   map[string]string{"go.mod": goModBumped, ".github/workflows/docs.yaml": pinned},
@@ -1284,7 +1379,11 @@ func TestADependencyUpdateRunsNoE2EOnDevelop(t *testing.T) {
 		push: true,
 		writes: map[string]string{"go.mod": goModBumped,
 			".github/workflows/docs.yaml": newStep},
-		want: "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+		want: "e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n" + goJobsLine,
+		reasonIn: []string{
+			"go.mod -> a dependency update",
+			".github/workflows/docs.yaml -> a workflow: the lint job",
+		},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			gitIn(t, dir, "checkout", "-q", "-B", "a-dependency-update", start)
@@ -1313,6 +1412,116 @@ func TestADependencyUpdateRunsNoE2EOnDevelop(t *testing.T) {
 				if !strings.Contains(v.Reason, line) {
 					t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
 				}
+			}
+		})
+	}
+}
+
+// TestAPlatformPinJoinsTheSelectionAndAStructuralEditRunsEveryApp: a pin move in
+// platform.yaml adds the platform scenarios to whatever sits beside it in pr and e2e mode,
+// while anything else on the file -- keys added or removed, an unparseable side, a
+// delete -- runs every app in all three modes.
+func TestAPlatformPinJoinsTheSelectionAndAStructuralEditRunsEveryApp(t *testing.T) {
+	dir, _ := newRepo(t)
+	const ciWorkflow = "name: ci\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo one\n"
+	writeFile(t, dir, ".github/workflows/ci.yaml", ciWorkflow)
+	commitAll(t, dir, "a workflow beside the chart")
+	start := headOf(t, dir)
+	r := repo{root: dir}
+
+	pinned := platformFixture("v1.37.3+k0s.0")
+	nonPinWorkflow := strings.Replace(ciWorkflow, "echo one", "echo two", 1)
+	withoutMetallb := strings.Replace(platformFixture("v1.37.3+k0s.0"),
+		"metallb: 0.16.2   # renovate: datasource=helm depName=metallb\n", "", 1)
+
+	for _, tc := range []struct {
+		name   string
+		push   bool // a push to develop rather than a pull request into it
+		writes map[string]string
+		remove []string
+		want   string // verdictLine: what the changes job prints
+	}{{
+		name:   "e2e: a pin beside an app's e2e file",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, "hack/e2e/apps/sonarr.sh": "values() { :; }\n"},
+		want:   "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+	}, {
+		name:   "e2e: a pin beside an app's image digest",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, variantsFile: variantsFixture("sha256:cc", "sha256:bb")},
+		want:   "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a pin beside a non-pin workflow change",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, ".github/workflows/ci.yaml": nonPinWorkflow},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=false\n" + "go=false\nlint=true\nshellcheck=false\nchart=true\nrehearsal=true\n",
+	}, {
+		name:   "pr: a pin beside an app's e2e file",
+		writes: map[string]string{platformFile: pinned, "hack/e2e/apps/sonarr.sh": "values() { :; }\n"},
+		want:   "e2e=true\napps=sonarr\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+	}, {
+		name:   "e2e: a pin beside a Go test",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, "internal/platform/platform_test.go": "package platform\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=false\n" + goChartJobsLine,
+	}, {
+		name:   "e2e: a new key alone",
+		push:   true,
+		writes: map[string]string{platformFile: pinned + "envoyGateway: 1.5.0\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a key removed alone",
+		push:   true,
+		writes: map[string]string{platformFile: withoutMetallb},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: an unparseable side",
+		push:   true,
+		writes: map[string]string{platformFile: "k0s: [\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a pin alone",
+		push:   true,
+		writes: map[string]string{platformFile: pinned},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=false\n" + chartJobsLine,
+	}, {
+		name:   "e2e: a pin beside a file on no rule",
+		push:   true,
+		writes: map[string]string{platformFile: pinned, "code.go": "package main\n\n// a line\n"},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine,
+	}, {
+		name:   "e2e: platform.yaml deleted",
+		push:   true,
+		remove: []string{platformFile},
+		want:   "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + chartJobsLine,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitIn(t, dir, "checkout", "-q", "-B", "a-platform-change", start)
+			for path, body := range tc.writes {
+				writeFile(t, dir, path, body)
+			}
+			for _, path := range tc.remove {
+				if err := os.Remove(filepath.Join(dir, path)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commitAll(t, dir, "ci(changes): a platform change")
+			head := headOf(t, dir)
+			var v Verdict
+			var err error
+			if tc.push {
+				v, err = r.e2e(start, head)
+			} else {
+				v, err = r.pr(start, head)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := verdictLine(v); got != tc.want {
+				t.Errorf("the verdict is\n%swant\n%s\nreason:\n%s", got, tc.want, v.Reason)
+			}
+			if v.Reason == "" {
+				t.Error("no reason for the log")
 			}
 		})
 	}
@@ -1373,7 +1582,7 @@ func TestTheCheapJobsFollowTheDiff(t *testing.T) {
 		{
 			name:   "a workflow pin and a new step",
 			writes: map[string]string{".github/workflows/docs.yaml": pinned + "      - run: echo hi\n"},
-			want:   allJobsLine,
+			want:   lintJobsLine,
 		},
 		{
 			name:   "go.mod and go.sum",
@@ -1479,5 +1688,250 @@ func TestARenameReadsBothSides(t *testing.T) {
 	}, "base", "head")
 	if got := strings.Join(v.Apps, " "); got != "radarr sonarr" {
 		t.Fatalf("a rename between two apps' files selected %q, want both", got)
+	}
+}
+
+// TestAK0sChangeRunsThePlatformScenarios: a change to hack/e2e-k0s.sh or
+// hack/k0s-sums/** is only read by e2e-k0s and the cheap Go checks, so it selects
+// the platform scenarios and no app cell unless an app is also selected.
+func TestAK0sChangeRunsThePlatformScenarios(t *testing.T) {
+	dir, _ := newRepo(t)
+	const ciWorkflow = "name: ci\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo one\n"
+	writeFile(t, dir, "hack/e2e-k0s.sh", "#!/bin/bash\necho one\n")
+	writeFile(t, dir, "hack/k0s-sums/main.go", "package main\n\nvar one = 1\n")
+	writeFile(t, dir, "hack/k0s-sums/pins.go", "package main\n\nvar pins = 1\n")
+	writeFile(t, dir, "hack/e2e/apps/sonarr.sh", "values() { :; }\n")
+	writeFile(t, dir, ".github/workflows/ci.yaml", ciWorkflow)
+	commitAll(t, dir, "the k0s paths")
+	start := headOf(t, dir)
+	r := repo{root: dir}
+
+	nonPinWorkflow := strings.Replace(ciWorkflow, "echo one", "echo two", 1)
+
+	for _, tc := range []k0sChangeCase{{
+		name:     "e2e: the k0s script alone",
+		writes:   map[string]string{"hack/e2e-k0s.sh": "#!/bin/bash\necho two\n"},
+		platform: true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios"},
+	}, {
+		name:     "e2e: a k0s-sums package alone",
+		writes:   map[string]string{"hack/k0s-sums/main.go": "package main\n\nvar one = 2\n"},
+		platform: true,
+		reasonIn: []string{"hack/k0s-sums/main.go -> the platform scenarios"},
+	}, {
+		name:     "pr: the k0s script alone",
+		pr:       true,
+		writes:   map[string]string{"hack/e2e-k0s.sh": "#!/bin/bash\necho two\n"},
+		platform: true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios"},
+	}, {
+		name: "e2e: the k0s script beside an app's e2e file",
+		writes: map[string]string{
+			"hack/e2e-k0s.sh":         "#!/bin/bash\necho two\n",
+			"hack/e2e/apps/sonarr.sh": "values() { :; }\n# a comment\n",
+		},
+		apps:     []string{"sonarr"},
+		platform: true,
+		cells:    true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios", "hack/e2e/apps/sonarr.sh -> sonarr"},
+	}, {
+		name: "e2e: the k0s script beside a non-pin workflow change",
+		writes: map[string]string{
+			"hack/e2e-k0s.sh":           "#!/bin/bash\necho two\n",
+			".github/workflows/ci.yaml": nonPinWorkflow,
+		},
+		platform: true,
+		reasonIn: []string{"hack/e2e-k0s.sh -> the platform scenarios", ".github/workflows/ci.yaml -> a workflow: the lint job"},
+	}, {
+		name: "e2e: a k0s-sums package beside a path on no rule",
+		writes: map[string]string{
+			"hack/k0s-sums/pins.go": "package main\n\nvar pins = 2\n",
+			"code.go":               "package main\n\n// a line\n",
+		},
+		all:       true,
+		platform:  true,
+		scenarios: nil,
+		cells:     true,
+		reasonIn: []string{
+			"hack/k0s-sums/pins.go -> the platform scenarios",
+			"code.go -> not on the allowlist: every app",
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkK0sChange(t, dir, start, r, tc)
+		})
+	}
+}
+
+// k0sChangeCase is one row of the k0s selection table.
+type k0sChangeCase struct {
+	name      string
+	pr        bool // a pull request rather than a push to develop
+	writes    map[string]string
+	apps      []string
+	all       bool
+	platform  bool
+	scenarios []string
+	cells     bool
+	reasonIn  []string
+}
+
+// checkK0sChange applies one row's writes to the fixture and asserts the verdict.
+func checkK0sChange(t *testing.T, dir, start string, r repo, tc k0sChangeCase) {
+	t.Helper()
+	gitIn(t, dir, "checkout", "-q", "-B", "a-k0s-change", start)
+	for path, body := range tc.writes {
+		writeFile(t, dir, path, body)
+	}
+	commitAll(t, dir, "ci: a k0s change")
+	head := headOf(t, dir)
+	var v Verdict
+	var err error
+	if tc.pr {
+		v, err = r.pr(start, head)
+	} else {
+		v, err = r.e2e(start, head)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Run {
+		t.Errorf("Run=false, want the e2e to run (%s)", v.Reason)
+	}
+	if v.All != tc.all {
+		t.Errorf("All=%t, want %t (%s)", v.All, tc.all, v.Reason)
+	}
+	if got := strings.Join(v.Apps, " "); got != strings.Join(tc.apps, " ") {
+		t.Errorf("selected apps %q, want %q", got, strings.Join(tc.apps, " "))
+	}
+	if v.Platform != tc.platform {
+		t.Errorf("Platform=%t, want %t", v.Platform, tc.platform)
+	}
+	if got := strings.Join(v.Scenarios, " "); got != strings.Join(tc.scenarios, " ") {
+		t.Errorf("selected scenarios %q, want %q", got, strings.Join(tc.scenarios, " "))
+	}
+	if v.Cells != tc.cells {
+		t.Errorf("Cells=%t, want %t", v.Cells, tc.cells)
+	}
+	for _, line := range tc.reasonIn {
+		if !strings.Contains(v.Reason, line) {
+			t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
+		}
+	}
+}
+
+// TestABoxHelpChangeRunsGoAndLintOnly: box's help screens are proven by the go job's
+// TestHelpScreens, and no e2e asserts them. A change whose every side is cmd/box/help.go
+// or a golden under cmd/box/testdata/help/ skips the e2e and runs go and lint; beside any
+// other path, cmd/box's own files included, the diff keeps today's selection.
+func TestABoxHelpChangeRunsGoAndLintOnly(t *testing.T) {
+	dir, _ := newRepo(t)
+	writeFile(t, dir, "cmd/box/help.go", "package main\n")
+	writeFile(t, dir, "cmd/box/testdata/help/box.txt", "usage\n")
+	writeFile(t, dir, "cmd/box/main.go", "package main\n")
+	writeFile(t, dir, "cmd/box/other.txt", "other\n")
+	commitAll(t, dir, "box files")
+	start := headOf(t, dir)
+	r := repo{root: dir}
+
+	const helpOnly = "e2e=false\napps=\nplatform=false\nscenarios=\ncells=false\n" + goJobsLine
+	const everyApp = "e2e=true\napps=\nplatform=true\nscenarios=\ncells=true\n" + allJobsLine
+
+	for _, tc := range []struct {
+		name     string
+		pr       bool
+		writes   map[string]string
+		rename   [2]string
+		want     string
+		reasonIn []string
+	}{
+		{
+			name:     "e2e: help.go alone",
+			writes:   map[string]string{"cmd/box/help.go": "package main\n\n// help\n"},
+			want:     helpOnly,
+			reasonIn: []string{"cmd/box/help.go -> box's help text: the go job", "the e2e is skipped: no e2e runs what changed"},
+		},
+		{
+			name:     "e2e: a help golden alone",
+			writes:   map[string]string{"cmd/box/testdata/help/box.txt": "usage v2\n"},
+			want:     helpOnly,
+			reasonIn: []string{"cmd/box/testdata/help/box.txt -> box's help text: the go job", "the e2e is skipped: no e2e runs what changed"},
+		},
+		{
+			name: "e2e: help.go and a help golden",
+			writes: map[string]string{
+				"cmd/box/help.go":               "package main\n\n// help\n",
+				"cmd/box/testdata/help/box.txt": "usage v2\n",
+			},
+			want: helpOnly,
+			reasonIn: []string{
+				"cmd/box/help.go -> box's help text: the go job",
+				"cmd/box/testdata/help/box.txt -> box's help text: the go job",
+				"the e2e is skipped: no e2e runs what changed",
+			},
+		},
+		{
+			name: "e2e: help.go beside cmd/box/main.go",
+			writes: map[string]string{
+				"cmd/box/help.go": "package main\n\n// help\n",
+				"cmd/box/main.go": "package main\n\n// main\n",
+			},
+			want: everyApp,
+		},
+		{
+			name: "e2e: a help golden beside cmd/box/main.go",
+			writes: map[string]string{
+				"cmd/box/testdata/help/box.txt": "usage v2\n",
+				"cmd/box/main.go":               "package main\n\n// main\n",
+			},
+			want: everyApp,
+		},
+		{
+			name:     "pr: help.go alone",
+			pr:       true,
+			writes:   map[string]string{"cmd/box/help.go": "package main\n\n// help\n"},
+			want:     helpOnly,
+			reasonIn: []string{"cmd/box/help.go -> box's help text: the go job", "the e2e is skipped: no e2e runs what changed"},
+		},
+		{
+			name:   "e2e: a help golden renamed out",
+			rename: [2]string{"cmd/box/testdata/help/box.txt", "cmd/box/other2.txt"},
+			want:   everyApp,
+		},
+		{
+			name:   "e2e: a file renamed into help",
+			rename: [2]string{"cmd/box/other.txt", "cmd/box/testdata/help/new.txt"},
+			want:   everyApp,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitIn(t, dir, "checkout", "-q", "-B", "a-help-change", start)
+			for path, body := range tc.writes {
+				writeFile(t, dir, path, body)
+			}
+			if tc.rename[0] != "" {
+				gitIn(t, dir, "mv", tc.rename[0], tc.rename[1])
+			}
+			commitAll(t, dir, "ci(changes): a box help change")
+			head := headOf(t, dir)
+			var v Verdict
+			var err error
+			if tc.pr {
+				v, err = r.pr(start, head)
+			} else {
+				v, err = r.e2e(start, head)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := verdictLine(v); got != tc.want {
+				t.Errorf("the verdict is\n%swant\n%s\nreason:\n%s", got, tc.want, v.Reason)
+			}
+			for _, line := range tc.reasonIn {
+				if !strings.Contains(v.Reason, line) {
+					t.Errorf("the log does not carry %q:\n%s", line, v.Reason)
+				}
+			}
+		})
 	}
 }

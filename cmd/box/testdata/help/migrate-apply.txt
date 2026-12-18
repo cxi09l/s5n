@@ -5,7 +5,8 @@ Usage:
 
 Arguments:
   <snapshot>
-        the snapshot to apply (default: the newest in /var/lib/s5n/migrate/)
+        the snapshot file or unpacked directory to apply (default: the newest in
+        /var/lib/s5n/migrate/)
 
 Answers:
   --domain <name>
@@ -52,5 +53,8 @@ Examples:
 
   # set up from a snapshot carried from another host
   sudo box migrate apply ./migrate-final.tar.gz
+
+  # set up from an unpacked snapshot whose plan you edited
+  sudo box migrate apply ./migrate-final/
 
 Docs: https://s5n.swizzin.ltd/guides/migrate/

@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1
+# The app pods' own binary: seed, probe, wait-login, jfa-account and rpc-filter. Its tag is
+# the content hash hack/release/prep.go computes, so a release that changes none of it
+# leaves every app pod template unchanged.
+FROM golang:1.27-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/s5n-prep ./cmd/s5n-prep
+
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+COPY --from=build /out/s5n-prep /usr/local/bin/s5n-prep
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/s5n-prep"]

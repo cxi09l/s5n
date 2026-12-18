@@ -42,6 +42,8 @@ type Rollback struct {
 	Confirm release.Confirmer
 	// Say is every line the rollback writes.
 	Say say.Reporter
+	// Floor is the oldest installed release this box reads; empty means no floor.
+	Floor string
 
 	// HealthWait bounds the health gate after the apply; zero is thirty-five
 	// minutes, the chart's thirty plus room to settle.
@@ -310,6 +312,11 @@ func (r *Rollback) plan(ctx context.Context, opts RollbackOptions) (RollbackResu
 			release.ReleaseName, namespace)
 	}
 	res.Installed = installed.ChartVersion
+	if r.Floor != "" {
+		if err := checkFloor(installed.ChartVersion, r.Floor); err != nil {
+			return res, err
+		}
+	}
 	chart, err := r.Charts.Load(ctx, release.ChartRef{Repo: opts.Apply.ChartRepo, Version: installed.ChartVersion})
 	if err != nil {
 		return res, fmt.Errorf("the box is on chart %s, which cannot be read: %w", installed.ChartVersion, err)
@@ -363,6 +370,15 @@ func (r *Rollback) plan(ctx context.Context, opts RollbackOptions) (RollbackResu
 			opts.App, latest.Step)
 	}
 	res.From, res.To = from, to
+	if r.Floor != "" {
+		below, err := BelowFloor(from, r.Floor)
+		if err != nil {
+			return res, err
+		}
+		if below {
+			return res, fmt.Errorf("%s can't roll back to release %s. It is below the install floor %s", opts.App, from, r.Floor)
+		}
+	}
 	for _, inst := range found.Instances {
 		if inst.Dir != "" {
 			res.Dirs = append(res.Dirs, inst.Dir)

@@ -18,7 +18,7 @@
 # box pulls charts over OCI only and speaks plain HTTP only to a loopback registry
 # (internal/release's plainHTTPFor), so `serve` runs a distribution container on this
 # machine's 127.0.0.1 and the test machine reaches it through `ssh -R`. The unpublished
-# image is imported into the node by an import loop NEXT.txt starts before the install.
+# images are imported into the node by an import loop NEXT.txt starts before the install.
 #
 # A chart installs only after its digest verifies against the key compiled into box, so a
 # dev build carries a throwaway key and `serve` publishes the signature beside the chart
@@ -189,7 +189,13 @@ cmd_build() {
   # VERSION is the Dockerfile's ARG for the s5n binary's version, which a release passes
   # too: `s5n version` in the node then says which build the imported image is.
   docker build -q --build-arg "VERSION=${dev}" -t "$image" . >/dev/null
-  docker save "$image" -o "$tar"
+  # App pods run their init commands from s5n-prep, tagged by content: a dev build's
+  # tag may not be published yet, so it goes into the same tar.
+  local prep
+  prep="ghcr.io/swizzin/s5n-prep:$(go run ./hack/release prep-tag)"
+  echo "== image ${prep}"
+  docker build -q -f Dockerfile.prep -t "$prep" . >/dev/null
+  docker save "$image" "$prep" -o "$tar"
   # docker save writes 0600, and the file is copied by an operator, then imported by root.
   chmod 0644 "$tar"
   local arch
@@ -200,7 +206,7 @@ cmd_build() {
     echo "   warning: the image is ${arch} and box is linux/amd64: build on the architecture of the test machine" >&2
 
   printf '%s\n' "$dev" >"$out/VERSION"
-  write_next "$out" "$dev" "$arch" "$keyfp"
+  write_next "$out" "$dev" "$arch" "$keyfp" "$prep"
   echo "== wrote ${out}: box, $(basename "$tgz"), $(basename "$tar"), VERSION, NEXT.txt, signing/"
   echo "   next: hack/dev-box.sh serve ${out}   (then follow ${out}/NEXT.txt)"
 }
@@ -208,7 +214,7 @@ cmd_build() {
 # write_next is the test machine's order of operations. The two ports stay variables: the
 # tunnel, the serve command and every box command name the same ones.
 write_next() {
-  local out=$1 dev=$2 arch=$3 keyfp=$4
+  local out=$1 dev=$2 arch=$3 keyfp=$4 prep=$5
   cat >"$out/NEXT.txt" <<'NEXT'
 dev-box build @DEV@
 
@@ -216,7 +222,7 @@ Run the commands below from the checkout this directory was built in.
 
   box                    box @DEV@, linux/amd64
   chart                  s5n-@DEV@.tgz, version and appVersion @DEV@
-  image                  s5n-image-@DEV@.tar, ghcr.io/swizzin/s5n:@DEV@ (@ARCH@)
+  images                 s5n-image-@DEV@.tar, ghcr.io/swizzin/s5n:@DEV@ and @PREP@ (@ARCH@)
   VERSION                @DEV@
   signing key            sha256:@KEYFP@, the one key this box trusts
 
@@ -269,14 +275,15 @@ push returned, so the chart a box pulls is the one that was signed.
        --chart-version "${CHART_VERSION}" --chart-releases "${CHART_RELEASES}"
 
    The release runs ghcr.io/swizzin/s5n:@DEV@ (the wiring Job, qBittorrent's
-   init container, a rehearsal's gate and lock probes), and nothing publishes
-   that image, so it goes into the node's containerd. There is no containerd
+   init container, a rehearsal's gate and lock probes) and @PREP@ (every
+   app pod's init commands). Nothing publishes the first, and the second may not
+   be published yet, so both go into the node's containerd. There is no containerd
    until box has installed k0s, and box installs the release right after, so
    start this loop in a second shell BEFORE the install: it retries until k0s's
-   containerd answers and imports the image as soon as it does, ahead of
-   anything that needs it. Leave it running; it exits once the image is in.
+   containerd answers and imports both images as soon as it does, ahead of
+   anything that needs it. Leave it running; it exits once they are in.
 
-     until sudo /usr/local/bin/k0s ctr -n k8s.io images import s5n-image-@DEV@.tar >/dev/null 2>&1; do sleep 5; done; echo "s5n image imported"
+     until sudo /usr/local/bin/k0s ctr -n k8s.io images import s5n-image-@DEV@.tar >/dev/null 2>&1; do sleep 5; done; echo "s5n images imported"
 
    Then install, one of:
 
@@ -344,7 +351,7 @@ push returned, so the chart a box pulls is the one that was signed.
 NEXT
   # The key and the build's facts are this build's; the ports are serve's.
   sed -i -e "s|@DEV@|${dev}|g" -e "s|@OUT@|${out}|g" -e "s|@ARCH@|${arch}|g" \
-    -e "s|@KEYFP@|${keyfp}|g" "$out/NEXT.txt"
+    -e "s|@KEYFP@|${keyfp}|g" -e "s|@PREP@|${prep}|g" "$out/NEXT.txt"
 }
 
 # ---- serve ------------------------------------------------------------------

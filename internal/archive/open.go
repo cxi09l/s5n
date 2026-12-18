@@ -34,6 +34,50 @@ var maxManifest int64 = 64 << 20
 // is one of the moments the directory holding the extraction can change under it.
 var beforeEntry = func(name string) error { return nil }
 
+func encodeManifest(m *Manifest) ([]byte, error) {
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
+// ReadDirManifest reads manifest.json from an unpacked snapshot directory.
+func ReadDirManifest(dir string) (*Manifest, error) {
+	tree, err := safefs.OpenAt(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	defer tree.Close()
+	return readDirManifest(tree)
+}
+
+func readDirManifest(tree *safefs.Tree) (*Manifest, error) {
+	dir := tree.Dir()
+	info, err := tree.Root().Lstat(ManifestName)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("no %s in %s. Unpack the whole snapshot with `tar xzf`", ManifestName, dir)
+		}
+		return nil, fmt.Errorf("%s: %s: %w", dir, ManifestName, tree.Err(ManifestName, err))
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %s is not a regular file", dir, ManifestName)
+	}
+	if info.Size() > maxManifest {
+		return nil, fmt.Errorf("%s: %s is %d bytes, past the %d this box reads", dir, ManifestName, info.Size(), maxManifest)
+	}
+	raw, err := tree.Root().ReadFile(ManifestName)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s: %w", dir, ManifestName, tree.Err(ManifestName, err))
+	}
+	m, err := decodeManifest(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	return m, nil
+}
+
 // Read is what an archive says about itself, without extracting it: the kind, the
 // mode, when and by which box it was written, and the entry per path. A caller
 // choosing an archive reads this and nothing else.
@@ -48,6 +92,35 @@ type Filter func(name string) bool
 // Owner is who an extraction's entries belong to. Nil is the user who ran box.
 type Owner struct{ UID, GID int }
 
+// writeManifest puts manifest.json into an unpacked archive directory, 0600, so
+// the directory can be edited and packed back the way the file was written.
+func writeManifest(dir string, m *Manifest) error {
+	raw, err := encodeManifest(m)
+	if err != nil {
+		return fmt.Errorf("write %s in %s: %w", ManifestName, dir, err)
+	}
+	tree, err := safefs.OpenAt(dir)
+	if err != nil {
+		return fmt.Errorf("write %s in %s: %w", ManifestName, dir, err)
+	}
+	defer tree.Close()
+	f, err := tree.Root().OpenFile(ManifestName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("write %s in %s: %w", ManifestName, dir, tree.Err(ManifestName, err))
+	}
+	_, werr := f.Write(raw)
+	if werr == nil {
+		werr = f.Chmod(0o600)
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return fmt.Errorf("write %s in %s: %w", ManifestName, dir, tree.Err(ManifestName, werr))
+	}
+	return nil
+}
+
 // Open verifies an archive and extracts it to dir, which must not exist yet.
 //
 // It refuses a missing or truncated archive, an entry the manifest does not name
@@ -58,13 +131,17 @@ type Owner struct{ UID, GID int }
 // The extraction is 0700 and belongs to whoever ran box (ownership is not carried,
 // because only apply knows the uid that will own the staged copy), and inside it
 // every entry has the mode and time the source gave it: a config tree is copied on
-// from here, and a script in it has to stay one.
+// from here, and a script in it has to stay one. The manifest is written into the
+// unpacked directory too, so it can be edited and applied as a directory.
 func Open(archive, dir string) (*Manifest, error) {
 	m, err := readManifest(archive)
 	if err != nil {
 		return nil, err
 	}
 	if err := Extract(archive, dir, m, nil, nil); err != nil {
+		return nil, err
+	}
+	if err := writeManifest(dir, m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -491,19 +568,28 @@ func readManifest(archive string) (*Manifest, error) {
 	if raw == nil {
 		return nil, fmt.Errorf("%s has no %s: it is not a snapshot, or the copy stopped before the end", archive, ManifestName)
 	}
+	m, err := decodeManifest(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", archive, err)
+	}
+	return m, nil
+}
+
+// decodeManifest reads manifest.json's bytes: its shape is the one box writes,
+// and a key this box does not know is a newer manifest than it can honour,
+// because ignoring it would read one field's meaning out of another shape.
+func decodeManifest(raw []byte) (*Manifest, error) {
 	var m Manifest
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	// A key this box does not know is a newer manifest than it can honour, and
-	// ignoring it would read one field's meaning out of a shape built for another.
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&m); err != nil {
-		return nil, fmt.Errorf("%s: %s does not read: %w", archive, ManifestName, err)
+		return nil, fmt.Errorf("%s does not read: %w", ManifestName, err)
 	}
 	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		return nil, fmt.Errorf("%s: %s holds more than one JSON value", archive, ManifestName)
+		return nil, fmt.Errorf("%s holds more than one JSON value", ManifestName)
 	}
 	if problems := m.problems(); len(problems) > 0 {
-		return nil, fmt.Errorf("%s: %s: %s", archive, ManifestName, joinProblems(problems))
+		return nil, fmt.Errorf("%s: %s", ManifestName, joinProblems(problems))
 	}
 	return &m, nil
 }

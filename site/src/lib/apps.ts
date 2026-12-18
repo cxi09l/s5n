@@ -46,7 +46,7 @@ type Links = { home?: string; github?: string; docs?: string; lightIcon?: boolea
 // which no app page shows. Every key in variants.yaml is one of these or a catalog app.
 const companions: Record<string, string[]> = { rtorrent: ['rutorrent'] };
 const companionNames: Record<string, string> = { rutorrent: 'ruTorrent' };
-const platformImages = ['nginx', 'toolbox', 's5n'];
+const platformImages = ['nginx', 'toolbox', 's5n', 's5n-prep'];
 const links = (parse(linksRaw) ?? {}) as Record<string, Links>;
 {
 	// The links file and the catalog name the same apps, so a new app gets an entry.
@@ -99,13 +99,16 @@ export const displayNames: Record<string, string> = {
 	nzbget: 'NZBGet',
 	plex: 'Plex',
 	jellyfin: 'Jellyfin',
+	emby: 'Emby',
 	tautulli: 'Tautulli',
 	seerr: 'Seerr',
 	qui: 'qui',
 	autobrr: 'autobrr',
+	flood: 'Flood',
 	pbh: 'PeerBanHelper',
 	filebrowser: 'FileBrowser Quantum',
 	'calibre-web': 'Calibre-Web',
+	'jfa-go': 'jfa-go',
 	maintainerr: 'Maintainerr',
 	netronome: 'Netronome',
 	syncthing: 'Syncthing',

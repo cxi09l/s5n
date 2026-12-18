@@ -289,7 +289,7 @@ spec:
                moment (an announce, an IRC join, plex.tv) would reach the internet as the live box.
                box proved the lock with the same address and records it in the grant. */}}
         - name: rehearsal-gate
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
             - probe
@@ -306,7 +306,7 @@ spec:
                and after a reboot the Gateway can take a minute: the pod waits here instead of
                crash-looping, and the pod's own hostAliases and NetworkPolicy cover it. */}}
         - name: wait-for-login
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
             - wait-login
@@ -331,76 +331,40 @@ spec:
                person to press Connect (apps/deluge/README.md, "A first start"). This writes
                both files before either starts, with the login skip, the route's prefix, the
                peer port and the data claim's downloads. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - deluge-config
-            - --config-dir=/config
-            - --base={{ $urlBase }}
-            - --port={{ $cfg.port }}
-            - --peer-port={{ $torrentPort }}
-            - --download-dir=/data/downloads
-            - --torrentfiles-dir=/config/torrentfiles
-            - --web-password-file=/etc/s5n/keys/deluge-web-password
-            - --daemon-password-file=/etc/s5n/keys/deluge-daemon-password
-            {{- /* The desktop client's account is named after the box login on every
-                   start, so a release that turned the switch off loses it; the port
-                   itself is the Service's on either switch. */}}
-            - --thin-user={{ required "login: Deluge's thin client account is named after the box login; box writes it into the release values" $root.Values.login }}
-            {{- if $cfg.thinClient.enabled }}
-            - --thin-client
-            - --thin-password-file=/etc/s5n/keys/deluge-thin-client-password
-            {{- end }}
-            {{- if and $root.Values.apps.autobrr $root.Values.apps.autobrr.enabled }}
-            {{- /* autobrr's Deluge downloader dials the daemon's own RPC port with this
-                   account, which is NORMAL: adding a torrent and setting a label need no
-                   more. */}}
-            - --autobrr
-            - --autobrr-password-file=/etc/s5n/keys/deluge-autobrr-password
-            {{- end }}
-            {{- with $cfg.preset }}
-            - {{ printf "--preset=%s" . | quote }}
-            - --libtorrent={{ include "s5n.delugeLibtorrent" (dict "root" $root "image" $cfg.image) }}
-            {{- end }}
-            {{- with $root.Values.apps.qbittorrent }}
-            {{- with .authBypass }}
-          env:
-            - name: S5N_DELUGE_AUTH_BYPASS
-              value: {{ join "," . | quote }}
-            {{- end }}
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- $settings := dict "base" $urlBase "port" $cfg.port "peerPort" $torrentPort
+              "downloadDir" "/data/downloads" "torrentFilesDir" "/config/torrentfiles"
+              "webPasswordFile" "/etc/s5n/keys/deluge-web-password"
+              "daemonPasswordFile" "/etc/s5n/keys/deluge-daemon-password" }}
+        {{- /* The desktop client's account is named after the box login on every start, so a
+               release that turned the switch off loses it; the port itself is the Service's on
+               either switch. */}}
+        {{- $_ := set $settings "thinUser" (required "login: Deluge's thin client account is named after the box login; box writes it into the release values" $root.Values.login) }}
+        {{- if $cfg.thinClient.enabled }}
+        {{- $_ := set $settings "thinClient" true }}
+        {{- $_ := set $settings "thinPasswordFile" "/etc/s5n/keys/deluge-thin-client-password" }}
+        {{- end }}
+        {{- if and $root.Values.apps.autobrr $root.Values.apps.autobrr.enabled }}
+        {{- /* autobrr's Deluge downloader dials the daemon's own RPC port with this account,
+               which is NORMAL: adding a torrent and setting a label need no more. */}}
+        {{- $_ := set $settings "autobrr" true }}
+        {{- $_ := set $settings "autobrrPasswordFile" "/etc/s5n/keys/deluge-autobrr-password" }}
+        {{- end }}
+        {{- with $cfg.preset }}
+        {{- $_ := set $settings "preset" . }}
+        {{- $_ := set $settings "libtorrent" (include "s5n.delugeLibtorrent" (dict "root" $root "image" $cfg.image)) }}
+        {{- end }}
+        {{- with $root.Values.apps.qbittorrent }}{{ with .authBypass }}
+        {{- $_ := set $settings "authBypass" . }}
+        {{- end }}{{ end }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "deluge" "settings" $settings) | nindent 8 }}
         {{- end }}
         {{- if eq $inst.app "transmission" }}
         {{- /* Transmission reads settings.json at start, and the keys box owns are the ones
                that make it answer behind the edge: its own login off, the route's prefix as
                rpc-url, the granted peer port, and downloads on the data claim. Paths a person
                or a migration set stay. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - transmission-config
-            - --conf=/config/settings.json
-            - --port={{ $cfg.port }}
-            - --rpc-url={{ printf "%s/" $urlBase }}
-            - --peer-port={{ $torrentPort }}
-            - --download-dir=/data/downloads
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- $settings := dict "port" $cfg.port "rpcUrl" (printf "%s/" $urlBase) "peerPort" $torrentPort "downloadDir" "/data/downloads" }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "transmission" "settings" $settings) | nindent 8 }}
         {{- end }}
         {{- if eq $inst.app "rtorrent" }}
         {{- /* The tree the web tier and rTorrent's event handlers share: the image's copy on
@@ -424,25 +388,14 @@ spec:
         {{- /* The rc files, the session directory, config.local.php's owned keys and the
                person's first plugins.ini: every one seeds only what is absent, except the
                config.local.php, which the chart owns on every start. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - rtorrent-config
-            - --config-dir=/config
-            - --srv=/srv/rutorrent
-            - --login={{ $root.Values.login }}
-            {{- with $cfg.preset }}
-            - --preset={{ . }}
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: srv
-              mountPath: /srv/rutorrent
+        {{- $settings := dict "login" $root.Values.login }}
+        {{- with $cfg.preset }}
+        {{- $_ := set $settings "preset" . }}
+        {{- end }}
+        {{- include "s5n.seed" (dict
+              "root" $root "inst" $inst "app" "rtorrent" "settings" $settings
+              "roots" (dict "srv" "/srv/rutorrent")
+              "mounts" (list (dict "name" "srv" "mountPath" "/srv/rutorrent"))) | nindent 8 }}
         {{- end }}
         {{- if eq $inst.app "sabnzbd" }}
         {{- /* SABnzbd's image copies /defaults/sabnzbd.ini into /config and rewrites api_key,
@@ -466,25 +419,12 @@ spec:
             - name: config
               mountPath: /config
               subPath: {{ $inst.name }}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - sabnzbd-config
-            - --conf=/config/sabnzbd.ini
-            - --api-key-file={{ printf "/etc/s5n/keys/%s-apikey" $inst.name }}
-            - --url-base={{ $urlBase }}
-            - --complete-dir=/data/downloads
-            - --download-dir=/data/downloads/incomplete
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "sabnzbd" "settings" (dict
+              "apiKeyFile" (printf "/etc/s5n/keys/%s-apikey" $inst.name)
+              "urlBase" $urlBase
+              "completeDir" "/data/downloads"
+              "downloadDir" "/data/downloads/incomplete"
+              "verifyXFF" false)) | nindent 8 }}
         {{- else if eq $inst.app "nzbget" }}
         {{- /* The image's entrypoint writes /app/nzbget.conf into /config on first start and
                rewrites the paths that must not stay there (apps/nzbget/entrypoint.sh:5-26 at
@@ -524,113 +464,50 @@ spec:
             - name: config
               mountPath: /config
               subPath: {{ $inst.name }}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - nzbget-config
-            - --conf=/config/nzbget.conf
-            - --main-dir=/config
-            - --dest-dir=/data/downloads
-            - --inter-dir=/data/downloads/incomplete
-            {{- with $cfg.authorizedIP }}
-            - --authorized-ip={{ join "," . }}
-            {{- end }}
-            {{- /* One category per Arr instance, with a directory of its own under
-                   DestDir: the same list the wiring Job gives the Arrs. */}}
-            {{- range $i := include "s5n.instances" $root | fromJsonArray }}
-            {{- if and $i.arr (ne $i.app "prowlarr") }}
-            - --category={{ $i.downloadCategory }}
-            {{- end }}
-            {{- end }}
-            {{- /* Prowlarr's own grabs, in the category the wiring Job gives its
-                   clients: no Arr instance owns it. */}}
-            {{- if and $root.Values.apps.prowlarr $root.Values.apps.prowlarr.enabled }}
-            - --category=prowlarr
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- /* One category per Arr instance, with a directory of its own under DestDir: the
+               same list the wiring Job gives the Arrs. Prowlarr's own grabs go in the category
+               the wiring Job gives its clients: no Arr instance owns it. */}}
+        {{- $categories := list }}
+        {{- range $i := include "s5n.instances" $root | fromJsonArray }}
+        {{- if and $i.arr (ne $i.app "prowlarr") }}
+        {{- $categories = append $categories $i.downloadCategory }}
+        {{- end }}
+        {{- end }}
+        {{- if and $root.Values.apps.prowlarr $root.Values.apps.prowlarr.enabled }}
+        {{- $categories = append $categories "prowlarr" }}
+        {{- end }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "nzbget"
+              "settings" (dict "authorizedIp" ($cfg.authorizedIP | default list) "mainDir" "/config"
+                "destDir" "/data/downloads" "interDir" "/data/downloads/incomplete" "categories" $categories)) | nindent 8 }}
         {{- else if eq $inst.app "qbittorrent" }}
-        - name: webui-credentials
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - qbt-config
-            - --conf=/config/qBittorrent/qBittorrent.conf
-            - --username={{ default "admin" $cfg.webuiUsername }}
-            - --port={{ $cfg.port }}
-            - --password-file=/etc/s5n/keys/qbittorrent-password
-            {{- /* A seed, not drift: the init container writes it only where the file has no
-                   value, and the wiring Job never reads the file. */}}
-            {{- if $cfg.preset }}
-            - {{ printf "--preset=%s" $cfg.preset | quote }}
-            - --libtorrent={{ include "s5n.qbtLibtorrent" (dict "root" $root "image" $cfg.image) }}
-            {{- else }}
-            {{- with include "s5n.qbtDiskQueueSize" (dict "image" $cfg.image) }}
-            - --disk-queue-size={{ . }}
-            {{- end }}
-            {{- end }}
-            {{- /* The login-skip list box derived; absent for a plain install, where qbt-config
-                   keeps its own default. */}}
-            {{- with $cfg.authBypass }}
-          env:
-            - name: S5N_QBT_AUTH_BYPASS
-              value: {{ join "," . | quote }}
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- $settings := dict "username" (default "admin" $cfg.webuiUsername)
+              "port" $cfg.port
+              "passwordFile" "/etc/s5n/keys/qbittorrent-password" }}
+        {{- /* A seed, not drift: the init container writes it only where the file has no
+               value, and the wiring Job never reads the file. */}}
+        {{- if $cfg.preset }}
+        {{- $_ := set $settings "preset" $cfg.preset }}
+        {{- $_ := set $settings "libtorrent" (include "s5n.qbtLibtorrent" (dict "root" $root "image" $cfg.image)) }}
+        {{- else }}
+        {{- with include "s5n.qbtDiskQueueSize" (dict "image" $cfg.image) }}
+        {{- $_ := set $settings "diskQueueSize" (int64 .) }}
+        {{- end }}
+        {{- end }}
+        {{- /* The login-skip list box derived; absent for a plain install, where the seed
+               keeps the default private ranges. */}}
+        {{- with $cfg.authBypass }}
+        {{- $_ := set $settings "authBypass" . }}
+        {{- end }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "qbittorrent" "settings" $settings) | nindent 8 }}
         {{- else if eq $inst.app "tautulli" }}
-        - name: api-credentials
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - tautulli-config
-            - --conf=/config/config.ini
-            - --api-key-file=/etc/s5n/keys/tautulli-apikey
-            {{- /* The prefix the route keeps: the app builds its redirects from it, so the value and the
-                   route are one decision (rewritePath is false for this app in values.yaml). */}}
-            - --http-root={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- /* httpRoot is the prefix the route keeps: the app builds its redirects from it, so the
+               value and the route are one decision (rewritePath is false for this app in values.yaml). */}}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "tautulli" "settings" (dict "apiKeyFile" "/etc/s5n/keys/tautulli-apikey" "httpRoot" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "bazarr" }}
         {{- /* Bazarr mints its own API key and reads its base_url when it registers its blueprints,
                so both are sealed into its settings file before it reads it. It rewrites that file
                from memory on every start and save, so this runs before each one (internal/bazconf). */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - bazarr-config
-            - --conf=/config/config/config.yaml
-            - --api-key-file={{ printf "/etc/s5n/keys/%s-apikey" $inst.name }}
-            - --base-url={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: keys
-              mountPath: /etc/s5n/keys
-              readOnly: true
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "bazarr" "settings" (dict "apiKeyFile" (printf "/etc/s5n/keys/%s-apikey" $inst.name) "baseUrl" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "qui" }}
         {{- /* qui mints an API key only for a signed-in session, so an unattended install needs an
                account it owns (docs/box.md). Created when missing and set to the Secret's password
@@ -703,7 +580,7 @@ spec:
                case-sensitive and ASP.NET's routing is not. So the app's own image runs against the
                same /config first, bound to 127.0.0.1, completes the wizard and stops that server with
                SIGTERM so jellyfin.db and its WAL are flushed. A pod is not Ready while an init
-               container runs, so nothing outside ever reaches an open wizard. network-config below
+               container runs, so nothing outside ever reaches an open wizard. seed below
                clears the loopback on every start, because a trap does not run on SIGKILL. */}}
         - name: startup-wizard
           image: {{ include "s5n.image" (dict "root" $root "app" $inst.app "path" (printf "apps.%s.image" $inst.app) "image" $cfg.image) }}
@@ -743,7 +620,7 @@ spec:
               # The server this container starts is bound to the loopback: it is
               # the only server that may answer with the wizard open, and nothing
               # outside this pod can reach a loopback. The file is left that way;
-              # network-config, next, clears it on every start.
+              # seed, next, clears it on every start.
               if [ -f "$net" ]; then
                 if grep -q '<LocalNetworkAddresses>' "$net"; then
                   sed -i 's|<LocalNetworkAddresses>.*</LocalNetworkAddresses>|<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses>|' "$net"
@@ -844,21 +721,7 @@ spec:
                the NetworkPolicy is the gate. KnownProxies is written even when the box names none:
                empty makes Jellyfin ignore X-Forwarded-For, and an earlier list must not survive in
                the app's own saves. Every other byte is left alone (internal/jellyconf). */}}
-        - name: network-config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - jellyfin-config
-            - --conf=/config/config/network.xml
-            {{- range $cfg.knownProxies }}
-            - --known-proxy={{ . }}
-            {{- end }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "jellyfin" "settings" (dict "knownProxies" ($cfg.knownProxies | default list))) | nindent 8 }}
         {{- else if eq $inst.app "emby" }}
         {{- /* The first-run wizard, closed before the server the Gateway reaches ever starts: until
                it completes, /emby/Startup answers anyone and names the administrator. The app's own
@@ -1068,64 +931,24 @@ spec:
         {{- /* Syncthing's listen addresses, announce and NAT switches and its GUI address are
                config.xml elements with no flag, so this writes those and nothing else before the
                app reads the file (internal/stconf). The GUI gets no account: only the edge's login. */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - syncthing-config
-            - --conf=/config/config.xml
-            - --gui-port={{ $cfg.port }}
-            - --sync-port={{ $syncPort }}
-            {{- /* The data contract's directory for this app. The wiring Job's data step walks
-                   Arr instances, and Syncthing has none, so the step that runs for every start
-                   makes it. */}}
-            - --folder=/data/sync
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
-            - name: data
-              mountPath: /data
+        {{- /* The data contract's directory for this app. The wiring Job's data step walks
+               Arr instances, and Syncthing has none, so the step that runs for every start
+               makes it. */}}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "syncthing"
+              "settings" (dict "guiPort" $cfg.port "syncPort" $syncPort "folder" "/data/sync")
+              "roots" (dict "data" "/data")
+              "mounts" (list (dict "name" "data" "mountPath" "/data"))) | nindent 8 }}
         {{- else if eq $inst.app "netronome" }}
         {{- /* The chart owns its config.toml, and only `generate-config` and `update` write it:
                every setting a person changes in its UI is a database row. An init container
                writes it as the app's own user, because a ConfigMap's mount point on the config
                claim is created root's (internal/netconf). */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - netronome-config
-            - --conf=/config/config.toml
-            - --port={{ $cfg.port }}
-            - --base-url={{ $urlBase }}
-            - --database=/config/netronome.db
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "netronome" "settings" (dict "port" $cfg.port "baseUrl" $urlBase "database" "/config/netronome.db")) | nindent 8 }}
         {{- else if eq $inst.app "jackett" }}
         {{- /* The chart owns the port, the URL base, the listen bind, the update switch and an
                empty dashboard password in the app's settings file; the API key and Indexers/
                are the operator's and are left alone (internal/jackconf). */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - jackett-config
-            - --conf=/config/Jackett/ServerConfig.json
-            - --port={{ $cfg.port }}
-            - --base-path={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "jackett" "settings" (dict "port" $cfg.port "basePath" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "nzbhydra2" }}
         {{- /* NZBHydra2 loads its whole settings file and writes the whole object back at
                every start (BaseConfigHandler.java:60-65 at v9.4.0), so the chart edits the
@@ -1151,20 +974,7 @@ spec:
             - name: config
               mountPath: /config
               subPath: {{ $inst.name }}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
-          imagePullPolicy: IfNotPresent
-          args:
-            - nzbhydra2-config
-            - --conf=/config/nzbhydra.yml
-            - --port={{ $cfg.port }}
-            - --base-path={{ $urlBase }}
-          securityContext:
-            {{- include "s5n.containerSecurity" $root | nindent 12 }}
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              subPath: {{ $inst.name }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "nzbhydra2" "settings" (dict "port" $cfg.port "basePath" $urlBase)) | nindent 8 }}
         {{- else if eq $inst.app "jfa-go" }}
         {{- /* jfa-go signs in to Jellyfin at startup and exits when that is refused
                (main.go:454-456 at v0.6.0), so the account and the file both come before
@@ -1172,20 +982,11 @@ spec:
                Job is a post-install hook, which Helm runs only once the release is
                ready: an app that waited for it would keep the release unready
                (internal/jfaconf). */}}
-        - name: config
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+        - name: jfa-account
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
-            - jfa-config
-            - --conf=/config/config.ini
-            - --port={{ $cfg.port }}
-            - --url-base={{ $urlBase }}
-            {{- with $root.Values.gateway.host }}
-            {{- /* Invite links are built from jfa_url, and the invite page's continue
-                   button points at the Jellyfin host (catalog.yaml's `exposure: host`). */}}
-            - --public-url={{ printf "https://%s%s" . $urlBase }}
-            - --jellyfin-public-url={{ printf "https://jellyfin.%s" . }}
-            {{- end }}
+            - jfa-account
             - --jellyfin-url={{ printf "http://jellyfin:%v" $root.Values.apps.jellyfin.port }}
             - --jellyfin-user={{ include "s5n.wiringAccount" $root }}
             - --jellyfin-password-file=/etc/s5n/keys/jellyfin-box-password
@@ -1200,6 +1001,17 @@ spec:
             - name: keys
               mountPath: /etc/s5n/keys
               readOnly: true
+        {{- $settings := dict "port" $cfg.port "urlBase" $urlBase
+              "jellyfinServer" (printf "http://jellyfin:%v" $root.Values.apps.jellyfin.port)
+              "jellyfinUser" (include "s5n.wiringAccount" $root)
+              "jellyfinPasswordFile" "/etc/s5n/keys/jellyfin-box-password" }}
+        {{- with $root.Values.gateway.host }}
+        {{- /* Invite links are built from jfa_url, and the invite page's continue
+               button points at the Jellyfin host (catalog.yaml's `exposure: host`). */}}
+        {{- $_ := set $settings "publicUrl" (printf "https://%s%s" . $urlBase) }}
+        {{- $_ := set $settings "jellyfinPublic" (printf "https://jellyfin.%s" .) }}
+        {{- end }}
+        {{- include "s5n.seed" (dict "root" $root "inst" $inst "app" "jfa-go" "settings" $settings) | nindent 8 }}
         {{- end }}
         {{- end }}
         {{- if $cwInit }}
@@ -1465,7 +1277,7 @@ spec:
           {{- /* The chart's own binary: every method a client sends is checked before it
                  reaches the socket, and the two listeners are told apart by the port the
                  NetworkPolicy decides (rpc-filter's contract). */}}
-          image: {{ include "s5n.image" (dict "root" $root "app" "s5n" "path" "wiring.image" "image" $root.Values.wiring.image) }}
+          image: {{ include "s5n.image" (dict "root" $root "app" "s5n-prep" "path" "prep.image" "image" $root.Values.prep.image) }}
           imagePullPolicy: IfNotPresent
           args:
             - rpc-filter

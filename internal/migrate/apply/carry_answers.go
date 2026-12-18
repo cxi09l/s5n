@@ -29,14 +29,16 @@ func (c KeptAnswer) Answer() string {
 }
 
 // CarryAnswers writes answers into the plan and returns the list without them. An
-// answer matches by host and port, and only a default this run wrote is replaced.
+// answer matches by address, and only a default this run wrote is replaced, when
+// every app holding the address is the same instance at the same config path. A
+// rule narrowed to a path answers no question settle asks, so it never carries.
 func CarryAnswers(now *plan.Plan, s Settled, prior *plan.Plan) (Settled, []KeptAnswer) {
 	if now == nil || prior == nil {
 		return s, nil
 	}
 	answers := map[string]plan.HostRule{}
 	for _, r := range prior.Hosts {
-		if r.Default || r.Service != "" || r.Host == "" {
+		if r.Default || r.Service != "" || r.Host == "" || r.Path != "" {
 			continue
 		}
 		answers[addressKey(r.Host, r.Port)] = r
@@ -53,7 +55,7 @@ func CarryAnswers(now *plan.Plan, s Settled, prior *plan.Plan) (Settled, []KeptA
 				continue
 			}
 			a, ok := answers[addressKey(it.Host, it.Port)]
-			if !ok {
+			if !ok || !sameHolders(now, prior, it) {
 				kept.add(g.Action, it)
 				continue
 			}
@@ -74,4 +76,26 @@ func CarryAnswers(now *plan.Plan, s Settled, prior *plan.Plan) (Settled, []KeptA
 	}
 	kept.sort()
 	return kept, carried
+}
+
+// sameHolders reports whether every place this run stores the address belonged
+// to the same app instance at the same path in the earlier read.
+func sameHolders(now, prior *plan.Plan, it SettledItem) bool {
+	for _, h := range it.Holds {
+		if h.App == "" {
+			continue
+		}
+		was, ok := prior.Apps[h.App]
+		if !ok {
+			return false
+		}
+		is, ok := now.Apps[h.App]
+		if !ok {
+			return false
+		}
+		if was.Kind != is.Kind || was.Source != is.Source || was.Config != is.Config || was.Namespace != is.Namespace {
+			return false
+		}
+	}
+	return true
 }

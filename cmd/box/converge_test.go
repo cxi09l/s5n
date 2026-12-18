@@ -104,11 +104,12 @@ func (f *fakeConvergeProbe) Reachable(context.Context, string, time.Duration) (i
 // convergeCase is one update hop's converge over a temp host: the record says what
 // the cluster is, the platform's clients are fakes, and the trim counts its calls.
 type convergeCase struct {
-	record  string
-	out     strings.Builder
-	rel     *fakeConvergeReleases
-	cluster *fakeConvergeCluster
-	probe   *fakeConvergeProbe
+	record       string
+	appArmorRoot string
+	out          strings.Builder
+	rel          *fakeConvergeReleases
+	cluster      *fakeConvergeCluster
+	probe        *fakeConvergeProbe
 	// decision is what the recorded cluster answers, and decided counts the times it
 	// was asked at all.
 	decision bootstrap.Result
@@ -120,10 +121,11 @@ type convergeCase struct {
 func newConvergeCase(t *testing.T) *convergeCase {
 	t.Helper()
 	c := &convergeCase{
-		record:  filepath.Join(t.TempDir(), "cluster.yaml"),
-		rel:     &fakeConvergeReleases{versions: map[string]string{}, unowned: map[string]bool{}},
-		cluster: &fakeConvergeCluster{},
-		probe:   &fakeConvergeProbe{},
+		record:       filepath.Join(t.TempDir(), "cluster.yaml"),
+		appArmorRoot: t.TempDir(),
+		rel:          &fakeConvergeReleases{versions: map[string]string{}, unowned: map[string]bool{}},
+		cluster:      &fakeConvergeCluster{},
+		probe:        &fakeConvergeProbe{},
 	}
 	rec := &bootstrap.Record{
 		Source:     bootstrap.SourceK0sManaged,
@@ -156,6 +158,11 @@ func (c *convergeCase) converge(pins release.Versions) converge {
 		pins:   pins,
 		out:    out,
 		idle:   true,
+		appArmor: &hostAppArmorSeam{
+			root:       c.appArmorRoot,
+			isRoot:     func() bool { return true },
+			advertised: func(context.Context) bool { return false },
+		},
 		cluster: func(context.Context) (bootstrap.Result, error) {
 			c.decided++
 			return c.decision, nil

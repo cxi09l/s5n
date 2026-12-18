@@ -35,4 +35,4 @@ Examples:
   # print the run before its last restart
   box logs sonarr --previous
 
-Docs: https://s5n.swizzin.ltd/guides/updates/#status-and-notices
+Docs: https://s5n.swizzin.ltd/guides/updates/#logs

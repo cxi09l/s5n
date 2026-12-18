@@ -107,18 +107,20 @@ func testInstaller(t *testing.T, payload []byte) (K0sInstaller, *installStubs) {
 	}
 	clock := time.Unix(0, 0)
 	return K0sInstaller{
-		Root:     func() bool { return true },
-		Evidence: func() []Finding { return nil },
-		Fetch:    fetch,
-		Run:      stubs.run,
-		Ready:    stubs.ready,
-		BinPath:  filepath.Join(dir, "k0s"),
-		StateDir: filepath.Join(dir, "state"),
-		ConfPath: filepath.Join(dir, "admin.conf"),
-		Timeout:  3 * time.Second,
-		Interval: time.Second,
-		Now:      func() time.Time { return clock },
-		Sleep:    func(d time.Duration) { clock = clock.Add(d) },
+		Root:            func() bool { return true },
+		Evidence:        func() []Finding { return nil },
+		Fetch:           fetch,
+		Run:             stubs.run,
+		Ready:           stubs.ready,
+		AppArmor:        func(context.Context) error { return nil },
+		AppArmorRetired: func(context.Context, string, string) bool { return false },
+		BinPath:         filepath.Join(dir, "k0s"),
+		StateDir:        filepath.Join(dir, "state"),
+		ConfPath:        filepath.Join(dir, "admin.conf"),
+		Timeout:         3 * time.Second,
+		Interval:        time.Second,
+		Now:             func() time.Time { return clock },
+		Sleep:           func(d time.Duration) { clock = clock.Add(d) },
 	}, stubs
 }
 

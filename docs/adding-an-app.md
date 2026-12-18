@@ -66,10 +66,15 @@ The checks are `go test ./...`, `hack/validate-chart.sh` and the draft pull requ
    Guard: none; the compiler and the wiring step's own test.
 
 9. **`internal/<x>conf`** — a pre-start config seeder for a file the app only reads at boot
-   (the port, URL base, its own login off, a reverse-proxy header). Add its `cmd/s5n` command
-   and the init container in `workloads.yaml` beside it.
-   Guard: `hack/changes` `TestEveryAllowlistEntryIsInTheTree` — every `internal/*conf`
-   directory needs its `confPackages` entry.
+   (the port, URL base, its own login off, a reverse-proxy header): one `seed.Define` in its
+   `seed.go`, its line in `internal/seeders`, its conformance entry, and one `s5n.seed` include
+   in `workloads.yaml` naming the app as a literal. A secret in its settings is a `seed.Secret`,
+   a key-file path, never a value.
+   Guard: `internal/seeders` `TestEverySeederHasAConformanceEntry` and
+   `TestTheChartRunsEverySeederAndNoOther`; `hack/validate-chart.sh` runs every rendered seed
+   container's settings through `s5n seed --check`; `hack/changes`
+   `TestEveryAllowlistEntryIsInTheTree` — every `internal/*conf` directory needs its
+   `confPackages` entry.
 
 10. **`internal/wiring/config.go` and `templates/wiring.yaml`** — the block the chart renders
     into `wiring.json` and the step that reconciles it, its `owned.json` ids and its receipt

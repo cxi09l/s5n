@@ -52,11 +52,15 @@ type NodePort struct {
 }
 
 // boxImages are variants.yaml's entries for box's own images, which every grant
-// blesses whatever apps it allows: s5n runs the wiring Job, toolbox runs `box shell`.
-var boxImages = map[string]bool{boxImage: true, "toolbox": true}
+// blesses whatever apps it allows: s5n runs the wiring Job and dashboard, s5n-prep the app
+// pods' init containers and rpc-filter, toolbox runs `box shell`.
+var boxImages = map[string]bool{boxImage: true, prepImage: true, "toolbox": true}
 
 // boxImage is box's own image's variants.yaml entry, the one the wiring Job runs.
 const boxImage = "s5n"
+
+// prepImage is the content-tagged variants.yaml entry every app pod's init containers run.
+const prepImage = "s5n-prep"
 
 // Grant is the part of one user's grant the cluster enforces.
 type Grant struct {

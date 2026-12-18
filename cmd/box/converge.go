@@ -10,17 +10,33 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/bootstrap"
+	"github.com/swizzin/s5n/internal/hostapparmor"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/hostguard"
+	"github.com/swizzin/s5n/internal/kube"
 	"github.com/swizzin/s5n/internal/notice"
 	"github.com/swizzin/s5n/internal/platform"
 	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/say"
+	"github.com/swizzin/s5n/internal/seedbox"
+	"github.com/swizzin/s5n/internal/update"
+	"github.com/swizzin/s5n/internal/wait"
 )
 
 // converge is one release's host-and-platform half.
@@ -64,6 +80,27 @@ type converge struct {
 	hop func(context.Context, release.Versions) (bootstrap.K0sHopResult, error)
 	// releaseBase is where a hop downloads k0s from; empty is k0s's own release page.
 	releaseBase string
+	// namespace and the grant/values paths locate the seedbox's workloads when a
+	// confinement needs the apps recreated. Empty namespace loads it from the grant.
+	namespace  string
+	grantPath  string
+	valuesPath string
+	// appArmor is the host AppArmor bridge's seam: nil reads and changes this host.
+	appArmor *hostAppArmorSeam
+}
+
+// hostAppArmorSeam is the host AppArmor bridge's test seam: zero fields read
+// and change this host.
+type hostAppArmorSeam struct {
+	root       string
+	run        func(ctx context.Context, name string, args ...string) error
+	isRoot     func() bool
+	current    func() string
+	advertised func(ctx context.Context) bool
+	ready      func(ctx context.Context) error
+	// recreateWorkloads recreates the stacked workloads after a confinement and
+	// returns the app names; nil does the real Kubernetes scan and rollout.
+	recreateWorkloads func(ctx context.Context) ([]string, error)
 }
 
 func (c converge) report() say.Reporter { return say.Or(c.out, nil) }
@@ -74,9 +111,20 @@ func (c converge) report() say.Reporter { return say.Or(c.out, nil) }
 // failed trim is one warning, because the apps are unaffected by a component box does not
 // use.
 func (c converge) run(ctx context.Context) error {
+	// The runtime bridge is installed or retired before the hop, so a k0s hop starts
+	// under the drop-in.
+	appArmor, err := c.prepareHostAppArmor(ctx)
+	if err != nil {
+		return err
+	}
+	wasConfined := appArmor && c.runtimeConfined(c.appArmorSeam())
 	// The k0s hop goes first, here: it moves the cluster before anything is applied to
 	// it.
-	if err := c.hopK0s(ctx); err != nil {
+	restarted, err := c.hopK0s(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.confineHostRuntime(ctx, appArmor, restarted, wasConfined); err != nil {
 		return err
 	}
 	c.trimK0s(ctx)
@@ -196,14 +244,14 @@ func recordedCluster(ctx context.Context, record, kubeconfig string) (bootstrap.
 // the old version back when the new one does not come up. Only a cluster box installed is
 // box's to move. A hop that did not come back stops the hop: the old version is running
 // and the chart stays where it is, and the row names both the version and the log.
-func (c converge) hopK0s(ctx context.Context) error {
+func (c converge) hopK0s(ctx context.Context) (bool, error) {
 	rec, err := bootstrap.FilesystemRecords{Path: c.record}.Load()
 	if err != nil {
 		// trimK0s says why, once, and this step has nothing else to read.
-		return nil
+		return false, nil
 	}
 	if rec == nil || rec.Source != bootstrap.SourceK0sManaged || c.pins.K0s == "" {
-		return nil
+		return false, nil
 	}
 	hop := c.hop
 	if hop == nil {
@@ -216,7 +264,7 @@ func (c converge) hopK0s(ctx context.Context) error {
 				Facts:   []string{c.pins.K0s + " is pinned", "box moves k0s as root"},
 				Command: sudoUpdate,
 			}})
-			return nil
+			return false, nil
 		}
 		hop = func(ctx context.Context, pins release.Versions) (bootstrap.K0sHopResult, error) {
 			return bootstrap.K0sHop{Say: c.out, ReleaseBase: c.releaseBase}.Hop(ctx, pins)
@@ -225,17 +273,17 @@ func (c converge) hopK0s(ctx context.Context) error {
 	res, err := hop(ctx, c.pins)
 	if err != nil {
 		c.hopFailed(res, err)
-		return err
+		return false, err
 	}
 	if !res.Changed {
-		return nil
+		return false, nil
 	}
 	c.report().Rows([]say.Row{{
 		Mark:  say.MarkDone,
 		Name:  k0sRowName,
 		Facts: []string{res.From + " → " + res.To},
 	}})
-	return nil
+	return true, nil
 }
 
 // hopFailed is the one row a failed hop leaves: the version it is on now, and the log a
@@ -565,5 +613,543 @@ func convergeCheck(ctx context.Context, c converge) error {
 		})
 	}
 	c.report().Rows(rows)
+	return nil
+}
+
+// appArmorSeam is this run's host AppArmor seam, or this host's own when the
+// caller set none.
+func (c converge) appArmorSeam() hostAppArmorSeam {
+	if c.appArmor != nil {
+		return *c.appArmor
+	}
+	return hostAppArmorSeam{}
+}
+
+// rootOK reports whether this run may write root's host files.
+func (s hostAppArmorSeam) rootOK() bool {
+	if s.isRoot != nil {
+		return s.isRoot()
+	}
+	return os.Geteuid() == 0
+}
+
+// prepareHostAppArmor installs the runtime bridge on a box-installed, enabled
+// and restricted host, or retires it when the k0s release manages AppArmor
+// itself. An external cluster's runtime is never touched.
+func (c converge) prepareHostAppArmor(ctx context.Context) (bool, error) {
+	seam := c.appArmorSeam()
+	rec, err := bootstrap.FilesystemRecords{Path: c.record}.Load()
+	if err != nil || rec == nil || rec.Source != bootstrap.SourceK0sManaged {
+		return false, nil
+	}
+	if !seam.rootOK() {
+		return false, nil
+	}
+	if c.appArmorRetired(ctx, seam) {
+		if err := hostapparmor.Remove(ctx, hostapparmor.Options{Root: seam.root, Run: seam.run}); err != nil {
+			return false, fmt.Errorf("retire the AppArmor runtime bridge: %w", err)
+		}
+		return false, nil
+	}
+	state := hostapparmor.Probe(seam.root)
+	if !state.Enabled || !state.Restricted {
+		return false, nil
+	}
+	if _, err := hostapparmor.Ensure(ctx, hostapparmor.Options{Root: seam.root, Run: seam.run}); err != nil {
+		return false, fmt.Errorf("confine k0s with the AppArmor runtime profile: %w", err)
+	}
+	return true, nil
+}
+
+// appArmorRetired reports whether the hop's pin reaches the retirement
+// release or the running k0s binary advertises box's replacement.
+func (c converge) appArmorRetired(ctx context.Context, seam hostAppArmorSeam) bool {
+	if bootstrap.K0sManagesAppArmor(c.pins.K0s) {
+		return true
+	}
+	if seam.advertised != nil {
+		return seam.advertised(ctx)
+	}
+	return bootstrap.K0sAdvertisesAppArmorManagement(ctx, bootstrap.K0sBinaryPath)
+}
+
+// runtimeLabel reads the running k0s/containerd AppArmor label through the seam.
+func (c converge) runtimeLabel(seam hostAppArmorSeam) string {
+	if seam.current != nil {
+		return seam.current()
+	}
+	return runningK0sLabel()
+}
+
+// runtimeConfined reports whether the running k0s/containerd is already under
+// box's runtime profile.
+func (c converge) runtimeConfined(seam hostAppArmorSeam) bool {
+	return confinedByS5NRuntime(c.runtimeLabel(seam))
+}
+
+// confineHostRuntime restarts k0s once under the drop-in when the bridge is
+// active and no hop restarted it under the drop-in, then recreates only the
+// workloads whose pods carry a stacked host profile. The restart and the
+// targeted rollout finish before the trim and platform read the cluster.
+func (c converge) confineHostRuntime(ctx context.Context, active, hopRestarted, wasConfined bool) error {
+	if !active || wasConfined {
+		return nil
+	}
+	seam := c.appArmorSeam()
+	if !hopRestarted {
+		if err := runHostCommand(ctx, seam.run, "systemctl", "restart", "k0scontroller"); err != nil {
+			return fmt.Errorf("restarting k0s under the AppArmor runtime profile: %w", err)
+		}
+		ready := seam.ready
+		if ready == nil {
+			ready = waitForK0sAPI
+		}
+		if err := ready(ctx); err != nil {
+			return fmt.Errorf("waiting for the k0s API after the AppArmor runtime restart: %w", err)
+		}
+	}
+	apps, err := c.recreateSeedboxWorkloads(ctx, seam)
+	if err != nil {
+		return fmt.Errorf("recreate the apps under the AppArmor runtime profile: %w", err)
+	}
+	fact := "restarted under the " + hostapparmor.ProfileName + " profile; nothing to recreate"
+	if len(apps) > 0 {
+		fact = "restarted under the " + hostapparmor.ProfileName + " profile; recreated " + strings.Join(apps, ", ")
+	}
+	c.report().Rows([]say.Row{{
+		Mark:  say.MarkDone,
+		Name:  k0sRowName,
+		Facts: []string{fact},
+	}})
+	return nil
+}
+
+// recreateSeedboxWorkloads finds container processes whose AppArmor label
+// stacks a host path profile inside containerd's profile, maps them to their
+// pods and recreates only those pods' owning Deployments or StatefulSets.
+func (c converge) recreateSeedboxWorkloads(ctx context.Context, seam hostAppArmorSeam) ([]string, error) {
+	if seam.recreateWorkloads != nil {
+		return seam.recreateWorkloads(ctx)
+	}
+	namespace, err := c.seedboxNamespace()
+	if err != nil {
+		return nil, err
+	}
+	if namespace == "" {
+		return nil, nil
+	}
+	kc, err := resolveKubeconfig(c.kubeconfig, c.record)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := kube.Clientset(kc)
+	if err != nil {
+		return nil, fmt.Errorf("workload client for %s: %w", namespace, err)
+	}
+	return recreateStackedWorkloads(ctx, cs, namespace, stackedCgroups("/proc"), update.DefaultHealthWait, 2*time.Second)
+}
+
+// seedboxNamespace is the namespace whose workloads the confinement recreates:
+// the field when set, else the grant's namespace, else none for a bootstrap
+// that has not written a seedbox yet.
+func (c converge) seedboxNamespace() (string, error) {
+	if c.namespace != "" {
+		return c.namespace, nil
+	}
+	if c.grantPath == "" {
+		return "", nil
+	}
+	if _, err := os.Stat(c.grantPath); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", fmt.Errorf("stat %s: %w", c.grantPath, err)
+	}
+	sb, err := seedbox.Load(c.grantPath, c.valuesPath)
+	if err != nil {
+		return "", fmt.Errorf("load seedbox for the AppArmor rollout: %w", err)
+	}
+	return sb.Namespace()
+}
+
+// stackedHostProfile parses a label of the form
+// "<containerd profile>//&<host profile> (enforce)" and reports the stacked
+// host profile name unless it is the harmless "unconfined".
+func stackedHostProfile(label string) (string, bool) {
+	label = strings.TrimSpace(label)
+	i := strings.Index(label, "//&")
+	if i < 0 {
+		return "", false
+	}
+	name := label[i+3:]
+	if j := strings.IndexAny(name, " (/"); j >= 0 {
+		name = name[:j]
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || name == "unconfined" {
+		return "", false
+	}
+	return name, true
+}
+
+// stackedCgroups scans procRoot for processes whose AppArmor label stacks a
+// host path profile and returns their cgroup lines.
+func stackedCgroups(procRoot string) []string {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range entries {
+		if !entry.IsDir() || !allDigits(entry.Name()) {
+			continue
+		}
+		dir := filepath.Join(procRoot, entry.Name())
+		label := readProcFile(filepath.Join(dir, "attr/apparmor/current"))
+		if label == "" {
+			label = readProcFile(filepath.Join(dir, "attr/current"))
+		}
+		if _, ok := stackedHostProfile(label); !ok {
+			continue
+		}
+		cgroup := readProcFile(filepath.Join(dir, "cgroup"))
+		if cgroup != "" && !seen[cgroup] {
+			seen[cgroup] = true
+			out = append(out, cgroup)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+const (
+	kindDeployment      = "deployment"
+	kindStatefulSet     = "statefulset"
+	ownerKindDeployment = "Deployment"
+)
+
+type workloadTarget struct {
+	kind string
+	name string
+}
+
+type stackedPod struct {
+	name string
+	uid  types.UID
+}
+
+// recreateStackedWorkloads deletes every pod in namespace whose process
+// carries a stacked host profile, then waits until each owning Deployment or
+// StatefulSet has a Ready replacement pod with a new UID. It returns the
+// sorted app names it recreated.
+func recreateStackedWorkloads(ctx context.Context, cs kubernetes.Interface, namespace string, cgroups []string, budget, poll time.Duration) ([]string, error) {
+	if len(cgroups) == 0 {
+		return nil, nil
+	}
+	pods, err := cs.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list pods in %s: %w", namespace, err)
+	}
+	targets := map[workloadTarget]map[types.UID]bool{}
+	apps := map[string]bool{}
+	var stacked []stackedPod
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !podInCgroups(pod.UID, cgroups) {
+			continue
+		}
+		target, app, ok, err := owningWorkload(ctx, cs, namespace, pod)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			// A Job or bare pod is short-lived: its next run starts under the
+			// confined runtime, so there is nothing to recreate here.
+			continue
+		}
+		if targets[target] == nil {
+			targets[target] = map[types.UID]bool{}
+		}
+		targets[target][pod.UID] = true
+		stacked = append(stacked, stackedPod{name: pod.Name, uid: pod.UID})
+		if app == "" {
+			app = target.name
+		}
+		apps[app] = true
+	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	sort.Slice(stacked, func(i, j int) bool { return stacked[i].name < stacked[j].name })
+	for _, pod := range stacked {
+		uid := pod.uid
+		err := cs.CoreV1().Pods(namespace).Delete(ctx, pod.name, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid},
+		})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("delete stacked pod %s in %s: %w", pod.name, namespace, err)
+		}
+	}
+	var notReady []string
+	waited, err := wait.Until(ctx, budget, poll, func(ctx context.Context) (bool, error) {
+		ready, not, err := replacementsReady(ctx, cs, namespace, targets)
+		if err != nil {
+			return false, err
+		}
+		notReady = not
+		return ready, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !waited.Done {
+		return nil, fmt.Errorf("the recreated workloads are not ready %s after the AppArmor restart: %s", budget, strings.Join(notReady, ", "))
+	}
+	names := make([]string, 0, len(apps))
+	for app := range apps {
+		names = append(names, app)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// replacementsReady reports whether every target has at least as many Ready
+// pods with new UIDs as pods deleted for it.
+func replacementsReady(ctx context.Context, cs kubernetes.Interface, namespace string, old map[workloadTarget]map[types.UID]bool) (bool, []string, error) {
+	pods, err := cs.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false, nil, fmt.Errorf("list pods in %s: %w", namespace, err)
+	}
+	needDeployments := false
+	for target := range old {
+		if target.kind == kindDeployment {
+			needDeployments = true
+			break
+		}
+	}
+	replicaOwners := map[string]string{}
+	if needDeployments {
+		sets, err := cs.AppsV1().ReplicaSets(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, nil, fmt.Errorf("list ReplicaSets in %s: %w", namespace, err)
+		}
+		for i := range sets.Items {
+			rs := &sets.Items[i]
+			for _, ref := range rs.OwnerReferences {
+				if ref.Kind == ownerKindDeployment {
+					replicaOwners[rs.Name] = ref.Name
+					break
+				}
+			}
+		}
+	}
+	ready := map[workloadTarget]int{}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.DeletionTimestamp != nil || !podRunningAndReady(pod) {
+			continue
+		}
+		target, ok := podWorkloadTarget(pod, replicaOwners)
+		if !ok {
+			continue
+		}
+		oldUIDs, tracked := old[target]
+		if !tracked || oldUIDs[pod.UID] {
+			continue
+		}
+		ready[target]++
+	}
+	keys := make([]workloadTarget, 0, len(old))
+	for target := range old {
+		keys = append(keys, target)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return keys[i].kind+"/"+keys[i].name < keys[j].kind+"/"+keys[j].name
+	})
+	var notReady []string
+	for _, target := range keys {
+		if ready[target] < len(old[target]) {
+			notReady = append(notReady, target.kind+"/"+target.name)
+		}
+	}
+	return len(notReady) == 0, notReady, nil
+}
+
+// podWorkloadTarget maps a live pod to its Deployment or StatefulSet through
+// its owner references; replicaOwners maps ReplicaSet names to their Deployment.
+func podWorkloadTarget(pod *corev1.Pod, replicaOwners map[string]string) (workloadTarget, bool) {
+	for _, ref := range pod.OwnerReferences {
+		switch ref.Kind {
+		case "StatefulSet":
+			return workloadTarget{kind: kindStatefulSet, name: ref.Name}, true
+		case ownerKindDeployment:
+			return workloadTarget{kind: kindDeployment, name: ref.Name}, true
+		case "ReplicaSet":
+			if name, ok := replicaOwners[ref.Name]; ok {
+				return workloadTarget{kind: kindDeployment, name: name}, true
+			}
+		}
+	}
+	return workloadTarget{}, false
+}
+
+func podInCgroups(uid types.UID, cgroups []string) bool {
+	id := string(uid)
+	under := strings.ReplaceAll(id, "-", "_")
+	for _, cgroup := range cgroups {
+		if strings.Contains(cgroup, id) || strings.Contains(cgroup, under) {
+			return true
+		}
+	}
+	return false
+}
+
+// podRunningAndReady reports whether the kubelet has the pod Running with its
+// Ready condition true.
+func podRunningAndReady(pod *corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodRunning {
+		return false
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodReady {
+			return cond.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// owningWorkload returns the Deployment or StatefulSet owning a stacked pod. A
+// Job's pod or a bare pod has none (ok is false): it is short-lived and its next
+// run starts under the confined runtime. A ReplicaSet without a Deployment is
+// unexpected and an error.
+func owningWorkload(ctx context.Context, cs kubernetes.Interface, namespace string, pod *corev1.Pod) (target workloadTarget, app string, ok bool, err error) {
+	app = pod.Labels["s5n.io/app"]
+	if app == "" {
+		app = pod.Labels["app.kubernetes.io/name"]
+	}
+	for _, ref := range pod.OwnerReferences {
+		switch ref.Kind {
+		case "StatefulSet":
+			return workloadTarget{kind: kindStatefulSet, name: ref.Name}, app, true, nil
+		case ownerKindDeployment:
+			return workloadTarget{kind: kindDeployment, name: ref.Name}, app, true, nil
+		case "ReplicaSet":
+			rs, err := cs.AppsV1().ReplicaSets(namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+			if err != nil {
+				return workloadTarget{}, "", false, fmt.Errorf("read ReplicaSet %s of pod %s in %s: %w", ref.Name, pod.Name, namespace, err)
+			}
+			for _, owner := range rs.OwnerReferences {
+				if owner.Kind == ownerKindDeployment {
+					return workloadTarget{kind: kindDeployment, name: owner.Name}, app, true, nil
+				}
+			}
+			return workloadTarget{}, "", false, fmt.Errorf("ReplicaSet %s of pod %s has no owning Deployment", ref.Name, pod.Name)
+		}
+	}
+	return workloadTarget{}, app, false, nil
+}
+
+// confinedByS5NRuntime reports whether an AppArmor process label names box's
+// runtime profile, with or without a mode suffix.
+func confinedByS5NRuntime(label string) bool {
+	label = strings.TrimSpace(label)
+	return label == hostapparmor.ProfileName || strings.HasPrefix(label, hostapparmor.ProfileName+" (")
+}
+
+// runningK0sLabel reads the running controller's AppArmor label, or
+// containerd's when no k0s process is visible.
+func runningK0sLabel() string {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return ""
+	}
+	containerdLabel := ""
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid := entry.Name()
+		digits := pid != ""
+		for _, r := range pid {
+			if r < '0' || r > '9' {
+				digits = false
+				break
+			}
+		}
+		if !digits {
+			continue
+		}
+		comm := readProcFile("/proc/" + pid + "/comm")
+		if comm != "k0s" && comm != "containerd" {
+			continue
+		}
+		label := readProcFile("/proc/" + pid + "/attr/apparmor/current")
+		if label == "" {
+			label = readProcFile("/proc/" + pid + "/attr/current")
+		}
+		if label == "" {
+			continue
+		}
+		if comm == "k0s" {
+			return label
+		}
+		if containerdLabel == "" {
+			containerdLabel = label
+		}
+	}
+	return containerdLabel
+}
+
+func readProcFile(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// waitForK0sAPI polls the admin kubeconfig until the restarted controller
+// answers, within the same budget the k0s trim restart uses.
+func waitForK0sAPI(ctx context.Context) error {
+	ready := bootstrap.APIReadiness{ConfigPath: bootstrap.K0sAdminConfig}
+	timeout, interval := bootstrap.DefaultTrimTimeout, bootstrap.DefaultTrimInterval
+	var last error
+	waited, err := wait.Until(ctx, timeout, interval, func(ctx context.Context) (bool, error) {
+		last = ready.Ready(ctx)
+		return last == nil, nil
+	})
+	if err != nil {
+		return err
+	}
+	if waited.Done {
+		return nil
+	}
+	return fmt.Errorf("the k0s API is not ready %s after the restart: %w", timeout, last)
+}
+
+// runHostCommand runs one host command through the seam or this host.
+func runHostCommand(ctx context.Context, run func(context.Context, string, ...string) error, name string, args ...string) error {
+	if run != nil {
+		return run(ctx, name, args...)
+	}
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if err != nil {
+		if said := strings.TrimSpace(string(out)); said != "" {
+			return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, said)
+		}
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
 	return nil
 }
