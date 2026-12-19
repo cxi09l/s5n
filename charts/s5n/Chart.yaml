@@ -2,8 +2,8 @@ apiVersion: v2
 name: s5n
 description: swizzin on Kubernetes — a wired, hardlink-safe seedbox stack in one release
 type: application
-version: 0.8.32
-appVersion: "0.8.32"
+version: 0.8.33
+appVersion: "0.8.33"
 # Distribution-agnostic: vanilla, k0s, k3s, managed. A floor, never a ceiling: 1.30 is
 # where ValidatingAdmissionPolicy is GA, and the platform layer binds one to every user
 # namespace to enforce the grant.
@@ -46,6 +46,8 @@ keywords: [seedbox, swizzin, sonarr, radarr, prowlarr, qbittorrent]
 # an optional `global.appArmor`, false by default, which an older box never writes.
 # upgrade-from stays 0.6.0: the upgrade scenario still installs the published 0.6.0 and
 # updates it to this one.
+# 0.8.33 keeps both: the s5n-prep tag moves with rpc-filter's new rewrite, and box blesses
+# s5n-prep by repository, not tag, so a 0.8.32 box admits it. Values are unchanged.
 # The floors are checked by hack/release floors.
 annotations:
   box.s5n/min-box: "0.8.32"

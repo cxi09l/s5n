@@ -77,7 +77,14 @@ if ($mode === "seed") {
     $hash = strtoupper($argv[2]);
     $torrent = $argv[3];
     $directory = $argv[4];
-    $loaded = rpc_call("load.start", array("", $torrent, "d.directory.set=" . $directory));
+    // d.directory.set at the daemon's default is refused from 0.16.30 on and
+    // leaves the torrent unopened; loading without the command lands there.
+    $args = array("", $torrent);
+    $default = rpc_call("directory.default");
+    if (rtrim((string) $default, "/") !== rtrim($directory, "/")) {
+        $args[] = "d.directory.set=" . $directory;
+    }
+    $loaded = rpc_call("load.start", $args);
     if ($loaded === null || strpos($loaded, "fault:") === 0) {
         fwrite(STDERR, "load.start " . $torrent . ": " . var_export($loaded, true) . "\n");
         exit(1);
@@ -184,13 +191,121 @@ if ($mode === "check") {
     exit(0);
 }
 
+if ($mode === "added") {
+    $hash = strtoupper($argv[2]);
+    $directory = $argv[3];
+    $present = null;
+    for ($i = 0; $i < 120; $i++) {
+        $present = rpc_call("d.hash", array($hash));
+        if ($present === $hash) {
+            break;
+        }
+        sleep(1);
+    }
+    if ($present !== $hash) {
+        fwrite(STDERR, "the daemon holds no torrent " . $hash . ": " . var_export($present, true) . "\n");
+        exit(1);
+    }
+    $state = array();
+    for ($i = 0; $i < 180; $i++) {
+        $state["directory"] = rpc_call("d.directory", array($hash));
+        $state["message"] = rpc_call("d.message", array($hash));
+        $state["complete"] = rpc_call("d.complete", array($hash));
+        $state["hashing"] = rpc_call("d.hashing", array($hash));
+        $state["bytes_done"] = rpc_call("d.bytes_done", array($hash));
+        $state["size_bytes"] = rpc_call("d.size_bytes", array($hash));
+        $state["left_bytes"] = rpc_call("d.left_bytes", array($hash));
+        if ($state["complete"] === "1" && $state["hashing"] === "0") {
+            break;
+        }
+        if (strpos((string) $state["message"], "Download directory is protected") !== false) {
+            break;
+        }
+        sleep(1);
+    }
+    if (rtrim((string) $state["directory"], "/") !== rtrim($directory, "/")) {
+        fwrite(STDERR, "the added torrent loads from " . var_export($state["directory"], true) . ", want " . $directory . "\n");
+        exit(1);
+    }
+    if ($state["message"] !== "") {
+        fwrite(STDERR, "the added torrent left d.message " . var_export($state["message"], true) . "\n");
+        exit(1);
+    }
+    if ($state["complete"] !== "1" || $state["hashing"] !== "0") {
+        fwrite(STDERR, "the added torrent never completed: " . json_encode($state) . "\n");
+        exit(1);
+    }
+    if ($state["bytes_done"] !== $state["size_bytes"] || $state["left_bytes"] !== "0") {
+        fwrite(STDERR, "the added torrent is " . $state["bytes_done"] . " of " . $state["size_bytes"] . " bytes, " . $state["left_bytes"] . " left\n");
+        exit(1);
+    }
+    exit(0);
+}
+
 fwrite(STDERR, "unknown mode " . $mode . "\n");
 exit(2);
 PHP
 )
 
-# e2e_app_rtorrent_rpc <namespace> <target> <mode> [args...]: one of the two
-# conversations above, from inside the pod whose files it reads.
+# E2E_APP_RTORRENT_ADD adds at the default directory through ruTorrent's own PHP in the
+# rutorrent container: a small single-file torrent already under /data/downloads, a blank
+# save path or the browser's trailing-slash default; it prints the hash on success.
+E2E_APP_RTORRENT_ADD=$(cat <<'PHP'
+ini_set('display_errors', 'stderr');
+error_reporting(E_ALL);
+
+$login = $argv[1];
+$case = $argv[2];
+$name = $argv[3];
+$data = "s5n e2e: a file added at the default directory (" . $case . ")\n";
+$dataFile = "/data/downloads/" . $name;
+$file = $dataFile . ".torrent";
+if (file_put_contents($dataFile, $data) === false) {
+    fwrite(STDERR, "could not write " . $dataFile . "\n");
+    exit(1);
+}
+$piece = sha1($data, true);
+$info = "d"
+    . "6:length" . "i" . strlen($data) . "e"
+    . "4:name" . strlen($name) . ":" . $name
+    . "12:piece length" . "i16384e"
+    . "6:pieces" . strlen($piece) . ":" . $piece
+    . "e";
+$bytes = "d"
+    . "4:info" . $info
+    . "e";
+if (file_put_contents($file, $bytes) === false) {
+    fwrite(STDERR, "could not write " . $file . "\n");
+    exit(1);
+}
+$expected = strtoupper(sha1($info));
+
+$_SERVER['REMOTE_USER'] = $login;
+require '/srv/rutorrent/php/rtorrent.php';
+
+if ($case === "blank") {
+    $dir = null;
+} elseif ($case === "picked") {
+    $dir = rtrim(rTorrentSettings::get()->directory, '/') . '/';
+} else {
+    fwrite(STDERR, "unknown add case " . $case . "\n");
+    exit(2);
+}
+$hash = rTorrent::sendTorrent(new Torrent($file), true, true, $dir, null, false, false, true, null);
+if ($hash === false || !is_string($hash) || $hash === "") {
+    fwrite(STDERR, "sendTorrent(" . $case . ") returned " . var_export($hash, true) . "\n");
+    exit(1);
+}
+if (strtoupper($hash) !== $expected) {
+    fwrite(STDERR, "sendTorrent(" . $case . ") returned " . $hash . ", want " . $expected . "\n");
+    exit(1);
+}
+echo $expected . "\n";
+PHP
+)
+
+# e2e_app_rtorrent_rpc <namespace> <target> <mode> [args...]: one of the modes
+# above, from inside the pod whose files it reads.
 e2e_app_rtorrent_rpc() { # e2e_app_rtorrent_rpc <namespace> <target> <mode> [args...]
   local ns=$1 target=$2
   shift 2
@@ -200,8 +315,9 @@ e2e_app_rtorrent_rpc() { # e2e_app_rtorrent_rpc <namespace> <target> <mode> [arg
 # e2e_app_rtorrent_source <src>: one torrent added to the source daemon over its
 # own XML-RPC, from a .torrent this script makes over a file under the source's
 # downloads. load.start with d.directory.set is the call the Arrs send
-# (RTorrentProxy.cs:166-186 at 5.0.0.3041); d.save_full_session is what writes the
-# merged <hash>.torrent a restart loads (src/session/download_storer.cc:85-95 at
+# (RTorrentProxy.cs:166-186 at 5.0.0.3041), except the source directory is its
+# own default, where a newer rTorrent refuses it; d.save_full_session is what
+# writes the merged <hash>.torrent a restart loads (src/session/download_storer.cc:85-95 at
 # v0.16.29), so the session the migration carries holds the source's directory.
 # e2e_app_rtorrent_before_start: the source's own rc -- its session and download
 # directories, its peer range, the one line the chart does not own naming a path the
@@ -338,5 +454,19 @@ PY
     { echo "${CONFIG_PATH}/rtorrent/sessions/${hash^^}.torrent is not there: the session was not moved to the chart's directory"; return 1; }
   [ ! -e "$CONFIG_PATH/rtorrent/.sessions" ] ||
     { echo "${CONFIG_PATH}/rtorrent/.sessions is still there: the source's session tree is a copy the daemon never reads"; return 1; }
+  # Adds through ruTorrent's own PHP: a blank save path, and the trailing-slash path
+  # its directory browser returns at the default. A daemon that refuses d.directory.set
+  # for the default directory leaves the second with d.message set.
+  local add_blank add_picked
+  add_blank=$($K -n "$NS" exec rtorrent-0 -c rutorrent -- php -r "$E2E_APP_RTORRENT_ADD" "$LOGIN" blank s5n-e2e-default-blank.bin) ||
+    { echo "the ruTorrent add with a blank save path failed"; return 1; }
+  e2e_app_rtorrent_rpc "$NS" pod/rtorrent-0 added "$add_blank" /data/downloads ||
+    { echo "  the blank save-path add did not land at /data/downloads cleanly"; return 1; }
+  echo "  rtorrent: blank save-path add checked complete at /data/downloads"
+  add_picked=$($K -n "$NS" exec rtorrent-0 -c rutorrent -- php -r "$E2E_APP_RTORRENT_ADD" "$LOGIN" picked s5n-e2e-default-picked.bin) ||
+    { echo "the ruTorrent add with the picked default directory failed"; return 1; }
+  e2e_app_rtorrent_rpc "$NS" pod/rtorrent-0 added "$add_picked" /data/downloads ||
+    { echo "  the picked default-directory add did not land at /data/downloads cleanly"; return 1; }
+  echo "  rtorrent: picked default-directory add checked complete at /data/downloads"
   echo "  rtorrent: the daemon listens on ${port}, and the rc keeps the person's line with the box's path"
 }
