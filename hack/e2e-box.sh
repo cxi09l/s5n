@@ -257,8 +257,9 @@ all_run() {
     exit 1
   }
   log "building the s5n and s5n-prep images, box ${chart_version} and the chart package once for all ${#ALL_SCENARIOS[@]} scenarios"
-  docker build -q -t "$IMAGE" .
-  docker build -q -f Dockerfile.prep -t "$PREP_IMAGE" .
+  # No -q: --quiet hides a failed RUN's own error under the final exit code.
+  docker build -t "$IMAGE" .
+  docker build -f Dockerfile.prep -t "$PREP_IMAGE" .
   # The key every scenario's chart is signed with, compiled into the one box they run.
   signing_setup "$prebuilt/signing"
   export S5N_E2E_SIGNING_DIR=$SIGN_DIR
@@ -611,8 +612,9 @@ if [ -n "$PREBUILT" ]; then
   log "loading the s5n and s5n-prep images all built once into ${CLUSTER}"
 else
   log "building the s5n and s5n-prep images (the wiring Job, dashboard API and the app pods' init commands)"
-  docker build -q -t "$IMAGE" .
-  docker build -q -f Dockerfile.prep -t "$PREP_IMAGE" .
+  # No -q: --quiet hides a failed RUN's own error under the final exit code.
+  docker build -t "$IMAGE" .
+  docker build -f Dockerfile.prep -t "$PREP_IMAGE" .
 fi
 $KIND load docker-image --name "$CLUSTER" "$IMAGE"
 $KIND load docker-image --name "$CLUSTER" "$PREP_IMAGE"
