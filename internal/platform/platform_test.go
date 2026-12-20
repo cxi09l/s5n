@@ -182,9 +182,11 @@ func (f *fakeProbe) Address(_ context.Context, timeout time.Duration) (GatewayAn
 	if len(f.answers) > 1 {
 		f.answers = f.answers[1:]
 	}
-	// An answer with an address means Programmed too, unless a test says otherwise.
+	// An answer with an address means Programmed with a complete proxy rollout too,
+	// unless a test says otherwise.
 	if answer.Address != "" && answer.Status == "" {
 		answer.Status = "True"
+		answer.ProxyReady = true
 	}
 	return answer, nil
 }
@@ -718,6 +720,7 @@ func TestApplyInstallsInOrder(t *testing.T) {
 		"Deployment cert-manager/cert-manager-cainjector",
 		"Deployment metallb-system/metallb-controller",
 		"DaemonSet metallb-system/metallb-speaker",
+		"DNS kube-system/kube-dns",
 	}
 	if strings.Join(waits, ",") != strings.Join(want, ",") {
 		t.Fatalf("waits = %v, want %v", waits, want)
@@ -775,6 +778,7 @@ func TestApplySkipsMetalLBWhenTheGatewayGetsAnAddress(t *testing.T) {
 		"confirm",
 		"install:" + EnvoyGatewayRelease,
 		"await:Deployment envoy-gateway-system/envoy-gateway",
+		"await:DNS kube-system/kube-dns",
 		"apply:Namespace",
 		"apply:ClusterIssuer",
 		"certificate-ready",
@@ -792,6 +796,23 @@ func TestApplySkipsMetalLBWhenTheGatewayGetsAnAddress(t *testing.T) {
 	}
 	if !strings.Contains(f.log.String(), "the Gateway answers on 10.0.0.50:80 (HTTP 404)") {
 		t.Fatalf("box did not print the reachability result: %q", f.log.String())
+	}
+}
+
+// The proxy gets its readiness listener over xDS and resolves the controller by
+// name: the Gateway is applied only once cluster DNS has an answer.
+func TestApplyWaitsForClusterDNSBeforeApplyingTheGateway(t *testing.T) {
+	f := newFixture()
+	f.probe.answers = []GatewayAnswer{{Address: "10.0.0.50"}}
+
+	if _, err := f.d.Apply(context.Background(), notProbed(bootstrap.ModeAuto)); err != nil {
+		t.Fatal(err)
+	}
+	got := f.tr.String()
+	dns := strings.Index(got, "await:DNS kube-system/kube-dns")
+	gw := strings.Index(got, "apply:Namespace")
+	if dns < 0 || gw < 0 || dns > gw {
+		t.Fatalf("trace = %s, want the cluster DNS wait before the Gateway is applied", got)
 	}
 }
 
@@ -822,6 +843,7 @@ func TestApplyInstallsMetalLBOnAddressNotAssigned(t *testing.T) {
 		"confirm",
 		"install:" + EnvoyGatewayRelease,
 		"await:Deployment envoy-gateway-system/envoy-gateway",
+		"await:DNS kube-system/kube-dns",
 		"apply:Namespace",
 		"apply:ClusterIssuer",
 		"certificate-ready",
@@ -873,6 +895,31 @@ func TestApplyStopsOnAnAddressThatIsNotProgrammed(t *testing.T) {
 	}
 	if f.probe.reachCalls != 0 {
 		t.Fatal("the reachability check ran on a Gateway that had already failed")
+	}
+}
+
+// A Gateway whose controller says Programmed while its Envoy proxy rollout is still
+// incomplete is refused with the proxy's state, not called ready on the condition alone.
+func TestApplyStopsWhenProgrammedButProxyRolloutIncomplete(t *testing.T) {
+	f := newFixture()
+	f.probe.answers = []GatewayAnswer{{
+		Address: "172.18.255.239",
+		Status:  "True",
+		Reason:  "Programmed",
+		Message: "Address assigned",
+	}}
+
+	_, err := f.d.Apply(context.Background(), notProbed(bootstrap.ModeAuto))
+	if err == nil {
+		t.Fatal("box accepted a Gateway with an incomplete proxy rollout")
+	}
+	for _, want := range []string{"has address 172.18.255.239 but its Envoy proxy rollout is not complete", "Programmed: Address assigned"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal does not say %q: %v", want, err)
+		}
+	}
+	if len(f.rel.installed) != 1 || f.rel.installed[0].Name != EnvoyGatewayRelease {
+		t.Fatalf("releases = %+v, want only Envoy Gateway", f.rel.installed)
 	}
 }
 
@@ -1145,7 +1192,7 @@ func TestApplyVerifiesPinnedReleases(t *testing.T) {
 		t.Fatalf("the plan did not say the release is already there: %q", f.log.String())
 	}
 	// Readiness is still checked: a no-op run is verification, not silence.
-	if len(f.cl.awaits) != 6 {
+	if len(f.cl.awaits) != 7 {
 		t.Fatalf("waits = %v, want every readiness check", f.cl.awaits)
 	}
 }
@@ -1826,6 +1873,28 @@ func TestALooseStepSaysItsPlanLine(t *testing.T) {
 	op := componentOp("", s)
 	if op.Name != "admission policies" || op.StartLine() != "admission policies" {
 		t.Fatalf("op = %+v, want the plan's line", op)
+	}
+}
+
+// A Gateway whose proxy rollout box verified while the controller still reports
+// NoResources names that source in the detail line rather than claiming the controller
+// said Programmed.
+func TestTheProxyFallbackIsNamedInTheGatewayDetail(t *testing.T) {
+	f := newFixture()
+	f.probe.answers = []GatewayAnswer{{
+		Address: "192.0.2.10", Status: "False", Reason: gatewayNoResources,
+		Message: "Envoy replicas unavailable", ProxyReady: true,
+	}}
+	answer, err := f.d.gatewayAddress(context.Background(), bootstrap.ModeAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.Programmed() || !answer.Ready() {
+		t.Fatalf("answer = %+v, want controller still False and ready through the proxy", answer)
+	}
+	want := "the Gateway already has an address: 192.0.2.10; MetalLB and its address pool are not installed (Envoy proxy rollout complete; controller status still NoResources)"
+	if !strings.Contains(f.log.String(), want) {
+		t.Fatalf("detail does not name the proxy fallback:\n%s", f.log.String())
 	}
 }
 

@@ -1,12 +1,23 @@
 package platform
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 
 	"github.com/swizzin/s5n/internal/bootstrap"
 )
@@ -239,5 +250,123 @@ func TestCertificateStatusWithoutAReadyCondition(t *testing.T) {
 	only := map[string]any{"conditions": []any{map[string]any{"type": "Issuing", "status": "True", "reason": "IncorrectIssuer"}}}
 	if ready, why := CertificateStatus(only, 2); ready || why == "" {
 		t.Fatalf("CertificateStatus(only Issuing, 2) = %v, %q: a certificate with no Ready condition was read as ready", ready, why)
+	}
+}
+
+// The DNS wait is satisfied by a ready endpoint of the cluster DNS Service, and a
+// cluster without that Service has no resolver to wait on.
+func TestAwaitDNSWaitsForAReadyEndpoint(t *testing.T) {
+	ctx := context.Background()
+	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: kubeDNSNamespace, Name: kubeDNSService}}
+	slice := func(ready bool) *discoveryv1.EndpointSlice {
+		return &discoveryv1.EndpointSlice{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: kubeDNSNamespace,
+				Name:      kubeDNSService + "-probe",
+				Labels:    map[string]string{discoveryv1.LabelServiceName: kubeDNSService},
+			},
+			AddressType: discoveryv1.AddressTypeIPv4,
+			Endpoints: []discoveryv1.Endpoint{{
+				Addresses:  []string{"10.96.0.10"},
+				Conditions: discoveryv1.EndpointConditions{Ready: &ready},
+			}},
+		}
+	}
+	notReady := false
+	k := &Kubernetes{
+		cs:      fake.NewSimpleClientset(service, slice(notReady)),
+		Timeout: 20 * time.Millisecond,
+		Poll:    5 * time.Millisecond,
+	}
+	err := k.Await(ctx, Wait{Kind: WaitDNS, Namespace: kubeDNSNamespace, Name: kubeDNSService})
+	if !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Await without a ready endpoint = %v, want ErrNotReady", err)
+	}
+	k.cs = fake.NewSimpleClientset(service, slice(true))
+	if err := k.Await(ctx, Wait{Kind: WaitDNS, Namespace: kubeDNSNamespace, Name: kubeDNSService}); err != nil {
+		t.Fatalf("Await with a ready endpoint: %v", err)
+	}
+	k.cs = fake.NewSimpleClientset()
+	if err := k.Await(ctx, Wait{Kind: WaitDNS, Namespace: kubeDNSNamespace, Name: kubeDNSService}); err != nil {
+		t.Fatalf("Await without the kube-dns Service: %v", err)
+	}
+}
+
+// A cluster DNS workload can exist before its Service is created; WaitDNS must wait
+// for the Service instead of passing immediately.
+func TestAwaitDNSWaitsWhileTheServiceIsNotCreatedYet(t *testing.T) {
+	coredns := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: kubeDNSNamespace}}
+	k := &Kubernetes{
+		cs:      fake.NewSimpleClientset(coredns),
+		Timeout: 20 * time.Millisecond,
+		Poll:    5 * time.Millisecond,
+	}
+	err := k.Await(context.Background(), Wait{Kind: WaitDNS, Namespace: kubeDNSNamespace, Name: kubeDNSService})
+	if !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Await with CoreDNS deployed and its Service missing = %v, want ErrNotReady", err)
+	}
+}
+
+// A stalled API request is cancelled by the wait's own deadline instead of holding
+// Await past its bound.
+func TestAwaitDNSIsBoundedWhenTheAPIStalls(t *testing.T) {
+	cs, err := kubernetes.NewForConfig(&rest.Config{
+		Host: "http://127.0.0.1",
+		WrapTransport: func(http.RoundTripper) http.RoundTripper {
+			return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &Kubernetes{cs: cs, Timeout: 30 * time.Millisecond, Poll: 5 * time.Millisecond}
+	start := time.Now()
+	err = k.Await(context.Background(), Wait{Kind: WaitDNS, Namespace: kubeDNSNamespace, Name: kubeDNSService})
+	if !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Await with a stalled API = %v, want ErrNotReady", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("Await took %s with a 30ms timeout", elapsed)
+	}
+}
+
+// The cluster DNS Service is named coredns on some clusters; the WaitDNS gate must
+// wait on that Service too instead of treating the missing kube-dns name as no DNS.
+func TestAwaitDNSRecognisesCorednsNamedService(t *testing.T) {
+	ctx := context.Background()
+	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+		Namespace: kubeDNSNamespace,
+		Name:      "coredns",
+		Labels:    map[string]string{"k8s-app": "kube-dns"},
+	}}
+	ready := false
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: kubeDNSNamespace,
+			Name:      "coredns-probe",
+			Labels:    map[string]string{discoveryv1.LabelServiceName: "coredns"},
+		},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints: []discoveryv1.Endpoint{{
+			Addresses:  []string{"10.96.0.10"},
+			Conditions: discoveryv1.EndpointConditions{Ready: &ready},
+		}},
+	}
+	k := &Kubernetes{
+		cs:      fake.NewSimpleClientset(service, slice),
+		Timeout: 20 * time.Millisecond,
+		Poll:    5 * time.Millisecond,
+	}
+	err := k.Await(ctx, Wait{Kind: WaitDNS, Namespace: kubeDNSNamespace, Name: kubeDNSService})
+	if !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Await with coredns unready = %v, want ErrNotReady", err)
+	}
+	ready = true
+	k.cs = fake.NewSimpleClientset(service, slice)
+	if err := k.Await(ctx, Wait{Kind: WaitDNS, Namespace: kubeDNSNamespace, Name: kubeDNSService}); err != nil {
+		t.Fatalf("Await with a ready coredns endpoint: %v", err)
 	}
 }
