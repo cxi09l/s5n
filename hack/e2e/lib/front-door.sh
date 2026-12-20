@@ -25,6 +25,40 @@ assert_front_door() {
   local hdrs="$WORK/front-door-headers.txt"
   local code location
 
+  # A reserved escape in a client path must be refused at the edge, not read
+  # differently by the login and the route: Authelia decodes it and exempts the
+  # client path, while Envoy's segment-prefix match falls to the base rule that
+  # keeps the login's headers. Signed in, Authelia's one-factor would admit these
+  # shapes, so the 403 must be the Gateway's own. Query escapes and a
+  # double-encoded %253F are not path escapes and must still reach the app.
+  reserved_escapes_refused() { # <label> <client path>
+    local label=$1 client=$2 shape suffix
+    for shape in '%3F/x' '%3f/x' '%23x' '%3Bx'; do
+      : >"$WORK/reserved-headers"
+      code=$(curl -sS --path-as-is -o "$WORK/reserved-body" -D "$WORK/reserved-headers" -w '%{http_code}' \
+        -b "$jar" -H "Remote-User: ${LOGIN}" \
+        --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
+        "https://${DOMAIN}${client}${shape}" 2>"$WORK/front-door.err" || true)
+      echo "  edge path ${label} ${client}${shape} signed in: ${code}"
+      if [ "$code" != 403 ] || ! grep -q '^RBAC: access denied' "$WORK/reserved-body"; then
+        echo "${label} ${client}${shape} answered ${code}, want the Gateway's 403: the reserved escape reached the app or missed the edge's path rule"; fail=1
+      fi
+      if grep -qi '^set-cookie:' "$WORK/reserved-headers"; then
+        echo "${label} ${client}${shape} set a cookie on a refused path"; fail=1
+      fi
+    done
+    for suffix in '?probe=%3F%23%3B' '/%253F/x'; do
+      code=$(curl -sS --path-as-is -o "$WORK/reserved-body" -w '%{http_code}' \
+        -b "$jar" -H "Remote-User: ${LOGIN}" \
+        --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
+        "https://${DOMAIN}${client}${suffix}" 2>"$WORK/front-door.err" || true)
+      echo "  edge path ${label} ${client}${suffix} signed in: ${code}"
+      if [ "$code" = 403 ] || grep -q '^RBAC: access denied' "$WORK/reserved-body"; then
+        echo "${label} ${client}${suffix} was refused (${code}): query escapes and %253F are not path escapes"; fail=1
+      fi
+    done
+  }
+
   # A person signs in at the portal; the app path is where they were going.
   rm -f "$jar"
   portal_login "$jar" "$LOGIN" "$AUTHELIA_PASSWORD" "https://${DOMAIN}/tautulli/" "$addr" "$ca"
@@ -321,6 +355,7 @@ PYNAVREST
       302:*"/auth/"*) : ;;
       *) echo "a non-exempt path with a forged header answered ${code} ${nav_sent}, not the portal"; fail=1 ;;
     esac
+    reserved_escapes_refused navidrome /navidrome/rest
   fi
 
   # An e-reader reads Calibre-Web's OPDS feed, which authenticates with HTTP basic auth
@@ -356,6 +391,11 @@ PYNAVREST
       302:*"/auth/"*) : ;;
       *) echo "a non-exempt path with a forged header answered ${code} ${cw_sent}, not the portal"; fail=1 ;;
     esac
+    reserved_escapes_refused calibre-web /calibre-web/opds
+  fi
+
+  if $K -n "$NS" get statefulset jfa-go >/dev/null 2>&1; then
+    reserved_escapes_refused jfa-go /jfa-go/invite
   fi
 }
 

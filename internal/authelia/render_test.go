@@ -271,6 +271,35 @@ func TestRenderedPortalRoute(t *testing.T) {
 	}
 }
 
+// Reserved escapes in the path must be refused at the Gateway: Authelia decodes
+// %3F before its access rules while Envoy's path_separated_prefix does not, so a
+// request could bypass the login and still reach the app's base rule with the
+// login's headers. The rule reads the raw :path and leaves query escapes alone.
+func TestRenderedSecurityPolicyRefusesReservedPathEscapes(t *testing.T) {
+	manifests, err := RenderManifests(testManifests())
+	if err != nil {
+		t.Fatalf("RenderManifests: %v", err)
+	}
+	policy := docOfKind(t, manifests, "SecurityPolicy")
+	spec, _ := policy["spec"].(map[string]any)
+	authorization, _ := spec["authorization"].(map[string]any)
+	if authorization["defaultAction"] != "Allow" {
+		t.Fatalf("authorization.defaultAction = %v, want Allow with one deny rule", authorization["defaultAction"])
+	}
+	rules, _ := authorization["rules"].([]any)
+	if len(rules) != 1 {
+		t.Fatalf("authorization.rules = %v, want one deny rule", authorization["rules"])
+	}
+	rule, _ := rules[0].(map[string]any)
+	if rule["name"] != "deny-reserved-escapes" || rule["action"] != "Deny" {
+		t.Fatalf("authorization.rules[0] = %v, want deny-reserved-escapes Deny", rule)
+	}
+	const wantCEL = "request.headers[':path'].matches('^[^?]*(%3[fF]|%23|%3[bB])')"
+	if got, _ := rule["cel"].(string); got != wantCEL {
+		t.Fatalf("authorization.rules[0].cel = %q, want %q", got, wantCEL)
+	}
+}
+
 // A login without a host cannot publish a portal: the route would have no hostname.
 func TestRenderManifestsRefusesNoHost(t *testing.T) {
 	m := testManifests()
