@@ -91,14 +91,15 @@ networkPolicy:
           kubernetes.io/metadata.name: envoy-gateway-system
   # Extra NetworkPolicyPeers allowed to reach app HTTP ports (e.g. a hostNetwork proxy's node IP).
   extraHttpFrom: []
-  # The wiring Job needs the API server to publish its receipt. The chart reads
-  # the `kubernetes` Service ClusterIP at install time; these CIDRs are only the
-  # fallback for offline rendering (`helm template`), where lookup returns nothing.
+  # The pods that dial the API server -- the wiring Job to publish its receipt and the
+  # dashboard's API -- need its addresses. The chart reads the `kubernetes` Service
+  # ClusterIPs and EndpointSlices at install time; any CIDRs listed here are added, and
+  # are the fallback for offline rendering (`helm template`), where lookup returns nothing.
   apiServerCIDRs: []
 
-# The wiring Job: a Helm post-install/post-upgrade hook that connects the Arrs to
-# qBittorrent, registers them in Prowlarr, proves the /data hardlink contract, and records
-# what it verified in `<release>-wiring`. A reconciler, so a second run changes nothing.
+# The wiring Job: a Helm post-install/post-upgrade hook that configures the enabled apps'
+# connections, proves the /data hardlink contract, and records what it verified in
+# `<release>-wiring`. A reconciler, so a second run changes nothing.
 wiring:
   enabled: true
   image:
@@ -120,13 +121,13 @@ prep:
     # is chart-owned; tag/digest may be pinned within it.
     variant: default
 
-# Arr API keys live here, generated once and preserved across upgrades (lookup).
+# API keys, generated passwords and tokens live here, preserved across upgrades (lookup).
 secrets:
   existingSecret: ""
-  # Optional Plex server token (X-Plex-Token) from a claimed server, handed to Tautulli so no
-  # network range is trusted for Plex auth. Absent leaves tautulli/plex pending in the
-  # receipt. A key patched into the release Secret survives upgrades; a value here wins,
-  # which is how a rotation is applied.
+  # Optional Plex server token (X-Plex-Token) from a claimed server, handed to Tautulli,
+  # Maintainerr and Bazarr so no network range is trusted for Plex auth. Absent leaves their
+  # Plex rows pending in the receipt. A key patched into the release Secret survives upgrades;
+  # a value here wins, which is how a rotation is applied.
   plexToken: ""
   # The claim token https://plex.tv/claim issues; it expires about four minutes after issue,
   # so it is a "transient" question in catalog.yaml that `box configure` asks last and hands to
@@ -150,9 +151,10 @@ dashboard:
         memory: 64Mi
 
 apps:
-  # `route` (every app, on unless false) takes the app's web route off the Gateway: its
-  # pods, Service and login stay and apps inside the release still call it, but nothing on
-  # the box opens its page, phone and desktop clients included. Instances share it.
+  # `route` (on unless false) takes the app's web route off the Gateway: its pods and
+  # Service stay and apps inside the release still call it, but nothing on the box opens
+  # its page, phone and desktop clients included. Instances share it. Deluge and rTorrent
+  # do not declare the key.
   qbittorrent:
     enabled: true
     image:
@@ -220,7 +222,7 @@ apps:
   rtorrent:
     enabled: false
     image:
-      # A blessed variant from variants.yaml: the daemon only, rTorrent 0.16.29.
+      # A blessed variant from variants.yaml: the rTorrent daemon only.
       variant: default
     # The web tier is two images beside the daemon: php-fpm serving ruTorrent's tree, and
     # the unprivileged nginx in front of it. `default` is the slim ruTorrent build;
@@ -374,21 +376,23 @@ apps:
         memory: 512Mi
     env: {}
 
-  # Plex first: Tautulli and Seerr both attach to it. A missing or expired claim token leaves
-  # Plex unclaimed; the wiring Job still deploys it and proves it answers.
+  # Plex first: Tautulli, Bazarr, Maintainerr and Seerr attach to it. A missing or expired
+  # claim token leaves Plex unclaimed; the release still deploys it and the wiring Job
+  # proves it answers.
   plex:
     enabled: true
     image:
       # A blessed variant from variants.yaml; a tag or digest pin stays in its repository.
       variant: default
     port: 32400
-    # Plex has no URL-base setting, same as qBittorrent; the route strips the prefix.
+    # Plex has no URL-base setting; the catalog serves it at its own host name, so the route
+    # matches its whole site root.
     rewritePath: true
     # CIDRs that may reach Plex without a Plex.tv token (PLEX_NO_AUTH_NETWORKS). It must stay
     # empty unless a human has checked the ranges: the Gateway's proxy reaches Plex from the
     # pod CIDR, so a range containing it makes every request through the Gateway "local" --
-    # unauthenticated admin of the server. NetworkPolicy cannot help. Tautulli uses a real
-    # token instead (secrets.plexToken).
+    # unauthenticated admin of the server. NetworkPolicy cannot help. Tautulli, Maintainerr
+    # and Bazarr use a real token instead (secrets.plexToken).
     noAuthNetworks: []
     resources: {}
     env: {}
@@ -414,10 +418,11 @@ apps:
       variant: default
     port: 5055
     rewritePath: true
-    # One Seerr talks to one media server, so a box with both runs one per server. The
-    # first instance is `seerr` (named after the app) and reads Plex when the release has
-    # it; a `seerr-jellyfin` is the second, at seerr-jellyfin.<domain>. `mediaServer` is
-    # optional: absent means Plex when the release runs it and Jellyfin otherwise.
+    # One Seerr talks to one media server. The shipped instance is `seerr` (named after the
+    # app); it reads Plex when the release has it, and Jellyfin otherwise. A box with both
+    # can add a second instance as `seerr-jellyfin` (`suffix: jellyfin`, `mediaServer:
+    # jellyfin`), at seerr-jellyfin.<domain>. `mediaServer` is optional: absent means Plex
+    # when the release runs it and Jellyfin otherwise.
     instances:
       - suffix: ""
         enabled: true
@@ -515,8 +520,8 @@ apps:
     resources: {}
     env: {}
 
-  # flood is opt-in: a second UI over the same qBittorrent, and an idle one until it is pointed
-  # at a client. It serves itself under /flood (its own baseuri).
+  # flood is opt-in: a second UI over one torrent client, chosen by `client` below. It serves
+  # itself under /flood (its own baseuri).
   flood:
     enabled: false
     image:
@@ -583,7 +588,7 @@ apps:
   # its own url_base, which the init container seals, and its own login is off: the edge is
   # the only login.
   #
-  # It is the one app whose download paths are on the config claim by default
+  # Its download paths are on the config claim by default
   # (Downloads/incomplete and Downloads/complete, relative to /config), so the init container
   # also seals complete_dir and download_dir onto the data claim: that is what makes an Arr's
   # import a hardlink.
@@ -642,9 +647,10 @@ apps:
     env: {}
 
   # FileBrowser Quantum is opt-in: a second way to the same files, and a box with no Arrs has
-  # nothing for it to show. Its whole configuration is the ConfigMap this chart owns, so no
-  # init container and no credentials; it signs in through the login's provider, behind the
-  # edge's login too.
+  # nothing for it to show. Its whole configuration is the ConfigMap this chart owns, with no
+  # account credentials of its own; it signs in through the login's provider, behind the
+  # edge's login too. When OIDC is on, a wait-for-login init container waits for the issuer
+  # before the app starts.
   filebrowser:
     enabled: false
     image:
