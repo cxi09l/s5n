@@ -8,7 +8,7 @@ reference from `charts/s5n` and the command reference from box's help goldens in
 ```sh
 npm ci
 npm run dev     # http://localhost:4321
-npm run build   # into dist/, then fails on a broken link or a preview/release check
+npm run build   # into dist/, then fails on a broken link, a preview/release check, or a command reference that disagrees with the help goldens
 npm test        # the checkers' own fixtures
 
 # Preview mode at /next/ with a source banner and noindex:
