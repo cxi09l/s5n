@@ -539,10 +539,6 @@ func (a *Applier) Apply(ctx context.Context, opts Options) (Result, error) {
 	if _, err := sb.MigrateGrant(); err != nil {
 		return res, err
 	}
-	defaults, err := seedbox.Base(seedbox.Chart{Values: chart.Values})
-	if err != nil {
-		return res, err
-	}
 	values, err := sb.Effective(seedbox.Chart{Values: chart.Values, Schema: chart.Schema})
 	if err != nil {
 		return res, err
@@ -1032,7 +1028,7 @@ func (a *Applier) Apply(ctx context.Context, opts Options) (Result, error) {
 	res.Applied = true
 	res.Revision = rev
 	r.Detail(fmt.Sprintf("applied %s revision %d in %s", ReleaseName, rev, namespace))
-	upgrade.Done(strings.Join(releaseFacts(values, defaults, cat, res.FirstInstall, chartMoved, installed.ChartVersion), " · "))
+	upgrade.Done(strings.Join(releaseFacts(values, cat, res.FirstInstall, chartMoved, installed.ChartVersion), " · "))
 
 	// Then the other direction: a name a previous run served and this one does not keeps
 	// answering (and its Certificate renews) until it is removed. Only now: until Helm moved
@@ -1718,7 +1714,7 @@ func overlayTree(dst, src map[string]any) {
 }
 
 // releaseFacts is the release row besides its time.
-func releaseFacts(values, defaults map[string]any, cat *catalog.Catalog, first, moved bool, from string) []string {
+func releaseFacts(values map[string]any, cat *catalog.Catalog, first, moved bool, from string) []string {
 	var facts []string
 	switch {
 	case first:
@@ -1735,12 +1731,10 @@ func releaseFacts(values, defaults map[string]any, cat *catalog.Catalog, first, 
 		}
 		// A node Service is rendered only when its block is enabled and its Service
 		// is not ClusterIP (charts/s5n/templates/workloads.yaml:2089,2114,2125,
-		// 2151,2157,2182); a missing key takes the chart default.
+		// 2151,2157,2182); values is the effective document with chart defaults overlaid.
 		prefix := "apps." + p.App + "." + p.Block + "."
 		enabled := true
 		if on, present := valueAt(values, prefix+"enabled"); present {
-			enabled, _ = on.(bool)
-		} else if on, present := valueAt(defaults, prefix+"enabled"); present {
 			enabled, _ = on.(bool)
 		}
 		if !enabled {
@@ -1748,8 +1742,6 @@ func releaseFacts(values, defaults map[string]any, cat *catalog.Catalog, first, 
 		}
 		service := ""
 		if kind, present := valueAt(values, prefix+"service.type"); present {
-			service, _ = kind.(string)
-		} else if kind, present := valueAt(defaults, prefix+"service.type"); present {
 			service, _ = kind.(string)
 		}
 		if service == "ClusterIP" {
