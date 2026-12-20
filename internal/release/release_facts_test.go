@@ -241,7 +241,8 @@ func TestReleaseFactsOmitADisabledAppsPorts(t *testing.T) {
 	}
 }
 
-func TestReleaseFactsFallBackToTheLegacyTorrentPort(t *testing.T) {
+// A chart without a catalog declares no node ports, so no port fact is printed.
+func TestReleaseFactsOmitPortsForAChartWithoutACatalog(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		port any
@@ -263,7 +264,7 @@ func TestReleaseFactsFallBackToTheLegacyTorrentPort(t *testing.T) {
 				},
 			}
 			got := releaseFacts(values, nil, true, false, "")
-			want := []string{"first install", "2 apps", "torrent port 30042"}
+			want := []string{"first install", "2 apps"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("releaseFacts = %v, want %v", got, want)
 			}
