@@ -377,6 +377,93 @@ e2e_app_rtorrent_source() { # e2e_app_rtorrent_source <src>
   echo "  rtorrent: one torrent, its session under the source's own .sessions: $(ls "$src/var/data/rtorrent/.sessions" | tr '\n' ' ')"
 }
 
+# e2e_app_rtorrent_toolbox <hash>: the chart's toolbox, through `box shell`, speaks to
+# the seeded torrent over rTorrent's /RPC2 behind the rpc-filter's toolbox profile.
+# pyrosimple lists it with fields from toolboxFields, --move-and-set refuses the default
+# directory and its parent before touching the file, a move into a child directory lands
+# there and moves d.directory with it, and the profile refuses execute.throw with the
+# filter's fault.
+e2e_app_rtorrent_toolbox() { # e2e_app_rtorrent_toolbox <hash>
+  local hash=${1^^} out rc=0 target tool_args fields
+  tool_args=(--chart-repo "$CHART_REPO" --chart-releases "$CHART_RELEASES"
+    --grant "$WORK/grant.yaml" --kubeconfig "$WORK/kubeconfig")
+  fields='hash,name,size,directory,done,ratio,up,down,uploaded,label,custom_1,message,prio,throttle,is_private,is_multi_file,is_active,is_open,is_ignored,is_complete,fno,tracker,views,realpath,path,seedtime,completed'
+
+  out=$("$WORK/box" shell "${tool_args[@]}" -- rtcontrol --yes -o "$fields" "hash=${hash}" 2>"$WORK/rtorrent-toolbox-read.err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "the toolbox's rtcontrol could not list ${hash} through the toolbox profile (exit ${rc}):"
+    sed 's/^/    /' "$WORK/rtorrent-toolbox-read.err" 2>/dev/null || true
+    return 1
+  fi
+  if ! grep -qF "$hash" <<<"$out" || ! grep -qF 'rtorrent.mkv' <<<"$out"; then
+    echo "the toolbox's rtcontrol did not list the seeded torrent ${hash} rtorrent.mkv:"
+    printf '%s\n' "${out:-no output}" | sed 's/^/    /'
+    return 1
+  fi
+  echo "  rtorrent: toolbox rtcontrol listed the seeded torrent through the toolbox profile"
+
+  for target in /data/downloads /data; do
+    rc=0
+    out=$("$WORK/box" shell "${tool_args[@]}" -- rtcontrol --yes --move-and-set "$target" "hash=${hash}" 2>"$WORK/rtorrent-toolbox-refuse.err") || rc=$?
+    if [ "$rc" != 70 ]; then
+      echo "the toolbox's rtcontrol --move-and-set ${target} exited ${rc}, want 70 (refused before moving): ${out:-no output}"
+      sed 's/^/    /' "$WORK/rtorrent-toolbox-refuse.err" 2>/dev/null || true
+      return 1
+    fi
+    if ! grep -qF "Refusing to move ${hash} to ${target}" "$WORK/rtorrent-toolbox-refuse.err"; then
+      echo "the toolbox's rtcontrol --move-and-set ${target} exited 70 without the move guard's refusal:"
+      sed 's/^/    /' "$WORK/rtorrent-toolbox-refuse.err" 2>/dev/null || true
+      return 1
+    fi
+  done
+  rc=0
+  "$WORK/box" shell "${tool_args[@]}" -- sh -c '
+    set -eu
+    test -f /data/downloads/rtorrent.mkv
+    test ! -e /data/rtorrent.mkv
+    test "$(rtxmlrpc d.directory "$1")" = /data/downloads
+  ' _ "$hash" 2>"$WORK/rtorrent-toolbox-intact.err" >/dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "a refused toolbox move changed the seeded torrent or its file:"
+    sed 's/^/    /' "$WORK/rtorrent-toolbox-intact.err" 2>/dev/null || true
+    return 1
+  fi
+  echo "  rtorrent: toolbox move-and-set refused /data/downloads and /data with the file and directory unchanged"
+
+  rc=0
+  out=$("$WORK/box" shell "${tool_args[@]}" -- rtcontrol --yes --move-and-set /data/downloads/toolbox-move "hash=${hash}" 2>"$WORK/rtorrent-toolbox-move.err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "the toolbox's rtcontrol --move-and-set into /data/downloads/toolbox-move exited ${rc}: ${out:-no output}"
+    sed 's/^/    /' "$WORK/rtorrent-toolbox-move.err" 2>/dev/null || true
+    return 1
+  fi
+  rc=0
+  "$WORK/box" shell "${tool_args[@]}" -- sh -c '
+    set -eu
+    test -f /data/downloads/toolbox-move/rtorrent.mkv
+    test "$(rtxmlrpc d.directory "$1")" = /data/downloads/toolbox-move
+  ' _ "$hash" 2>"$WORK/rtorrent-toolbox-moved.err" >/dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "the toolbox's move-and-set did not land the file and d.directory in /data/downloads/toolbox-move:"
+    sed 's/^/    /' "$WORK/rtorrent-toolbox-moved.err" 2>/dev/null || true
+    return 1
+  fi
+  echo "  rtorrent: toolbox move-and-set moved the seeded torrent into a child directory and updated d.directory"
+
+  rc=0
+  "$WORK/box" shell "${tool_args[@]}" -- rtxmlrpc execute.throw "" id >/dev/null 2>"$WORK/rtorrent-toolbox-denied.err" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "the toolbox profile forwarded execute.throw, which it must refuse"
+    return 1
+  fi
+  if ! grep -qF 'method not allowed: execute.throw' "$WORK/rtorrent-toolbox-denied.err"; then
+    echo "the toolbox's rtxmlrpc execute.throw failed without the filter's refusal:"
+    sed 's/^/    /' "$WORK/rtorrent-toolbox-denied.err" 2>/dev/null || true
+    return 1
+  fi
+  echo "  rtorrent: toolbox profile refused execute.throw with the filter's fault"
+}
+
 # e2e_app_rtorrent_check: the torrent the source added is still there, its
 # directory is the box's, a full hash check passes against the files at that path, the
 # daemon answers on the peer port the source announced, the rc keeps box's lines, and the
@@ -468,5 +555,6 @@ PY
   e2e_app_rtorrent_rpc "$NS" pod/rtorrent-0 added "$add_picked" /data/downloads ||
     { echo "  the picked default-directory add did not land at /data/downloads cleanly"; return 1; }
   echo "  rtorrent: picked default-directory add checked complete at /data/downloads"
+  e2e_app_rtorrent_toolbox "$hash" || return 1
   echo "  rtorrent: the daemon listens on ${port}, and the rc keeps the person's line with the box's path"
 }

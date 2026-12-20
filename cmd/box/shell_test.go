@@ -47,7 +47,7 @@ func shellTestValues() map[string]any {
 		},
 		"apps": map[string]any{
 			"qbittorrent":  map[string]any{"enabled": true, "port": float64(8080)},
-			"rtorrent":     map[string]any{"enabled": true, "port": float64(5001)},
+			"rtorrent":     map[string]any{"enabled": true, "port": float64(8080)},
 			"transmission": map[string]any{"enabled": false, "port": float64(9091)},
 		},
 	}
@@ -194,7 +194,7 @@ func TestTheShellGetsRtorrentOnlyWhenTheReleaseRunsIt(t *testing.T) {
 		t.Errorf("HOME and TMPDIR are %q and %q, want the empty directories the pod mounts", env["HOME"], env["TMPDIR"])
 	}
 	if got := env["RTORRENT_RPC_URL"]; got != "http://rtorrent:5001/RPC2" {
-		t.Errorf("RTORRENT_RPC_URL = %q, want the release's RPC path", got)
+		t.Errorf("RTORRENT_RPC_URL = %q, want the method filter's toolbox port, not the web port", got)
 	}
 
 	values := shellTestValues()

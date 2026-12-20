@@ -37,8 +37,8 @@ var migrateDirs = map[string][]string{
 
 // rpcFilterDir and the command's two files are the filter in front of rTorrent's RPC
 // socket, which is also Flood's SCGI door to that client. The rtorrent and flood cells, and
-// the torrent group they run, carry the arrs and flood profiles' callers. The toolbox
-// profile has no caller in any e2e: its unit tables are all that prove it.
+// the torrent group they run, carry the arrs and flood profiles' callers; the rtorrent cell
+// also carries the toolbox profile's.
 const (
 	rpcFilterFile     = "internal/prep/rpc_filter.go"
 	rpcFilterTestFile = "internal/prep/rpc_filter_test.go"
@@ -47,6 +47,13 @@ const (
 
 // rpcFilterApps are the apps a change to the filter selects.
 var rpcFilterApps = []string{"flood", "rtorrent"}
+
+// variantApps maps a variants.yaml entry that is not a catalog app to the catalog apps
+// whose e2e proves it. The toolbox is a chart image, not an app, so a bump runs the
+// rtorrent cell and the torrent group that exercise its pyrosimple client.
+var variantApps = map[string][]string{
+	"toolbox": {"rtorrent"},
+}
 
 // The dashboard API's own paths: the surface box's page reads, the command that serves it
 // and that command's test, one version of the contract it is held to, and the chart's
@@ -509,17 +516,38 @@ func (s selector) chartApps(f chartFile, base, head string, names map[string]boo
 		}
 	}
 	sort.Strings(changed)
+	var selected []string
+	seen := map[string]bool{}
 	for _, app := range changed {
-		if !names[app] {
+		if names[app] {
+			if !seen[app] {
+				seen[app] = true
+				selected = append(selected, app)
+			}
+			line := f.path + " -> " + app
+			if f.entry != "" {
+				line += " (" + fmt.Sprintf(f.entry, app) + ")"
+			}
+			lines = append(lines, line)
+			continue
+		}
+		mapped, ok := variantApps[app]
+		if f.path != variantsFile || !ok {
 			return nil, []string{f.path + " -> " + app + " is no catalog app: every app"}, true
 		}
-		line := f.path + " -> " + app
-		if f.entry != "" {
-			line += " (" + fmt.Sprintf(f.entry, app) + ")"
+		for _, target := range mapped {
+			if !names[target] {
+				return nil, []string{f.path + " -> " + app + " maps to " + target + ", which is no catalog app: every app"}, true
+			}
+			if !seen[target] {
+				seen[target] = true
+				selected = append(selected, target)
+			}
 		}
-		lines = append(lines, line)
+		lines = append(lines, f.path+" -> "+app+" ("+strings.Join(mapped, " ")+")")
 	}
-	return changed, lines, false
+	sort.Strings(selected)
+	return selected, lines, false
 }
 
 // catalogApps is the apps the chart at rev declares: the only names a selection may hold,

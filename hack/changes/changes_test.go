@@ -115,6 +115,20 @@ func qbtFixture(tenG string) string {
 		"    tag: \"5.3.1-lt1.2-10g\"\n    digest: " + tenG + "\n"
 }
 
+// toolboxFixture is the toolbox image, which is no catalog app but is proved by rtorrent's
+// cell and group.
+func toolboxFixture(digest string) string {
+	return "toolbox:\n  default:\n    repository: registry.example.com/toolbox\n" +
+		"    tag: \"1.0.0\"\n    digest: " + digest + "\n"
+}
+
+// rtorrentFixture is rTorrent's own variants.yaml entry, for a diff that moves both it
+// and the toolbox image its cell proves.
+func rtorrentFixture(digest string) string {
+	return "rtorrent:\n  default:\n    repository: registry.example.com/rtorrent\n" +
+		"    tag: \"0.16.30\"\n    digest: " + digest + "\n"
+}
+
 // platformFixture is platform.yaml: k0s and a chart pin, one per datasource shape.
 func platformFixture(k0s string) string {
 	return "k0s: " + k0s + "       # renovate: datasource=github-releases depName=k0sproject/k0s\n" +
@@ -483,11 +497,32 @@ func TestChartFilesReadAsAParsedDiff(t *testing.T) {
 			want: []string{"radarr", "sonarr"},
 		},
 		{
+			name: "the toolbox image entry",
+			file: "charts/s5n/variants.yaml",
+			base: variantsFixture("sha256:aa", "sha256:bb") + toolboxFixture("sha256:aa"),
+			head: variantsFixture("sha256:aa", "sha256:bb") + toolboxFixture("sha256:cc"),
+			want: []string{"rtorrent"},
+		},
+		{
+			name: "the toolbox and rtorrent entries",
+			file: "charts/s5n/variants.yaml",
+			base: variantsFixture("sha256:aa", "sha256:bb") + rtorrentFixture("sha256:aa") + toolboxFixture("sha256:aa"),
+			head: variantsFixture("sha256:aa", "sha256:bb") + rtorrentFixture("sha256:cc") + toolboxFixture("sha256:cc"),
+			want: []string{"rtorrent"},
+		},
+		{
 			name: "an app's entry in values.yaml",
 			file: "charts/s5n/values.yaml",
 			base: valuesFixture(true),
 			head: valuesFixture(false),
 			want: []string{"sonarr"},
+		},
+		{
+			name: "a non-catalog name in values.yaml",
+			file: "charts/s5n/values.yaml",
+			base: valuesFixture(true),
+			head: strings.Replace(valuesFixture(true), "apps:\n", "apps:\n  toolbox:\n    enabled: true\n", 1),
+			all:  true,
 		},
 		{
 			name: "a hunk outside any app key in values.yaml",

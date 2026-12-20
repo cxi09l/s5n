@@ -358,7 +358,13 @@ var toolboxMethods = func() map[string]rule {
 		"system.listMethods":     {},
 		"session.name":           {},
 		"session.path":           {},
-		"startup_time":           {},
+		// The default-directory guard added to the toolbox's pyrosimple reads this
+		// before rtcontrol --move-and-set moves any files.
+		"directory.default": {},
+		"startup_time":      {},
+		// RtorrentEngine.size, engine.py:1093: rtcontrol reports how many of the
+		// view's torrents the listing matched.
+		"view.size": {lead: []role{roleValue}},
 		// HasMethod and the metric jobs, torrent/rtorrent.py:716-721.
 		methodMulticall: {},
 		// -Q 1/2 sends a prefilter expression (torrent/rtorrent.py:841-872); the

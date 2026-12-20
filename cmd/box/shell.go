@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -325,15 +324,11 @@ func shellEnv(deployed map[string]any) []corev1.EnvVar {
 		{Name: "TMPDIR", Value: "/tmp"},
 	}
 	if on, _ := shellBool(deployed, "apps", "rtorrent", "enabled"); on {
-		// The RPC path is the app's own (/RPC2); the port is what the chart gives the
-		// Service, and 5001 is what an rtorrent that names none listens on.
-		port := int64(5001)
-		if p, err := number(deployed, "apps", "rtorrent", "port"); err == nil && p > 0 {
-			port = int64(p)
-		}
+		// The toolbox profile is the method filter's fixed port 5001, not the nginx
+		// web listener that apps.rtorrent.port names (charts/s5n/templates/workloads.yaml).
 		env = append(env, corev1.EnvVar{
 			Name:  "RTORRENT_RPC_URL",
-			Value: "http://" + rtorrentApp + ":" + strconv.FormatInt(port, 10) + "/RPC2",
+			Value: "http://" + rtorrentApp + ":5001/RPC2",
 		})
 	}
 	return env

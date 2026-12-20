@@ -88,6 +88,7 @@ func TestEveryClientCallArrives(t *testing.T) {
 			),
 		}}},
 		{Toolbox, "startup_time, which 0.16 no longer answers (torrent/rtorrent.py:760)", call{"startup_time", nil}},
+		{Toolbox, "rtcontrol's matched count (rtcontrol.py:1053, engine.py:1093)", call{"view.size", []value{str(""), str("default")}}},
 		{Toolbox, "GetTorrents (torrent/rtorrent.py:838-839, engine.py:391)", call{"d.multicall2", []value{
 			str(""), str("main"),
 			str("d.base_path="), str("d.complete="), str("d.custom=memo_alias"),
@@ -107,6 +108,7 @@ func TestEveryClientCallArrives(t *testing.T) {
 		{Toolbox, "--throttle, the set (torrent/rtorrent.py:339)", call{"d.throttle_name.set", []value{str(testHash), str("seed")}}},
 		{Toolbox, "--hash-check (torrent/rtorrent.py:375-377)", call{"d.check_hash", []value{str(testHash)}}},
 		{Toolbox, "--move-and-set (torrent/rtorrent.py:573)", call{"d.directory.set", []value{str(testHash), str("/data/downloads/x")}}},
+		{Toolbox, "--move-and-set default-directory guard (patched torrent/rtorrent.py)", call{"directory.default", []value{str("")}}},
 		{Toolbox, "--ignore (torrent/rtorrent.py:266-269)", call{"d.ignore_commands.set", []value{str(testHash), num(1)}}},
 		{Toolbox, "--flush (torrent/rtorrent.py:619-621)", call{"d.save_resume", []value{str(testHash)}}},
 		{Toolbox, "files (torrent/rtorrent.py:133-135)", call{"f.multicall", []value{
