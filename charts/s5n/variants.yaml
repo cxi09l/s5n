@@ -68,7 +68,7 @@ transmission:
 
 rtorrent:
   default:
-    # Swizzin's build of rTorrent 0.16.29 on rakshasa's libtorrent 0.16.29: headless
+    # Swizzin's build of rTorrent on rakshasa's libtorrent: headless
     # (--without-ncurses), tini as PID 1, PHP CLI for ruTorrent's event handlers, and the
     # SCGI socket under /run/rtorrent (README of github.com/swizzin/containers apps/rtorrent).
     repository: ghcr.io/swizzin/rtorrent
