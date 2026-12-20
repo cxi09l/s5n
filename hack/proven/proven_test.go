@@ -86,8 +86,8 @@ func (c canned) api(endpoint string) ([]byte, error) {
 			c.t.Errorf("runs query does not name the commit: %s", endpoint)
 		}
 		if strings.Contains(endpoint, "event=push") {
-			if !strings.Contains(endpoint, "branch=develop") {
-				c.t.Errorf("push runs query does not name develop: %s", endpoint)
+			if strings.Contains(endpoint, "branch=") {
+				c.t.Errorf("push runs query filters by branch: %s", endpoint)
 			}
 			return body(c.push, `{"workflow_runs":[]}`), nil
 		}
@@ -143,6 +143,19 @@ func TestCheck(t *testing.T) {
 			wantProof: "run 101: push to develop",
 		},
 		{
+			name:      "a push run on main alone proves",
+			push:      pushRuns(105, "main", fx.head, "completed", "success"),
+			wantProof: "run 105: push to main",
+		},
+		{
+			name: "a develop push run is preferred over a main push run",
+			push: fmt.Sprintf(`{"workflow_runs":[`+
+				`{"id":106,"event":"push","head_branch":"main","head_sha":%q,"status":"completed","conclusion":"success"},`+
+				`{"id":107,"event":"push","head_branch":"develop","head_sha":%q,"status":"completed","conclusion":"success"}]}`,
+				fx.head, fx.head),
+			wantProof: "run 107: push to develop",
+		},
+		{
 			name:      "a pull request run into develop alone proves",
 			pr:        prRuns(201, fx.head, "develop", fx.base, "success"),
 			wantProof: "run 201: pull request #12",
@@ -186,7 +199,7 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name: "a push run on another branch does not prove",
-			push: pushRuns(102, "main", fx.head, "completed", "success"),
+			push: pushRuns(102, "release", fx.head, "completed", "success"),
 		},
 		{
 			name: "a failed push run does not prove",
@@ -195,6 +208,18 @@ func TestCheck(t *testing.T) {
 		{
 			name: "an in-progress push run does not prove",
 			push: pushRuns(104, "develop", fx.head, "in_progress", ""),
+		},
+		{
+			name: "a failed push run on main does not prove",
+			push: pushRuns(108, "main", fx.head, "completed", "failure"),
+		},
+		{
+			name: "a cancelled push run on main does not prove",
+			push: pushRuns(109, "main", fx.head, "completed", "cancelled"),
+		},
+		{
+			name: "an in-progress push run on main does not prove",
+			push: pushRuns(110, "main", fx.head, "in_progress", ""),
 		},
 		{
 			name:     "a failed status does not prove",

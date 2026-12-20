@@ -1,7 +1,7 @@
 // Command proven checks whether a commit's tree has already passed CI on develop.
 //
 // A commit is proven by any one of:
-//   - a ci.yaml run on develop, event push, completed and successful, on that sha;
+//   - a ci.yaml run on develop or main, event push, completed and successful, on that sha;
 //   - a completed successful ci.yaml pull-request run on that sha whose pull request
 //     targets develop and whose base sha is an ancestor of it: the merge ref the run
 //     tested was that commit's own tree (a fast-forward landing);
@@ -34,6 +34,7 @@ import (
 
 const (
 	branchDevelop = "develop"
+	branchMain    = "main"
 	success       = "success"
 )
 
@@ -128,12 +129,12 @@ func (o options) prove(sha string) (proof, reason string, err error) {
 	if proof, err = o.proveStatus(sha); err != nil || proof != "" {
 		return proof, "", err
 	}
-	return "", "no successful push to develop, no successful pull request into develop, and no successful s5n/develop-tests status from github-actions[bot]", nil
+	return "", "no successful push to develop or main, no successful pull request into develop, and no successful s5n/develop-tests status from github-actions[bot]", nil
 }
 
 func (o options) provePullRequest(sha string) (string, error) {
 	var runs workflowRuns
-	if err := o.get(o.runsEndpoint("pull_request", "", sha), &runs); err != nil {
+	if err := o.get(o.runsEndpoint("pull_request", sha), &runs); err != nil {
 		return "", err
 	}
 	var successful []workflowRun
@@ -209,15 +210,24 @@ func (o options) proveCandidates(runID int64, candidates []pullRequest, sha stri
 
 func (o options) provePush(sha string) (string, error) {
 	var runs workflowRuns
-	if err := o.get(o.runsEndpoint("push", branchDevelop, sha), &runs); err != nil {
+	if err := o.get(o.runsEndpoint("push", sha), &runs); err != nil {
 		return "", err
 	}
 	for _, r := range runs.WorkflowRuns {
-		if r.Event == "push" && r.HeadBranch == branchDevelop && r.HeadSHA == sha && r.Status == "completed" && r.Conclusion == success {
+		if isSuccessfulPushRun(r, sha, branchDevelop) {
 			return fmt.Sprintf("run %d: push to develop", r.ID), nil
 		}
 	}
+	for _, r := range runs.WorkflowRuns {
+		if isSuccessfulPushRun(r, sha, branchMain) {
+			return fmt.Sprintf("run %d: push to main", r.ID), nil
+		}
+	}
 	return "", nil
+}
+
+func isSuccessfulPushRun(r workflowRun, sha, branch string) bool {
+	return r.Event == "push" && r.HeadBranch == branch && r.HeadSHA == sha && r.Status == "completed" && r.Conclusion == success
 }
 
 func (o options) proveStatus(sha string) (string, error) {
@@ -244,12 +254,8 @@ func (o options) get(endpoint string, v any) error {
 	return nil
 }
 
-func (o options) runsEndpoint(event, branch, sha string) string {
-	endpoint := "repos/" + o.repo + "/actions/workflows/ci.yaml/runs?event=" + event + "&head_sha=" + sha
-	if branch != "" {
-		endpoint += "&branch=" + branch
-	}
-	return endpoint + "&per_page=100"
+func (o options) runsEndpoint(event, sha string) string {
+	return "repos/" + o.repo + "/actions/workflows/ci.yaml/runs?event=" + event + "&head_sha=" + sha + "&per_page=100"
 }
 
 func (o options) pullsEndpoint(sha string) string {
