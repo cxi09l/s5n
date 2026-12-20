@@ -257,6 +257,9 @@ type Login struct {
 	// ClientPaths are the apps' phone and reader paths, which bypass the login exactly
 	// and which the chart's route strips the login's headers on.
 	ClientPaths map[string][]string
+	// PortalPaths are the apps' prefixes that stay behind the login under a client
+	// path; the chart's route leaves the login's headers intact on them.
+	PortalPaths map[string][]string
 	// Values is the document the release will render: its instance list gives the
 	// access_control rules, so login and release cannot disagree about prefixes.
 	Values map[string]any
@@ -761,6 +764,7 @@ func (d *Decision) Run(ctx context.Context, opts Options) (Result, error) {
 			Hosted:      appHostNames(appHosts),
 			OwnLogin:    d.Catalog.SelfAuthenticating(),
 			ClientPaths: d.Catalog.ClientPaths(),
+			PortalPaths: d.Catalog.PortalPaths(),
 			Namespace:   namespace,
 			OIDC:        d.Catalog.OIDCApps(apps),
 		}
