@@ -554,3 +554,158 @@ func TestAFailedRuntimeRestartOrWaitStopsTheHop(t *testing.T) {
 		})
 	}
 }
+
+// The converge seam carries stdin for the containerd-profile reload; a parser
+// refusal there stops the hop before k0s moves or the chart runs.
+func TestAHopReloadsLoadedContainerdProfileThroughItsSeam(t *testing.T) {
+	c := newConvergeCase(t)
+	root := appArmorHost(t, "Y\n", "1\n")
+	profile := filepath.Join(root, appArmorProfilePath)
+	profiles := filepath.Join(root, "sys/kernel/security/apparmor/profiles")
+	if err := os.MkdirAll(filepath.Dir(profile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, []byte("profile s5n-runtime flags=(unconfined) {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(profiles), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profiles, []byte("cri-containerd.apparmor.d (enforce)\ns5n-runtime (unconfined)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &appArmorHostRun{root: root}
+	reloaded := ""
+	refuse := false
+	seam := &hostAppArmorSeam{
+		root: root,
+		run:  r.run,
+		runInput: func(_ context.Context, input, name string, args ...string) error {
+			if refuse {
+				return errors.New("parser refused the containerd profile")
+			}
+			reloaded = input
+			return nil
+		},
+		isRoot:     func() bool { return true },
+		current:    func() string { return "s5n-runtime (unconfined)" },
+		advertised: func(context.Context) bool { return false },
+	}
+	pins := convergePins
+	pins.K0s = appArmorPins
+	conv := c.converge(pins)
+	conv.appArmor = seam
+	hopRan := false
+	conv.hop = func(context.Context, release.Versions) (bootstrap.K0sHopResult, error) {
+		hopRan = true
+		return bootstrap.K0sHopResult{}, nil
+	}
+	conv.trim = func(context.Context) (bootstrap.K0sTrimResult, error) { return bootstrap.K0sTrimResult{}, nil }
+	conv.cluster = func(context.Context) (bootstrap.Result, error) { return c.decision, nil }
+	if err := conv.run(context.Background()); err != nil {
+		t.Fatalf("converge: %v", err)
+	}
+	if !strings.Contains(reloaded, "signal (receive) peer=s5n-runtime,") {
+		t.Fatalf("containerd profile reload did not reach the seam with the runtime peer: %q", reloaded)
+	}
+	if !strings.Contains(string(mustRead(t, profile)), "# box reloads containerd's default pod profile under this label") {
+		t.Fatal("the revised runtime profile was not written")
+	}
+
+	refuse = true
+	hopRan = false
+	if err := os.WriteFile(profile, []byte("profile s5n-runtime flags=(unconfined) {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.run(context.Background()); err == nil || !strings.Contains(err.Error(), "reload cri-containerd.apparmor.d") {
+		t.Fatalf("converge error = %v, want the containerd profile refusal", err)
+	}
+	if hopRan {
+		t.Fatal("k0s moved after the containerd profile reload failed")
+	}
+}
+
+// An already-armed box from the 0.8.33 release has the bridge on disk and
+// s5n-runtime loaded, with containerd's default pod profile still carrying the
+// old unconfined daemon peer. The next box update converges at a current k0s,
+// so no hop or restart replaces that profile: Ensure must reload it in place
+// and leave the already-confined runtime alone.
+func TestAnAlreadyArmedBoxReloadsItsStaleContainerdProfileOnTheNextUpdate(t *testing.T) {
+	c := newConvergeCase(t)
+	root := appArmorHost(t, "Y\n", "1\n")
+	profile := filepath.Join(root, appArmorProfilePath)
+	dropIn := filepath.Join(root, appArmorDropInPath)
+	profiles := filepath.Join(root, "sys/kernel/security/apparmor/profiles")
+	for _, path := range []string{profile, dropIn, profiles} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(profile, []byte("profile s5n-runtime flags=(unconfined) {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropIn, []byte("[Unit]\nAfter=apparmor.service\n\n[Service]\nAppArmorProfile=s5n-runtime\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profiles, []byte("cri-containerd.apparmor.d (enforce)\ns5n-runtime (unconfined)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &appArmorHostRun{root: root}
+	reloaded := ""
+	seam := &hostAppArmorSeam{
+		root: root,
+		run:  r.run,
+		runInput: func(_ context.Context, input, name string, args ...string) error {
+			reloaded = input
+			return nil
+		},
+		isRoot:     func() bool { return true },
+		current:    func() string { return "s5n-runtime (unconfined)" },
+		advertised: func(context.Context) bool { return false },
+		ready: func(context.Context) error {
+			t.Error("converge restarted and waited on an already-confined runtime")
+			return nil
+		},
+		recreateWorkloads: func(context.Context) ([]string, error) {
+			t.Error("converge recreated workloads on an already-confined runtime")
+			return nil, nil
+		},
+	}
+	pins := convergePins
+	pins.K0s = appArmorPins
+	conv := c.converge(pins)
+	conv.appArmor = seam
+	hopRan := false
+	conv.hop = func(context.Context, release.Versions) (bootstrap.K0sHopResult, error) {
+		hopRan = true
+		return bootstrap.K0sHopResult{}, nil
+	}
+	conv.trim = func(context.Context) (bootstrap.K0sTrimResult, error) { return bootstrap.K0sTrimResult{}, nil }
+	if err := conv.run(context.Background()); err != nil {
+		t.Fatalf("converge: %v\n%s", err, c.out.String())
+	}
+	if !hopRan {
+		t.Fatal("the update did not reach its k0s check")
+	}
+	if !strings.Contains(reloaded, "signal (receive) peer=s5n-runtime,") {
+		t.Fatalf("the stale containerd profile was not reloaded under s5n-runtime: %q", reloaded)
+	}
+	if !strings.Contains(string(mustRead(t, profile)), "# box reloads containerd's default pod profile under this label") {
+		t.Fatal("the revised runtime profile was not written")
+	}
+	if got := string(mustRead(t, dropIn)); got != "[Unit]\nAfter=apparmor.service\n\n[Service]\nAppArmorProfile=s5n-runtime\n" {
+		t.Fatalf("the active drop-in was rewritten: %q", got)
+	}
+	if hasCall(r.calls, "systemctl restart k0scontroller") || hasCall(r.calls, "systemctl daemon-reload") {
+		t.Errorf("an already-armed box ran a restart or daemon-reload: %q", r.calls)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
