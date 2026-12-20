@@ -511,18 +511,25 @@ func metaName(doc map[string]any) string {
 	return name
 }
 
+// thePolicy is one named ValidatingAdmissionPolicy from policy.yaml, or a failure:
+// the tests and the params depend on the policies existing by those names.
+func thePolicy(t *testing.T, name string) map[string]any {
+	t.Helper()
+	for _, raw := range decodeAll(t, "policy.yaml", readFixture(t, "../../install/platform/admission/policy.yaml")) {
+		doc, ok := raw.(map[string]any)
+		if ok && doc["kind"] == "ValidatingAdmissionPolicy" && metaName(doc) == name {
+			return doc
+		}
+	}
+	t.Fatalf("policy.yaml has no %s policy", name)
+	return nil
+}
+
 // theIDPolicy is policy.yaml's ids rule, or a failure: the e2e and the params both
 // depend on it existing by that name.
 func theIDPolicy(t *testing.T) map[string]any {
 	t.Helper()
-	for _, raw := range decodeAll(t, "policy.yaml", readFixture(t, "../../install/platform/admission/policy.yaml")) {
-		doc, ok := raw.(map[string]any)
-		if ok && doc["kind"] == "ValidatingAdmissionPolicy" && metaName(doc) == "s5n-granted-ids" {
-			return doc
-		}
-	}
-	t.Fatal("policy.yaml has no s5n-granted-ids policy")
-	return nil
+	return thePolicy(t, "s5n-granted-ids")
 }
 
 // policyField joins one expression field of a policy's variables or validations, so a
@@ -558,9 +565,32 @@ func TestTheIDPolicyIsInTheManifest(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"pods", "pods/ephemeralcontainers", "deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs"} {
+	for _, want := range []string{"pods", "pods/ephemeralcontainers", "replicationcontrollers", "deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs"} {
 		if !covered[want] {
 			t.Errorf("the ids policy does not match %s", want)
+		}
+	}
+}
+
+// Both pod-template policies include ReplicationController, whose template is the same
+// `spec.template.spec` shape as the apps kinds.
+func TestThePodPoliciesMatchReplicationController(t *testing.T) {
+	for _, name := range []string{"s5n-blessed-images", "s5n-granted-ids"} {
+		spec, _ := thePolicy(t, name)["spec"].(map[string]any)
+		constraints, _ := spec["matchConstraints"].(map[string]any)
+		rules, _ := constraints["resourceRules"].([]any)
+		found := false
+		for _, raw := range rules {
+			rule, _ := raw.(map[string]any)
+			resources, _ := rule["resources"].([]any)
+			for _, resource := range resources {
+				if fmt.Sprint(resource) == "replicationcontrollers" {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s does not match replicationcontrollers", name)
 		}
 	}
 }

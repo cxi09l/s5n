@@ -6,8 +6,9 @@ still be written with `kubectl` or `helm`, so those refusals are not
 enforcement on their own. These policies are the enforcement:
 
 - **`s5n-blessed-images`** admits a Pod, or the pod template of a Deployment,
-  StatefulSet, DaemonSet, ReplicaSet, Job or CronJob, only when every container,
-  init container and ephemeral container image uses a repository in the params
+  StatefulSet, DaemonSet, ReplicaSet, ReplicationController, Job or CronJob,
+  only when every container, init container and ephemeral container image uses a
+  repository in the params
   list. It also matches `pods/ephemeralcontainers`, the subresource
   `kubectl debug` writes to: a rule for `pods` alone does not cover a
   subresource, and an unguarded subresource would let a user run any image
