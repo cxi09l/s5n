@@ -1729,6 +1729,17 @@ func releaseFacts(values map[string]any, cat *catalog.Catalog, first, moved bool
 		if !appEnabled(values, p.App) {
 			continue
 		}
+		// A node Service is rendered only when its block is enabled and its
+		// service.type is NodePort (charts/s5n/templates/workloads.yaml:2089,2114,
+		// 2125,2151,2157,2182); without an enabled switch the block counts as enabled.
+		if on, present := valueAt(values, "apps."+p.App+"."+p.Block+".enabled"); present {
+			if enabled, _ := on.(bool); !enabled {
+				continue
+			}
+		}
+		if kind, _ := valueAt(values, "apps."+p.App+"."+p.Block+".service.type"); kind != "NodePort" {
+			continue
+		}
 		if port, ok := portAt(values, p.Key); ok {
 			facts = append(facts, fmt.Sprintf("%s %d", p.Row, port))
 		}
