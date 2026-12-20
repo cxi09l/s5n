@@ -1607,6 +1607,138 @@ EOF
     echo "  ${label}: no answer from the API server"
     fail=1
   }
+  # id_workload_podspec <indent> <uid>: a restricted pod spec body for a workload
+  # template, running as the grant's gid and the given uid.
+  id_workload_podspec() {
+    local pad=$1 uid=$2
+    cat <<EOF
+${pad}securityContext:
+${pad}  runAsUser: $uid
+${pad}  runAsGroup: $SEEDBOX_PGID
+${pad}  runAsNonRoot: true
+${pad}  seccompProfile: {type: RuntimeDefault}
+${pad}containers:
+${pad}  - name: probe
+${pad}    image: $IMAGE
+${pad}    securityContext:
+${pad}      allowPrivilegeEscalation: false
+${pad}      capabilities: {drop: ["ALL"]}
+EOF
+  }
+  # id_workload <kind> <name> <uid>: one workload manifest with a pod template,
+  # carrying a blessed image and a restricted security context at the given uid.
+  id_workload() {
+    local kind=$1 name=$2 uid=$3
+    case "$kind" in
+      Deployment|StatefulSet|DaemonSet|ReplicaSet)
+        cat <<EOF
+apiVersion: apps/v1
+kind: $kind
+metadata:
+  name: $name
+spec:
+EOF
+        if [ "$kind" = StatefulSet ]; then printf '  serviceName: %s\n' "$name"; fi
+        cat <<EOF
+  selector:
+    matchLabels:
+      app: $name
+  template:
+    metadata:
+      labels:
+        app: $name
+    spec:
+EOF
+        id_workload_podspec '      ' "$uid"
+        ;;
+      ReplicationController)
+        cat <<EOF
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: $name
+spec:
+  selector:
+    app: $name
+  template:
+    metadata:
+      labels:
+        app: $name
+    spec:
+EOF
+        id_workload_podspec '      ' "$uid"
+        ;;
+      Job)
+        cat <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: $name
+spec:
+  template:
+    metadata:
+      labels:
+        app: $name
+    spec:
+      restartPolicy: Never
+EOF
+        id_workload_podspec '      ' "$uid"
+        ;;
+      CronJob)
+        cat <<EOF
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: $name
+spec:
+  schedule: "*/5 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: $name
+        spec:
+          restartPolicy: Never
+EOF
+        id_workload_podspec '          ' "$uid"
+        ;;
+      *)
+        echo "id_workload: unknown kind ${kind}" >&2
+        return 1
+        ;;
+    esac
+  }
+  # id_workload_case <kind> <name>: the same workload template at the grant's uid
+  # (admitted) and at another uid (refused by the uid policy). The two manifests
+  # differ only in runAsUser.
+  id_workload_case() {
+    local kind=$1 name=$2
+    local allowed="$WORK/ids-${kind}-allow.txt" denied="$WORK/ids-${kind}-deny.txt"
+    if id_workload "$kind" "$name" "$SEEDBOX_PUID" |
+      $K --as="$SA" -n "$NS" create --dry-run=server -f - >"$allowed" 2>&1; then
+      echo "  ${kind} at the grant's uid: admitted"
+    else
+      echo "  ${kind} at the grant's uid: refused"
+      sed 's/^/    /' "$allowed" || true
+      fail=1
+      return 0
+    fi
+    if id_workload "$kind" "$name" 65534 |
+      $K --as="$SA" -n "$NS" create --dry-run=server -f - >"$denied" 2>&1; then
+      echo "  ${kind} at another uid: admitted"
+      sed 's/^/    /' "$denied" || true
+      fail=1
+      return 0
+    fi
+    if grep -q "a container may only run as its seedbox's own uid" "$denied"; then
+      echo "  ${kind} at another uid: denied ($(sed -n 's/.*denied request: //p' "$denied" | head -1))"
+    else
+      echo "  ${kind} at another uid: refused for another reason"
+      sed 's/^/    /' "$denied" || true
+      fail=1
+    fi
+  }
   id_case "the chart's own shape" e2e-ids-granted "$granted_pod" none allow ""
   # A container's own id wins over the pod's, so this pair is the grant's.
   id_case "ids set per container" e2e-ids-container \
@@ -1626,6 +1758,16 @@ EOF
   id_case "supplementalGroups [0]" e2e-ids-sup \
     "$(ctx '    ' "$SEEDBOX_PUID" "$SEEDBOX_PGID" none '[0]')" none deny \
     "supplementalGroups may only name its seedbox's own gid"
+  # Every workload template the policy matches gets the same pair: admitted at the
+  # grant's uid, refused at another, with the manifests differing only in runAsUser.
+  log "admission: each workload template is held to the seedbox's own uid"
+  id_workload_case Deployment e2e-ids-deployment
+  id_workload_case StatefulSet e2e-ids-statefulset
+  id_workload_case DaemonSet e2e-ids-daemonset
+  id_workload_case ReplicaSet e2e-ids-replicaset
+  id_workload_case Job e2e-ids-job
+  id_workload_case CronJob e2e-ids-cronjob
+  id_workload_case ReplicationController e2e-ids-rc
   # `kubectl debug` writes `pods/ephemeralcontainers`, which a rule for pods does not
   # match: the pod here is admitted at the grant's ids, so only a debug container at
   # another uid can be refused.
