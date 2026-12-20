@@ -6,7 +6,17 @@ import (
 	"testing"
 
 	"github.com/swizzin/s5n/internal/catalog"
+	"github.com/swizzin/s5n/internal/seedbox"
 )
+
+func realChartDefaults(t *testing.T) map[string]any {
+	t.Helper()
+	defaults, err := seedbox.Base(seedbox.Chart{Values: realChart(t).Values})
+	if err != nil {
+		t.Fatalf("chart defaults: %v", err)
+	}
+	return defaults
+}
 
 // The release row names every node port an enabled app holds, in catalog order.
 // chart-peer declares qBittorrent's torrent port and sonarr's listing port;
@@ -158,7 +168,7 @@ func TestReleaseFactsNameEveryEnabledAppsPortInCatalogOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load the chart's catalog: %v", err)
 	}
-	got := releaseFacts(allPortApps(), cat, true, false, "")
+	got := releaseFacts(allPortApps(), realChartDefaults(t), cat, true, false, "")
 	want := []string{
 		"first install",
 		"6 apps",
@@ -182,7 +192,7 @@ func TestReleaseFactsOmitADisabledAppsPorts(t *testing.T) {
 	values := allPortApps()
 	deluge := values["apps"].(map[string]any)["deluge"].(map[string]any)
 	deluge["enabled"] = false
-	got := releaseFacts(values, cat, false, true, "0.0.1")
+	got := releaseFacts(values, realChartDefaults(t), cat, false, true, "0.0.1")
 	want := []string{
 		"from 0.0.1",
 		"5 apps",
@@ -217,7 +227,7 @@ func TestReleaseFactsFallBackToTheLegacyTorrentPort(t *testing.T) {
 					"sonarr": map[string]any{"enabled": true},
 				},
 			}
-			got := releaseFacts(values, nil, true, false, "")
+			got := releaseFacts(values, nil, nil, true, false, "")
 			want := []string{"first install", "2 apps", "torrent port 30042"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("releaseFacts = %v, want %v", got, want)
@@ -266,7 +276,7 @@ func TestReleaseFactsOmitAMissingOrZeroPort(t *testing.T) {
 			values := allPortApps()
 			qbt := values["apps"].(map[string]any)["qbittorrent"].(map[string]any)
 			tc.set(qbt)
-			got := releaseFacts(values, cat, false, false, "")
+			got := releaseFacts(values, realChartDefaults(t), cat, false, false, "")
 			want := []string{
 				"6 apps",
 				"transmission torrent port 30082",
@@ -317,7 +327,7 @@ func TestReleaseFactsOmitAClosedPortBlock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			values := allPortApps()
 			tc.close(values["apps"].(map[string]any))
-			got := releaseFacts(values, cat, false, false, "")
+			got := releaseFacts(values, realChartDefaults(t), cat, false, false, "")
 			want := []string{
 				"6 apps",
 				"qbittorrent torrent port 30081",
@@ -335,19 +345,37 @@ func TestReleaseFactsOmitAClosedPortBlock(t *testing.T) {
 	}
 }
 
-func TestReleaseFactsOmitANonNodePortService(t *testing.T) {
+func TestReleaseFactsOmitOnlyAClusterIPService(t *testing.T) {
 	cat, err := catalog.Load("../../charts/s5n")
 	if err != nil {
 		t.Fatalf("load the chart's catalog: %v", err)
 	}
+	all := []string{
+		"6 apps",
+		"qbittorrent torrent port 30081",
+		"transmission torrent port 30082",
+		"rtorrent torrent port 30083",
+		"deluge torrent port 30084",
+		"deluge daemon port 30085",
+		"sync port 30086",
+	}
 	for _, tc := range []struct {
 		name string
 		set  func(map[string]any)
+		want []string
 	}{
 		{
 			name: "ClusterIP",
 			set: func(service map[string]any) {
 				service["type"] = "ClusterIP"
+			},
+			want: []string{
+				"6 apps",
+				"transmission torrent port 30082",
+				"rtorrent torrent port 30083",
+				"deluge torrent port 30084",
+				"deluge daemon port 30085",
+				"sync port 30086",
 			},
 		},
 		{
@@ -355,31 +383,145 @@ func TestReleaseFactsOmitANonNodePortService(t *testing.T) {
 			set: func(service map[string]any) {
 				service["type"] = "LoadBalancer"
 			},
+			want: all,
 		},
 		{
 			name: "missing type",
 			set: func(service map[string]any) {
 				delete(service, "type")
 			},
+			want: all,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := allPortApps()
 			qbt := values["apps"].(map[string]any)["qbittorrent"].(map[string]any)
 			tc.set(qbt["torrent"].(map[string]any)["service"].(map[string]any))
-			got := releaseFacts(values, cat, false, false, "")
-			want := []string{
-				"6 apps",
-				"transmission torrent port 30082",
-				"rtorrent torrent port 30083",
-				"deluge torrent port 30084",
-				"deluge daemon port 30085",
-				"sync port 30086",
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("releaseFacts = %v, want %v", got, want)
+			got := releaseFacts(values, realChartDefaults(t), cat, false, false, "")
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("releaseFacts = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestReleaseFactsOmitAChartDefaultClosedBlock(t *testing.T) {
+	cat, err := catalog.Load("../../charts/s5n")
+	if err != nil {
+		t.Fatalf("load the chart's catalog: %v", err)
+	}
+	values := allPortApps()
+	deluge := values["apps"].(map[string]any)["deluge"].(map[string]any)
+	delete(deluge["thinClient"].(map[string]any), "enabled")
+	got := releaseFacts(values, realChartDefaults(t), cat, false, false, "")
+	want := []string{
+		"6 apps",
+		"qbittorrent torrent port 30081",
+		"transmission torrent port 30082",
+		"rtorrent torrent port 30083",
+		"deluge torrent port 30084",
+		"sync port 30086",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("releaseFacts = %v, want %v", got, want)
+	}
+}
+
+func TestReleaseFactsResolveAnOpenBlockFromChartDefault(t *testing.T) {
+	cat, err := catalog.Load("../../charts/s5n")
+	if err != nil {
+		t.Fatalf("load the chart's catalog: %v", err)
+	}
+	values := allPortApps()
+	qbt := values["apps"].(map[string]any)["qbittorrent"].(map[string]any)
+	delete(qbt["torrent"].(map[string]any), "enabled")
+	got := releaseFacts(values, realChartDefaults(t), cat, false, false, "")
+	want := []string{
+		"6 apps",
+		"qbittorrent torrent port 30081",
+		"transmission torrent port 30082",
+		"rtorrent torrent port 30083",
+		"deluge torrent port 30084",
+		"deluge daemon port 30085",
+		"sync port 30086",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("releaseFacts = %v, want %v", got, want)
+	}
+}
+
+func TestReleaseFactsResolveServiceTypeFromChartDefault(t *testing.T) {
+	cat, err := catalog.Load("../../charts/s5n")
+	if err != nil {
+		t.Fatalf("load the chart's catalog: %v", err)
+	}
+	values := allPortApps()
+	service := values["apps"].(map[string]any)["qbittorrent"].(map[string]any)["torrent"].(map[string]any)["service"].(map[string]any)
+	delete(service, "type")
+	// The real chart's default is NodePort, so the port stays; a chart default
+	// of ClusterIP removes it, proving the default is consulted.
+	got := releaseFacts(values, realChartDefaults(t), cat, false, false, "")
+	want := []string{
+		"6 apps",
+		"qbittorrent torrent port 30081",
+		"transmission torrent port 30082",
+		"rtorrent torrent port 30083",
+		"deluge torrent port 30084",
+		"deluge daemon port 30085",
+		"sync port 30086",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("releaseFacts with NodePort chart default = %v, want %v", got, want)
+	}
+	defaults := realChartDefaults(t)
+	qbtService := defaults["apps"].(map[string]any)["qbittorrent"].(map[string]any)["torrent"].(map[string]any)["service"].(map[string]any)
+	qbtService["type"] = "ClusterIP"
+	got = releaseFacts(values, defaults, cat, false, false, "")
+	want = []string{
+		"6 apps",
+		"transmission torrent port 30082",
+		"rtorrent torrent port 30083",
+		"deluge torrent port 30084",
+		"deluge daemon port 30085",
+		"sync port 30086",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("releaseFacts with ClusterIP chart default = %v, want %v", got, want)
+	}
+}
+
+// The values map apply builds for a real grant with the real chart still names
+// the node port the release renders; it is the exact map passed to Helm.
+func TestReleaseFactsWithTheValuesApplyBuildsForARealGrant(t *testing.T) {
+	f := newFakes(t)
+	appendFile(t, f.grantPath)
+	chart := realChart(t)
+	f.chart = &chart
+	f.rel.chartVersion = chart.Version
+	if _, err := f.apply(t); err != nil {
+		t.Fatalf("apply: %v\n%s", err, f.out)
+	}
+	if len(f.rel.upgraded) != 1 {
+		t.Fatalf("upgrades = %d, want one first apply", len(f.rel.upgraded))
+	}
+	values := f.rel.upgraded[0]
+	cat, err := catalog.Load("../../charts/s5n")
+	if err != nil {
+		t.Fatalf("load the chart's catalog: %v", err)
+	}
+	defaults, err := seedbox.Base(seedbox.Chart{Values: chart.Values})
+	if err != nil {
+		t.Fatalf("chart defaults: %v", err)
+	}
+	got := releaseFacts(values, defaults, cat, true, false, "")
+	want := []string{"first install", "2 apps", "qbittorrent torrent port 30042"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("releaseFacts = %v, want %v", got, want)
+	}
+	lines := strings.Split(strings.TrimRight(f.out.String(), "\n"), "\n")
+	release := lineWith(lines, "✓ s5n ")
+	if !strings.Contains(release, "qbittorrent torrent port 30042") {
+		t.Fatalf("the release row does not name the applied node port: %q", release)
 	}
 }
 
