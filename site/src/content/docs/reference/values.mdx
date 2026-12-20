@@ -9,7 +9,12 @@ import values from '../../../../../charts/s5n/values.yaml?raw';
 
 This is the chart's own `values.yaml`, included when the site is built, so it is always the
 released chart's. Each key's comment says what it does; `values.schema.json` rejects any key
-not listed here. With box, put your changes in `~/.config/box/values.yaml` and run
+it does not define. With box, put your changes in `~/.config/box/values.yaml` and run
 `box apply`.
+
+Two auth keys are in `values.schema.json` only, not in `values.yaml`: `auth.edge` is
+required true in a plain Helm install (the chart refuses to render without it), and box
+writes `auth.oidc.gatewayIP` from the cluster so OIDC apps reach the login at the box's own
+name.
 
 <Code code={values} lang="yaml" title="charts/s5n/values.yaml" />
