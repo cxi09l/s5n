@@ -1,4 +1,4 @@
-// Command proven checks whether a commit's tree has already passed CI on develop.
+// Command proven checks whether a commit's tree has already passed CI on develop or main.
 //
 // A commit is proven by any one of:
 //   - a ci.yaml run on develop or main, event push, completed and successful, on that sha;
@@ -7,6 +7,11 @@
 //     tested was that commit's own tree (a fast-forward landing);
 //   - a successful s5n/develop-tests commit status on it, created by github-actions[bot]
 //     (test-develop's green after a back-merge).
+//
+// A main push that was scoped as an automatic release still proves: a main sha reaches
+// develop's first-parent history only by fast-forward, when develop has nothing main lacks,
+// so both branches run the same suite and main's scoped run diffs from a proven commit;
+// a merge back-merge makes a new sha with main on its second parent, which base never walks.
 //
 // GitHub clears a run's pull_requests once its pull request is closed or merged, which
 // is when rule 2 is asked, so a completed run's pull request is read from

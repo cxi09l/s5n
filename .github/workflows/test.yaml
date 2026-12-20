@@ -331,8 +331,9 @@ jobs:
   # downloads, not what an e2e asserts. A moved platform pin beside them runs the
   # platform scenarios and no cell, since a pin is what those install. hack/changes
   # reads the lines that moved, so a step added beside a moved pin is a workflow change
-  # and runs as one. A push to main that is not an automatic release is never scoped, and
-  # that full matrix is what lets develop skip: the cut is still proven.
+  # and runs as one. A push to main that is not an automatic release is never scoped;
+  # hack/proven counts a completed successful ci.yaml push run on develop or main on the
+  # same sha as proof, so develop's gate diffs from that commit.
   #
   # The same paths scope the cheap jobs, which each run only when the diff can reach
   # what they check: go.mod and go.sum need go and lint, the chart's two release files
@@ -340,7 +341,9 @@ jobs:
   # and Renovate's config need none, and a file on no rule needs all five. A mixed
   # diff is the union of the rows it matches.
   #
-  # A push diffs against develop's last green run, not github.event.before: a
+  # A push diffs against the nearest proven commit on develop's first-parent history
+  # (a successful develop or main push, a pull request into develop, or test-develop's
+  # status), not github.event.before: a
   # push to develop cancels the run before it, so the commit it replaced may
   # never have finished its e2e (or failed it), and a documentation commit on
   # top must not wave that code through. A green run either ran the e2e or was

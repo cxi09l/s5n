@@ -426,7 +426,8 @@ Dockerfile               the image the wiring Job and the init containers run
   config — runs none either, on its pull request and on the push that merges it, and a moved
   platform pin beside it runs the platform scenarios and no cell; the lines a workflow moved
   are read, so a new step is a workflow change. The cut is safe because a push to main that is
-  not an automatic release is never scoped. A push diffs against develop's last green run.
+  not an automatic release is never scoped. A push diffs against the newest commit proven on
+  develop's history by a develop or main push, a develop pull request, or test-develop's status.
 - An automatic release is scoped by its own change, the chart's two release files. A pull
   request into main that moves only `variants.yaml` and `platform.yaml` runs no e2e on main's
   own tree, and its develop call runs the apps a moved image names, the platform scenarios a
