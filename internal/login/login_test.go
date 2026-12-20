@@ -1256,6 +1256,52 @@ func TestReconcileWritesThePageOnce(t *testing.T) {
 	}
 }
 
+// A SecurityPolicy written before the login carried its path rules is still the
+// login's work: Pending must report it and Reconcile must write the rendered rule,
+// or an upgraded box keeps the policy it had.
+func TestReconcileUpgradesAnOldSecurityPolicy(t *testing.T) {
+	f := newFixture(t)
+	opts := testOptions()
+	opts.PathsInNode = true
+	if _, err := f.decision.Apply(context.Background(), opts); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	policyKey := key(PolicyGroup, "SecurityPolicy", platform.GatewayNamespace, authelia.PolicyName)
+	policy := f.cluster.objects[policyKey]
+	spec, _ := policy["spec"].(map[string]any)
+	if spec == nil {
+		t.Fatal("the applied fixture has no SecurityPolicy spec")
+	}
+	delete(spec, "authorization")
+
+	rules := initRules(opts)
+	pending, err := f.decision.Pending(context.Background(), rules)
+	if err != nil {
+		t.Fatalf("Pending: %v", err)
+	}
+	if !pending {
+		t.Fatal("Pending missed a SecurityPolicy without the path rule: apply skips Reconcile")
+	}
+	changed, err := f.decision.Reconcile(context.Background(), rules)
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if !changed {
+		t.Fatal("Reconcile reported no change for a SecurityPolicy without the path rule")
+	}
+	current := f.cluster.objects[policyKey]
+	if list, _, _ := unstructured.NestedSlice(current, "spec", "authorization", "rules"); len(list) == 0 {
+		t.Fatal("Reconcile left the SecurityPolicy without spec.authorization.rules")
+	}
+	pending, err = f.decision.Pending(context.Background(), rules)
+	if err != nil {
+		t.Fatalf("second Pending: %v", err)
+	}
+	if pending {
+		t.Fatal("Pending still reports the reconciled SecurityPolicy as work")
+	}
+}
+
 // The login's step is not an install either, so a box with no login is refused.
 func TestReconcileWithoutALoginNamesInit(t *testing.T) {
 	f := newFixture(t)

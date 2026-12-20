@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -563,6 +564,7 @@ func (d *Decision) prepare(ctx context.Context, opts RulesOptions, ensure bool) 
 		return nil, none, false, err
 	}
 	luaOn := d.luaEnabled(ctx, cl)
+	files := loginFiles{config: config, assets: assets, lua: lua, provider: provider}
 	changed, err := d.configurationChanged(ctx, cl, config, assets, lua, luaOn)
 	if err != nil {
 		return nil, none, false, err
@@ -572,6 +574,14 @@ func (d *Decision) prepare(ctx context.Context, opts RulesOptions, ensure bool) 
 		// sit beside a Deployment that reads signing material no client names, and
 		// only comparing the mount heals that.
 		changed, err = d.providerMountDiffers(ctx, cl, provider)
+		if err != nil {
+			return nil, none, false, err
+		}
+	}
+	if !changed {
+		// The policy's authorization is a third rendered part: a box upgraded from a
+		// release whose policy had no deny rule must see it as work to write.
+		changed, err = d.policyDiffers(ctx, cl, opts, files, luaOn)
 		if err != nil {
 			return nil, none, false, err
 		}
@@ -588,7 +598,7 @@ func (d *Decision) prepare(ctx context.Context, opts RulesOptions, ensure bool) 
 		}
 		changed = len(planned) > 0
 	}
-	return cl, loginFiles{config: config, assets: assets, lua: lua, provider: provider}, changed, nil
+	return cl, files, changed, nil
 }
 
 // manifestsFor is the login's objects for one host, from the constants this package
@@ -851,6 +861,49 @@ func (d *Decision) configurationChanged(ctx context.Context, cl Cluster, configu
 		}
 	}
 	return false, nil
+}
+
+// policyDiffers reports whether the rendered SecurityPolicy's authorization block
+// differs from the one in the cluster. Comparing only that block avoids the API's
+// defaults and status; a policy written before the reserved-escape rule has none.
+func (d *Decision) policyDiffers(ctx context.Context, cl Cluster, opts RulesOptions, files loginFiles, luaOn bool) (bool, error) {
+	live, found, err := cl.Get(ctx, PolicyGroup, PolicyVersion, "SecurityPolicy", platform.GatewayNamespace, authelia.PolicyName)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return true, nil
+	}
+	manifests, err := authelia.RenderManifests(manifestsFor(opts.Host, opts.Image, authelia.ConfigHash(files.config), files.provider, files.lua, luaOn))
+	if err != nil {
+		return false, err
+	}
+	docs, err := platform.ParseManifests(manifests)
+	if err != nil {
+		return false, err
+	}
+	var want map[string]any
+	for _, doc := range docs {
+		if doc["kind"] != "SecurityPolicy" {
+			continue
+		}
+		var ok bool
+		if want, ok, err = unstructured.NestedMap(doc, "spec", "authorization"); err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, errors.New("login: rendered SecurityPolicy has no authorization")
+		}
+		break
+	}
+	if want == nil {
+		return false, errors.New("login: rendered manifests have no SecurityPolicy")
+	}
+	have, _, err := unstructured.NestedMap(live, "spec", "authorization")
+	if err != nil {
+		return false, err
+	}
+	return !reflect.DeepEqual(want, have), nil
 }
 
 // providerMountDiffers reports whether the Deployment's provider mount disagrees
