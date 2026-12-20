@@ -282,14 +282,14 @@ spec:
     # the app.
     failOpen: false
   # Authelia decodes reserved escapes before its path rules (internal/authorization/types.go:127,149
-  # at 4.39.28); Envoy maps PathPrefix to path_separated_prefix without decoding
-  # (internal/xds/translator/route.go:289 at v1.10.1). Reject them in the path; queries pass.
+  # at 4.39.28); Envoy's PathPrefix lacks that decoding (internal/xds/translator/route.go:289 at v1.10.1).
+  # Refuse an escape directly after a client path; queries and escapes later in a path pass.
   authorization:
     defaultAction: Allow
     rules:
       - name: deny-reserved-escapes
         action: Deny
-        cel: "request.headers[':path'].matches('^[^?]*(%3[fF]|%23|%3[bB])')"
+        cel: "request.headers[':path'].matches('{{ .ReservedEscapesRegex }}')"
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

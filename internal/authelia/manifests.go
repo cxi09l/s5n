@@ -103,6 +103,9 @@ type Manifests struct {
 	// installed Envoy Gateway has the Lua extension off: the page is stock then,
 	// never a route the controller fails with a 500.
 	Lua string
+	// ReservedEscapesRegex is the CEL path regex the SecurityPolicy denies: a
+	// reserved escape directly after a client path.
+	ReservedEscapesRegex string
 }
 
 // ConfigHash is the annotation's value: the digest of the configuration bytes,
@@ -131,14 +134,15 @@ var ErrManifests = errors.New("authelia manifests")
 // RenderManifests returns the login's objects as one multi-document stream.
 func RenderManifests(m Manifests) ([]byte, error) {
 	for name, value := range map[string]string{
-		"namespace":         m.Namespace,
-		"gateway namespace": m.GatewayNamespace,
-		"gateway":           m.Gateway,
-		"proxy namespace":   m.ProxyNamespace,
-		"host":              m.Host,
-		"claim":             m.Claim,
-		"configmap":         m.ConfigMap,
-		"image":             m.Image,
+		"namespace":              m.Namespace,
+		"gateway namespace":      m.GatewayNamespace,
+		"gateway":                m.Gateway,
+		"proxy namespace":        m.ProxyNamespace,
+		"host":                   m.Host,
+		"claim":                  m.Claim,
+		"configmap":              m.ConfigMap,
+		"image":                  m.Image,
+		"reserved escapes regex": m.ReservedEscapesRegex,
 	} {
 		if strings.TrimSpace(value) == "" {
 			return nil, fmt.Errorf("%w: no %s", ErrManifests, name)

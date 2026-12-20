@@ -388,7 +388,7 @@ func (d *Decision) Apply(ctx context.Context, opts Options) (Result, error) {
 	// The provider is mounted exactly when the configuration renders it: Authelia
 	// refuses the block with no clients, and a first install has none yet, so the
 	// signing material sits unused in its Secret until the anchor step writes them.
-	manifests, err := authelia.RenderManifests(manifestsFor(opts.Host, opts.Image, authelia.ConfigHash(config), providerEnabled(clients), lua, luaOn))
+	manifests, err := authelia.RenderManifests(manifestsFor(opts.Host, opts.Image, authelia.ConfigHash(config), providerEnabled(clients), lua, luaOn, opts.Values, opts.ClientPaths))
 	if err != nil {
 		return res, undo(err)
 	}
@@ -605,25 +605,26 @@ func (d *Decision) prepare(ctx context.Context, opts RulesOptions, ensure bool) 
 // and the platform own: init's install and every later rule write apply the same set,
 // because a second rendering could downgrade the Deployment or drop the
 // NetworkPolicy that keeps every pod but the Gateway off the login.
-func manifestsFor(host, image, configHash string, oidc bool, lua string, luaOn bool) authelia.Manifests {
+func manifestsFor(host, image, configHash string, oidc bool, lua string, luaOn bool, values map[string]any, clientPaths map[string][]string) authelia.Manifests {
 	m := authelia.Manifests{
 		Namespace:        Namespace,
 		GatewayNamespace: platform.GatewayNamespace,
 		Gateway:          platform.GatewayName,
 		// Envoy Gateway installs its proxy fleet in the controller's namespace in
 		// standard mode, the only mode box installs.
-		ProxyNamespace: platform.EnvoyGatewayNamespace,
-		Host:           host,
-		Claim:          authelia.ClaimName,
-		ConfigMap:      authelia.ConfigMapName,
-		Secret:         authelia.SecretName,
-		Image:          image,
-		OIDC:           oidc,
-		OIDCFile:       authelia.OIDCFile,
-		OIDCMount:      authelia.OIDCMountPath,
-		UID:            authelia.UID,
-		GID:            authelia.GID,
-		ConfigHash:     configHash,
+		ProxyNamespace:       platform.EnvoyGatewayNamespace,
+		Host:                 host,
+		Claim:                authelia.ClaimName,
+		ConfigMap:            authelia.ConfigMapName,
+		Secret:               authelia.SecretName,
+		Image:                image,
+		OIDC:                 oidc,
+		OIDCFile:             authelia.OIDCFile,
+		OIDCMount:            authelia.OIDCMountPath,
+		UID:                  authelia.UID,
+		GID:                  authelia.GID,
+		ConfigHash:           configHash,
+		ReservedEscapesRegex: authelia.ReservedEscapesRegexp(seedbox.Instances(values), clientPaths),
 	}
 	if luaOn {
 		m.Lua = lua
@@ -651,7 +652,7 @@ func (d *Decision) write(ctx context.Context, cl Cluster, opts RulesOptions, fil
 		return false, fmt.Errorf("login: %w", err)
 	}
 	luaOn := d.luaEnabled(ctx, cl)
-	manifests, err := authelia.RenderManifests(manifestsFor(opts.Host, opts.Image, authelia.ConfigHash(files.config), files.provider, files.lua, luaOn))
+	manifests, err := authelia.RenderManifests(manifestsFor(opts.Host, opts.Image, authelia.ConfigHash(files.config), files.provider, files.lua, luaOn, opts.Values, opts.ClientPaths))
 	if err != nil {
 		return false, err
 	}
@@ -874,7 +875,7 @@ func (d *Decision) policyDiffers(ctx context.Context, cl Cluster, opts RulesOpti
 	if !found {
 		return true, nil
 	}
-	manifests, err := authelia.RenderManifests(manifestsFor(opts.Host, opts.Image, authelia.ConfigHash(files.config), files.provider, files.lua, luaOn))
+	manifests, err := authelia.RenderManifests(manifestsFor(opts.Host, opts.Image, authelia.ConfigHash(files.config), files.provider, files.lua, luaOn, opts.Values, opts.ClientPaths))
 	if err != nil {
 		return false, err
 	}

@@ -29,8 +29,8 @@ assert_front_door() {
   # differently by the login and the route: Authelia decodes it and exempts the
   # client path, while Envoy's segment-prefix match falls to the base rule that
   # keeps the login's headers. Signed in, Authelia's one-factor would admit these
-  # shapes, so the 403 must be the Gateway's own. Query escapes and a
-  # double-encoded %253F are not path escapes and must still reach the app.
+  # shapes, so the 403 must be the Gateway's own. Query escapes, a double-encoded
+  # %253F and an escape later in the path are not the seam and must still reach the app.
   reserved_escapes_refused() { # <label> <client path>
     local label=$1 client=$2 shape suffix
     for shape in '%3F/x' '%3f/x' '%23x' '%3Bx'; do
@@ -47,14 +47,14 @@ assert_front_door() {
         echo "${label} ${client}${shape} set a cookie on a refused path"; fail=1
       fi
     done
-    for suffix in '?probe=%3F%23%3B' '/%253F/x'; do
+    for suffix in '?probe=%3F%23%3B' '/%253F/x' '/literal%23'; do
       code=$(curl -sS --path-as-is -o "$WORK/reserved-body" -w '%{http_code}' \
         -b "$jar" -H "Remote-User: ${LOGIN}" \
         --resolve "${DOMAIN}:443:${addr}" "${ca_args[@]}" \
         "https://${DOMAIN}${client}${suffix}" 2>"$WORK/front-door.err" || true)
       echo "  edge path ${label} ${client}${suffix} signed in: ${code}"
       if [ "$code" = 403 ] || grep -q '^RBAC: access denied' "$WORK/reserved-body"; then
-        echo "${label} ${client}${suffix} was refused (${code}): query escapes and %253F are not path escapes"; fail=1
+        echo "${label} ${client}${suffix} was refused (${code}): queries and escapes later in a path are not the seam"; fail=1
       fi
     done
   }
