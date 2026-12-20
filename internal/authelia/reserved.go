@@ -11,7 +11,8 @@ import (
 // refuses: a reserved percent-escape directly after a client path, where Envoy's
 // segment-prefix match would otherwise miss the client route while Authelia
 // decodes the escape and exempts the path. Escapes later in a path are ordinary
-// application content and pass.
+// application content and pass. Catalog validation refuses clientPaths on a
+// host-exposed app, so every client path sits under "/" + the instance name.
 func ReservedEscapesRegexp(instances []seedbox.Instance, clientPaths map[string][]string) string {
 	var prefixes []string
 	for _, inst := range instances {

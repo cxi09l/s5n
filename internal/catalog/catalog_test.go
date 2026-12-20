@@ -659,6 +659,11 @@ func TestHostileManifestIsNamed(t *testing.T) {
 			manifest: strings.Replace(miniManifest, "default: true", "default: true\n    login: own\n    clientPaths: [/rest]", 1),
 			wants:    []string{"apps.alpha.clientPaths[0]", "signs its users in itself"},
 		},
+		{
+			name:     "client path on an app at a host of its own",
+			manifest: strings.Replace(miniManifest, "default: true", "default: true\n    exposure: host\n    clientPaths: [/rest]", 1),
+			wants:    []string{"apps.alpha.clientPaths[0]", "host of its own"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
