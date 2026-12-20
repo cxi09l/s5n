@@ -36,7 +36,7 @@
 #                 are host directories mounted into the node (see VOLUME ROOTS), where
 #                 `box shell` runs its commands and writes a file the host then reads.
 #   upgrade       a box a *published* release installed, moved to this tree's chart:
-#                 every published chart mirrored, box 0.6.0 fetched and verified, and
+#                 every published chart mirrored, box 0.8.32 fetched and verified, and
 #                 the update path its upgrade-from floors require. The only scenario
 #                 that needs the internet.
 #   migrate-keep  the same source cut over with its cluster kept: box installs onto
