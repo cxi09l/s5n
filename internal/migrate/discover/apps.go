@@ -391,6 +391,8 @@ func (d *discovery) readApp(ctx context.Context, in *instance) error {
 			in.musicFolder = folder
 		} else if fromEnv := strings.TrimSpace(in.container.Env["ND_MUSICFOLDER"]); fromEnv != "" {
 			in.musicFolder = fromEnv
+		} else if folder := d.navidromeTomlFolder(in); folder != "" {
+			in.musicFolder = folder
 		} else {
 			d.note("%s did not record a music folder, so the plan maps the directory its music is mounted from", in.name)
 		}
@@ -434,6 +436,30 @@ func (d *discovery) readApp(ctx context.Context, in *instance) error {
 	return nil
 }
 
+// navidromeTomlFolder reads MusicFolder from navidrome.toml for a source whose
+// config is that file rather than the image's environment.
+func (d *discovery) navidromeTomlFolder(in *instance) string {
+	data, ok, err := d.configFile(in, "navidrome.toml")
+	if err != nil || !ok {
+		return ""
+	}
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) != "MusicFolder" {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		if path.IsAbs(v) {
+			return v
+		}
+	}
+	return ""
+}
+
 // selectingTargets is the container ports of Services that select only this app,
 // with each Service's description. A Service selecting two apps is a guess about
 // which serves the port, so it does not count.
@@ -467,6 +493,14 @@ func (d *discovery) selectsOnly(svc Service, in *instance) bool {
 		}
 	}
 	return true
+}
+
+// ConfigPort reads the port an app's normalized ConfigTree names through the
+// shared per-app port readers. ok is false when the config names none, so a
+// source reader can fall back to nginx or the installer's documented default.
+func ConfigPort(app string, tree ConfigTree, host ConfigHost) (int, bool, error) {
+	d := &discovery{opt: Options{Config: host}}
+	return listenPort(app, appConfig{d: d, tree: tree}, nil)
 }
 
 // portReader reads the port from the app's own config; ok is false when it says

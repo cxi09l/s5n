@@ -161,24 +161,12 @@ func canonicalHomePath(host PathHost, path string) string {
 	return seedpath.CanonicalHomePath(host, path)
 }
 
-func passwdHomeOwner(host PathHost, users []homeguard.User, dir string) string {
-	return seedpath.PasswdHomeOwner(host, users, dir)
-}
-
 func loginHomeSpan(host PathHost, users []homeguard.User, mounts []Mount) string {
 	return seedpath.LoginHomeSpan(host, users, mounts)
 }
 
-func homeFilesystem(host PathHost, mounts []Mount, path string) (string, bool) {
-	return seedpath.HomeFilesystem(host, mounts, path)
-}
-
 func seedboxRoot(mount, name string) string {
 	return seedpath.SeedboxRoot(mount, name)
-}
-
-func validSeedboxName(name string) error {
-	return seedpath.ValidName(name)
 }
 
 func userByUID(users []homeguard.User, uid int) (homeguard.User, bool) {

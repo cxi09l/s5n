@@ -36,10 +36,31 @@ type Inventory struct {
 	Trees     []DataTree
 	Endpoints []Endpoint
 	Activity  Activity
+	// Layout is the seedbox tree a source with a single login home chose through
+	// the shared chooser; nil for sources that adopt mounts as they are.
+	Layout *SeedLayout
+	// Skipped are source apps the source itself reports it cannot map, outside
+	// the catalog; they join the plan's Outside list.
+	Skipped []Skipped
+	// Notes are source-level notes for the report that stop nothing.
+	Notes []string
 	// kube holds Kubernetes-only facts used by the Kubernetes adapter and its
 	// platform-specific classification and route resolution. Other sources leave
 	// it nil.
 	kube *kubeInventory
+}
+
+// SeedLayout is the chosen data and config tree for a source that migrates one
+// login home into root's own seedbox.
+type SeedLayout struct {
+	// User is the single swizzin login that owns the apps and data.
+	User string
+	// Home is that user's passwd home, as the source spells it.
+	Home string
+	// DataRoot and ConfigRoot are the chosen <root>/data and <root>/config paths.
+	DataRoot, ConfigRoot string
+	// Reason is the chooser's one-line reason for the chosen filesystem.
+	Reason string
 }
 
 // HostFacts is what the source says about the host it ran on.
@@ -52,6 +73,9 @@ type HostFacts struct {
 	Scope []string
 	// Owners are the owners the source observed, when it can name them.
 	Owners []Owner
+	// Root is the directory the source host is mounted at: "/" on a live host,
+	// or the fixture root a reader was pointed at.
+	Root string
 }
 
 // App is one app instance as the source observed it.

@@ -70,6 +70,9 @@ var downloadClientNames = func() string {
 // download client at all has the person name the root (findDataWithoutClient).
 // The library's directories map onto box's categories.
 func (d *discovery) findData(ctx context.Context) ([]plan.Data, error) {
+	if d.inv.Layout != nil {
+		return d.findSwizzinData(ctx)
+	}
 	client, name := d.downloadClient()
 	if client == nil {
 		return d.findDataWithoutClient(ctx)

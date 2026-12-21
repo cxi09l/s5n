@@ -28,6 +28,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/bundle"
 	"github.com/swizzin/s5n/internal/migrate/carry"
 	"github.com/swizzin/s5n/internal/migrate/discover"
+	"github.com/swizzin/s5n/internal/migrate/discover/swizzin"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/report"
 	"github.com/swizzin/s5n/internal/migrate/space"
@@ -101,6 +102,9 @@ type discoverOptions struct {
 	// DataPath is --data-path: the source's data root, which a source running no
 	// download client has nothing to anchor (discover.Options.DataPath).
 	DataPath string
+	// Source is --source: kubernetes, swizzin, or auto (swizzin when --root
+	// holds swizzin locks and no Kubernetes source is named).
+	Source string
 	// chart is the release this run installs: its blessed variants map source
 	// images. cutover points it at its apply's flags, so both name one release.
 	chart *chartFlags
@@ -154,6 +158,7 @@ func addDiscoverFlags(fs *flag.FlagSet, o *discoverOptions, outUsage string) *na
 	fs.StringVar(&o.Kubeconfig, "kubeconfig", "", "the source cluster's kubeconfig; no other is tried")
 	fs.StringVar(&o.Root, "root", "/", "read the apps' config directories under this root (default: /)")
 	fs.StringVar(&o.DataPath, "data-path", "", "the source's data root, for a source running no download client (default: asked)")
+	fs.StringVar(&o.Source, "source", "auto", "the source platform: kubernetes or swizzin (default: auto, swizzin when --root holds swizzin locks)")
 	fs.BoolVar(&o.Minimal, "minimal", false, "carry only each media server's state; it rebuilds the rest")
 	fs.BoolVar(&o.PlexMinimal, "plex-minimal", false, "the old name for --minimal")
 	var ns namespaces
@@ -371,7 +376,7 @@ func readSource(ctx context.Context, o discoverOptions, mode archive.Mode) (migr
 		read.setReport(mode, "", o, err)
 		return read, err
 	}
-	res, derr := discover.Read(ctx, src, discover.Options{
+	dopt := discover.Options{
 		Namespaces: o.Namespaces,
 		Variants:   chart.Variants,
 		Categories: categories,
@@ -385,7 +390,14 @@ func readSource(ctx context.Context, o discoverOptions, mode archive.Mode) (migr
 		// the flag, or the one question a guided read asks.
 		DataPath:    o.DataPath,
 		AskDataRoot: o.dataRootAsker(),
-	})
+	}
+	if src.Kind() == plan.Swizzin {
+		// Stored paths and the chooser target are logical host paths; resolve
+		// them under --root so a fixture host answers as a real one does.
+		dopt.Device = rootDevice(root)
+		dopt.RootDir = rootDir(root)
+	}
+	res, derr := discover.Read(ctx, src, dopt)
 	read.plan, read.report, read.inventory = res.Plan, res.Report, res.Inventory
 	if derr != nil {
 		read.setReport(mode, "", o, derr)
@@ -736,8 +748,32 @@ func (o discoverOptions) carrySize(instance, dir string) (int64, error) {
 	return size, err
 }
 
-// discoverSource reads a saved directory if given, else the live cluster.
+// discoverSource reads a saved directory if given, else the live cluster, unless
+// the operator chose swizzin or the host root holds swizzin evidence and no
+// Kubernetes source was named.
 func discoverSource(o discoverOptions) (discover.Source, error) {
+	root := o.Root
+	if root == "" {
+		root = "/"
+	}
+	switch strings.ToLower(strings.TrimSpace(o.Source)) {
+	case "", "auto":
+		if o.FromDir == "" && o.Kubeconfig == "" && swizzin.Detect(root) {
+			return swizzin.New(root), nil
+		}
+	case "swizzin":
+		if o.FromDir != "" {
+			return nil, errors.New("--source swizzin reads a host root, not saved Kubernetes manifests: leave --from-dir out")
+		}
+		if o.Kubeconfig != "" {
+			return nil, errors.New("--source swizzin reads a host root, not a Kubernetes cluster: leave --kubeconfig out")
+		}
+		return swizzin.New(root), nil
+	case "kubernetes":
+		// The existing Kubernetes path below.
+	default:
+		return nil, fmt.Errorf("--source %q is not a source: name kubernetes or swizzin", o.Source)
+	}
 	if o.FromDir != "" {
 		return discover.NewDirectory(os.DirFS(o.FromDir)), nil
 	}

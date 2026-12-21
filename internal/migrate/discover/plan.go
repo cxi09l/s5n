@@ -30,10 +30,11 @@ func (d *discovery) plan(data []plan.Data) *plan.Plan {
 			// cutover matches on.
 			Namespaces: sortedNamespaces(d.opt.Namespaces),
 		},
-		Domain: d.domain(),
-		Data:   data,
-		Apps:   make(map[string]plan.App, len(d.instances)),
-		Hosts:  hosts,
+		Domain:    d.domain(),
+		Data:      data,
+		HomeMoves: d.homeMoves,
+		Apps:      make(map[string]plan.App, len(d.instances)),
+		Hosts:     hosts,
 	}
 	variants := d.imageVariants()
 	for _, in := range d.instances {
@@ -203,6 +204,16 @@ func (d *discovery) pathRules(in *instance, data []plan.Data) []plan.PathRule {
 	// than a gap.
 	rules := []plan.PathRule{{From: in.configMount, To: "/config"}}
 	seen := map[string]bool{in.configMount: true}
+	if in.kube == nil && d.inv.Layout != nil {
+		for _, r := range d.swizzinRules(data) {
+			if seen[r.From] {
+				continue
+			}
+			seen[r.From] = true
+			rules = append(rules, r)
+		}
+		return rules
+	}
 	// Navidrome's library root is one row, and the chart's music folder is a
 	// category under the media tree: the rule comes before the mount's so the
 	// same From keeps it, and a mount root is not taken for the library.
@@ -926,7 +937,7 @@ func (d *discovery) imageVariants() map[string]map[string]admission.Image {
 // the chart's default, and the report names the key that would choose another
 // one and the list box would accept.
 func (d *discovery) variant(in *instance, variants map[string]map[string]admission.Image) string {
-	if variants == nil {
+	if variants == nil || strings.TrimSpace(in.image) == "" {
 		return ""
 	}
 	byVariant, ok := variants[in.app]

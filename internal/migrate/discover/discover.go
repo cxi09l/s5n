@@ -313,6 +313,9 @@ type discovery struct {
 	// children is a data root's own directories, by root: a source whose app
 	// mounts the root itself names what it keeps there no other way.
 	children map[string][]string
+	// homeMoves are the plan's same-filesystem renames out of a swizzin owner's
+	// home into the chosen data root.
+	homeMoves []plan.HomeMove
 }
 
 // Result is one read: the plan, the report, and the observation the plan was
@@ -350,6 +353,8 @@ func Read(ctx context.Context, src Source, opt Options) (Result, error) {
 		return Result{Report: d.rep}, err
 	}
 	d.inv = inv
+	d.rep.Notes = append(d.rep.Notes, inv.Notes...)
+	d.rep.Skipped = append(d.rep.Skipped, inv.Skipped...)
 	if inv.kube != nil {
 		d.svcs = inv.kube.svcs
 		d.ings = inv.kube.ings
@@ -361,6 +366,9 @@ func Read(ctx context.Context, src Source, opt Options) (Result, error) {
 		return Result{Report: d.rep}, err
 	}
 	if len(d.instances) == 0 {
+		if d.sourceKind == plan.Swizzin {
+			return Result{Report: d.rep}, errors.New("no swizzin app found: none of the installed apps is one box migrates into its catalog")
+		}
 		return Result{Report: d.rep}, errors.New("no catalog app runs in the source: discovery found no workload whose image is one of the apps box installs")
 	}
 	for _, in := range d.instances {

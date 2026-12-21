@@ -183,6 +183,7 @@ const unattendedInstall = "sudo box bootstrap --yes --domain box.example.com \\\
 var (
 	// flagArgs is the value each flag takes, as its help shows it. A flag with none is a switch.
 	flagArgs = map[string]string{
+		"source":             "<platform>",
 		"apps":               "<list>",
 		"box-namespace":      "<namespace>",
 		"chart-repo":         "<ref>",
@@ -462,7 +463,7 @@ var (
 		summary: "Read a seedbox box did not install and write a snapshot of the plan. Changes nothing.",
 		usage:   []string{"sudo box migrate discover [flags]"},
 		groups: []helpGroup{
-			{"Options", []string{"out", "data-path", "namespace", "from-dir", "rehearsal", "minimal", "plain"}},
+			{"Options", []string{"out", "data-path", "source", "namespace", "from-dir", "rehearsal", "minimal", "plain"}},
 			{"Advanced", []string{"kubeconfig", "root", "chart-version", "chart-repo"}},
 		},
 		examples: []helpRow{
@@ -480,7 +481,7 @@ var (
 		usage:   []string{"sudo box migrate cutover [flags]"},
 		groups: []helpGroup{
 			{"Answers", []string{"domain", "login", "password-file", "config-path", "box-namespace"}},
-			{"Options", []string{"replace-cluster", "export", "out", "data-path", "namespace", "from-dir", "minimal", "details", "yes", "plain", "no-prior-discover"}},
+			{"Options", []string{"replace-cluster", "export", "out", "data-path", "source", "namespace", "from-dir", "minimal", "details", "yes", "plain", "no-prior-discover"}},
 			{"Advanced", join([]string{"yolo", "root"}, fileFlags, releaseFlags)},
 		},
 		examples: []helpRow{

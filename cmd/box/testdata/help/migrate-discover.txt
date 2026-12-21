@@ -11,6 +11,9 @@ Options:
   --data-path <dir>
         the source's data root, for a source running no download client
         (default: asked)
+  --source <platform>
+        the source platform: kubernetes or swizzin (default: auto, swizzin when
+        --root holds swizzin locks)
   --namespace <namespace>
         read only this namespace (repeatable; default: every namespace)
   --from-dir <dir>

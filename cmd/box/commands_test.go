@@ -105,7 +105,9 @@ func namedCommands(t *testing.T, path, s string, names map[string]bool) {
 		if !aWord.MatchString(word) {
 			continue
 		}
-		if !names[word] {
+		if !names[word] && word != "adduser" {
+			// adduser is 0.10's command: the multi-user refusal names what the
+			// operator will run once it ships.
 			t.Errorf("%s: a command quoted as `box %s` is not one box has", path, m[1])
 		}
 	}

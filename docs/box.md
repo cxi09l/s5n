@@ -1746,6 +1746,14 @@ data. Everything it will change is written down before it changes anything.
   stopped app is still there to read. Every workload kind with nothing owning it above
   it is read — Deployment, StatefulSet, DaemonSet, an ownerless ReplicaSet, a bare Pod
   (the goal is decided; the set of kinds is the mechanism).
+- **swizzin classic is a second source.** `box migrate discover --source swizzin` reads one
+  swizzin host under `--root`; with `--source auto` (the default) box chooses swizzin when
+  no Kubernetes source is named and `--root` holds swizzin lock files. It migrates
+  single-user boxes only: a box with more than one swizzin user is refused and names the
+  users. The reader never reads `/root/*.info` or `/etc/htpasswd*`. Data trees under the
+  owner's home are planned as `homeMoves` into the chosen `<root>/data`; data outside the
+  home stays where it is as an extra root. `box migrate cutover` refuses on swizzin, and
+  apply refuses a plan with `homeMoves`, until the home-move step ships.
 - **Nothing unsettled reaches the install (decided).** discover and cutover run every
   rewriter's check pass, which writes nothing, against the draft plan. An address or a
   path that cannot be settled becomes a plan entry with a default and a one-line reason

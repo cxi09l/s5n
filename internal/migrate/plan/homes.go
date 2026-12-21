@@ -133,6 +133,8 @@ func checkHomeMoveOverlaps(moves []HomeMove) []string {
 
 // checkHomeMoveRules enforces that the generated path rules cover every home tree
 // that moves, agree with the move's target, and never point back into a home.
+//
+//nolint:gocognit // walks every app's rules once, checking home coverage, targets and consistency.
 func (p *Plan) checkHomeMoveRules(users []homeguard.User, root string) []string {
 	var problems []string
 	for _, name := range p.appNames() {
