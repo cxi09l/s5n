@@ -1747,8 +1747,9 @@ data. Everything it will change is written down before it changes anything.
   it is read — Deployment, StatefulSet, DaemonSet, an ownerless ReplicaSet, a bare Pod
   (the goal is decided; the set of kinds is the mechanism).
 - **swizzin classic is a second source.** `box migrate discover --source swizzin` reads one
-  swizzin host under `--root`; with `--source auto` (the default) box chooses swizzin when
-  no Kubernetes source is named and `--root` holds swizzin lock files. It migrates
+  swizzin host under `--root`; with `--source auto` (the default) box detects every source
+  it knows, uses the one it finds, and refuses when more than one is present, naming what
+  it found and the flags that pick one. It migrates
   single-user boxes only: a box with more than one swizzin user is refused and names the
   users. The reader never reads `/root/*.info` or `/etc/htpasswd*`. Data trees under the
   owner's home are planned as `homeMoves` into the chosen `<root>/data`; data outside the
