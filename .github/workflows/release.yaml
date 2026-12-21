@@ -63,7 +63,7 @@
 # prerelease.
 #
 # Actions are pinned by commit; the comment names the tag the commit belongs to.
-# Tool binaries are fetched and sha256-checked the way test.yaml does it.
+# Tool binaries are restored or fetched and sha256-checked by .github/actions/install-tool.
 #
 # The s5n steps' checks are hack/release.sh, not YAML, so test.yaml's
 # release-rehearsal job runs this workflow's own code on every PR and push; the
@@ -427,11 +427,11 @@ jobs:
         with:
           version: ${{ env.HELM_VERSION }}
       - name: install kubeconform
-        run: |
-          curl -fsSLo kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
-          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
-          mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tgz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tgz
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kubeconform
+          version: ${{ env.KUBECONFORM_VERSION }}
+          sha256: ${{ env.KUBECONFORM_SHA256 }}
       # The packaged chart, not the tree, is what a release is: the image's tag and digest
       # are stamped into a copy, so the committed variants.yaml keeps its ""s and a
       # checkout stays reproducible.

@@ -30,8 +30,9 @@ permissions:
 
 env:
   HELM_VERSION: v4.3.0
-  # Tools come from their release binaries, checked against these sha256s, so
-  # the verifiers do not depend on the Go toolchain setup-go pins from go.mod.
+  # Tools come from their release binaries, restored from actions/cache or
+  # downloaded and checked against these sha256s either way, so the verifiers do
+  # not depend on the Go toolchain setup-go pins from go.mod.
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883 # kubeconform-linux-amd64.tar.gz
   KIND_VERSION: v0.33.0
@@ -218,11 +219,11 @@ jobs:
         with:
           version: ${{ env.HELM_VERSION }}
       - name: install kubeconform
-        run: |
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
-          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
-          mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tgz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tgz
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kubeconform
+          version: ${{ env.KUBECONFORM_VERSION }}
+          sha256: ${{ env.KUBECONFORM_SHA256 }}
       - run: hack/validate-chart.sh "${{ matrix.kubernetes }}"
       # The same checks after Renovate's next patch of every image: a check that restates
       # a shipped tag or digest fails here, on the pull request that adds it, rather than
@@ -266,11 +267,11 @@ jobs:
         with:
           version: ${{ env.HELM_VERSION }}
       - name: install kubeconform
-        run: |
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
-          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
-          mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tgz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tgz
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kubeconform
+          version: ${{ env.KUBECONFORM_VERSION }}
+          sha256: ${{ env.KUBECONFORM_SHA256 }}
       - run: hack/release-rehearsal.sh
 
   # ---- whether an e2e is worth a runner, and which apps it proves -------------
@@ -579,12 +580,11 @@ jobs:
           for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$HOME/.local/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256}  $HOME/.local/bin/kind" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/kind"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kind
+          version: ${{ env.KIND_VERSION }}
+          sha256: ${{ env.KIND_SHA256 }}
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
@@ -859,19 +859,17 @@ jobs:
           for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$HOME/.local/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256}  $HOME/.local/bin/kind" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/kind"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kind
+          version: ${{ env.KIND_VERSION }}
+          sha256: ${{ env.KIND_SHA256 }}
       - name: install kubectl
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$HOME/.local/bin/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-          echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/kubectl"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kubectl
+          version: ${{ env.KUBECTL_VERSION }}
+          sha256: ${{ env.KUBECTL_SHA256 }}
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
@@ -996,19 +994,17 @@ jobs:
           for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$HOME/.local/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256}  $HOME/.local/bin/kind" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/kind"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kind
+          version: ${{ env.KIND_VERSION }}
+          sha256: ${{ env.KIND_SHA256 }}
       - name: install kubectl
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$HOME/.local/bin/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-          echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/kubectl"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kubectl
+          version: ${{ env.KUBECTL_VERSION }}
+          sha256: ${{ env.KUBECTL_SHA256 }}
       # The same runner's AppArmor profile e2e-box unloads: the transmission cell's
       # daemon is the one /usr/bin/transmission-daemon profile denies.
       - name: unload the runner's own transmission-daemon AppArmor profile
@@ -1120,19 +1116,17 @@ jobs:
           for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
       - name: install kind
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$HOME/.local/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256}  $HOME/.local/bin/kind" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/kind"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kind
+          version: ${{ env.KIND_VERSION }}
+          sha256: ${{ env.KIND_SHA256 }}
       - name: install kubectl
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$HOME/.local/bin/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-          echo "${KUBECTL_SHA256}  $HOME/.local/bin/kubectl" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/kubectl"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-tool
+        with:
+          tool: kubectl
+          version: ${{ env.KUBECTL_VERSION }}
+          sha256: ${{ env.KUBECTL_SHA256 }}
       # The same runner's AppArmor profile e2e-box unloads: the torrent group runs the
       # daemon, and /usr/bin/transmission-daemon's profile denies it /config.
       - name: unload the runner's own transmission-daemon AppArmor profile

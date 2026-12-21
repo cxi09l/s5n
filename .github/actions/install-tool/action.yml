@@ -1,0 +1,83 @@
+name: install-tool
+description: Restore a checksum-pinned CI tool from actions/cache, or download it with retries and verify it.
+
+inputs:
+  tool:
+    description: "kind, kubectl or kubeconform"
+    required: true
+  version:
+    description: "the release version the download URL names"
+    required: true
+  sha256:
+    description: "the pinned sha256 of the downloaded file"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Keyed on the version and checksum as well as the platform and tool, so a moved
+    # pin can never hit the old bytes.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/s5n-ci-tools/${{ inputs.tool }}
+        key: s5n-ci-tool-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tool }}-${{ inputs.version }}-${{ inputs.sha256 }}
+    - name: install ${{ inputs.tool }} ${{ inputs.version }}
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        VERSION: ${{ inputs.version }}
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        cache="$HOME/.cache/s5n-ci-tools/$TOOL"
+        mkdir -p "$cache" "$HOME/.local/bin"
+        case "$TOOL" in
+          kind)
+            url="https://github.com/kubernetes-sigs/kind/releases/download/${VERSION}/kind-linux-amd64"
+            file="$cache/kind"
+            ;;
+          kubectl)
+            url="https://dl.k8s.io/release/${VERSION}/bin/linux/amd64/kubectl"
+            file="$cache/kubectl"
+            ;;
+          kubeconform)
+            url="https://github.com/yannh/kubeconform/releases/download/${VERSION}/kubeconform-linux-amd64.tar.gz"
+            file="$cache/kubeconform-linux-amd64.tar.gz"
+            ;;
+          *)
+            echo "install-tool: unknown tool '${TOOL}' (want kind, kubectl or kubeconform)" >&2
+            exit 1
+            ;;
+        esac
+
+        cached=false
+        if [ -f "$file" ]; then
+          if printf '%s  %s\n' "$SHA256" "$file" | sha256sum -c -; then
+            echo "${TOOL} ${VERSION}: restored from cache, sha256 verified"
+            cached=true
+          else
+            echo "${TOOL} ${VERSION}: cached file failed its sha256; downloading again"
+            rm -f "$file"
+          fi
+        else
+          echo "${TOOL} ${VERSION}: cache miss; downloading"
+        fi
+        if [ "$cached" != true ]; then
+          tmp="${RUNNER_TEMP}/${TOOL}.download"
+          rm -f "$tmp"
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$tmp" "$url"
+          printf '%s  %s\n' "$SHA256" "$tmp" | sha256sum -c -
+          mv "$tmp" "$file"
+        fi
+
+        case "$TOOL" in
+          kubeconform)
+            tar -xzf "$file" -C "$HOME/.local/bin" kubeconform
+            chmod 0755 "$HOME/.local/bin/kubeconform"
+            ;;
+          *)
+            install -m 0755 "$file" "$HOME/.local/bin/$TOOL"
+            ;;
+        esac
+        grep -qxF "$HOME/.local/bin" "$GITHUB_PATH" 2>/dev/null ||
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
