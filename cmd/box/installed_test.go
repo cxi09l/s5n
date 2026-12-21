@@ -398,6 +398,60 @@ func TestAReleaseThatCannotBeReadIsNotNoRelease(t *testing.T) {
 	}
 }
 
+// A failed first install has no revision to keep: chart-loading commands read it
+// as no release so setup still rewrites the grant before apply's own refusal names
+// the command that clears it. Other read errors stay errors.
+func TestAnUndeployedReleaseLeavesNoReleaseToKeep(t *testing.T) {
+	failed := func(context.Context) (release.ReleaseState, error) {
+		return release.ReleaseState{}, say.Subject{
+			Name:    release.ReleaseName,
+			Facts:   []string{"revision 1", "failed"},
+			Why:     "there is no earlier revision to roll back to",
+			Command: "sudo box bootstrap",
+			Err:     context.DeadlineExceeded,
+		}
+	}
+	read := noUndeployedRelease(failed)
+	state, err := read(context.Background())
+	if err != nil || state.Exists {
+		t.Fatalf("read = %+v, %v; want no deployed release and no error", state, err)
+	}
+	if _, err := noUndeployedRelease(func(context.Context) (release.ReleaseState, error) {
+		return release.ReleaseState{}, context.DeadlineExceeded
+	})(context.Background()); err == nil {
+		t.Fatal("a plain read error was swallowed")
+	}
+	rollback := say.Subject{
+		Name:    release.ReleaseName,
+		Facts:   []string{"revision 2", "failed"},
+		Why:     "roll back to revision 1, then apply again",
+		Command: "helm rollback s5n 1 -n testbox --server-side=false && box apply",
+		Err:     context.DeadlineExceeded,
+	}
+	if _, err := noUndeployedRelease(func(context.Context) (release.ReleaseState, error) {
+		return release.ReleaseState{}, rollback
+	})(context.Background()); err == nil {
+		t.Fatal("a failed upgrade with a good revision to roll back to was treated as no release")
+	}
+	src := &releasedCharts{newest: newestVersion}
+	charts := &chartRelease{flags: initChartFlags(t, "--chart-repo", testChartRepo), source: src}
+	order := &applyOrder{}
+	if err := keepInstalled(context.Background(), configureCmd, charts.flags, read); err != nil {
+		t.Fatalf("configure over an undeployed release: %v", err)
+	}
+	order.add("chart")
+	chart, err := charts.load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chart.Version != newestVersion {
+		t.Fatalf("configure loaded %s, want the newest %s", chart.Version, newestVersion)
+	}
+	if got, want := order.got(), "chart"; got != want {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+}
+
 // TestAHostWithNoBoxHasNoReleaseToKeep is the two cases configure reaches with no
 // cluster at all: a host it never ran on (no grant), and a host box was not
 // bootstrapped on (a grant, no kubeconfig). Both write their files and apply the

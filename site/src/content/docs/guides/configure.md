@@ -40,9 +40,13 @@ can run the check will run it.
 
 ## AppArmor
 
-`box configure` also checks whether the host enforces AppArmor. If it does, every pod runs
-under the runtime's default profile. If it doesn't, no profile is named, because a kubelet
-without AppArmor refuses a pod that names one.
+`box configure` also checks whether the host enforces AppArmor and has its parser,
+`/sbin/apparmor_parser`. If both are there, every pod runs under the runtime's default
+profile. If not, no profile is named, because kubelet or containerd refuses a pod that
+names one.
+
+If you install the `apparmor` package later, restart the server, then run `sudo box update`.
+The cluster only looks for the parser when it starts.
 
 ## Storage paths
 
@@ -78,9 +82,9 @@ alone.
 
 `box apply` retries the failed change, so fix the problem it names first.
 
-If no revision of the release ever ran (a failed first install, or a failed
-`helm rollback`), apply refuses and prints the command that clears it. `helm uninstall`
-keeps your data and config, and the next apply installs onto them.
+If the first install failed, apply can't retry it. Run `sudo box bootstrap` again. It will
+ask first, then remove what the failed install left and install again. Your downloads, media
+and app settings are kept.
 
 If a revision did run, apply prints a `helm rollback` command with `--server-side=false`.
 box owns the fields it applies, and Helm's server-side rollback would conflict with them.

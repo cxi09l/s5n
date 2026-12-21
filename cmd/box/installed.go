@@ -79,7 +79,19 @@ func thisBoxRelease(kubeconfig, recordPath, grantPath, valuesPath string) (relea
 	if err != nil {
 		return nil, err
 	}
-	return helm.State, nil
+	return noUndeployedRelease(helm.State), nil
+}
+
+// noUndeployedRelease reads an undeployed release as no release to keep, so setup
+// still rewrites the files before apply names the command that clears it.
+func noUndeployedRelease(read releaseReader) releaseReader {
+	return func(ctx context.Context) (release.ReleaseState, error) {
+		state, err := read(ctx)
+		if release.NoEarlierRevision(err) {
+			return release.ReleaseState{}, nil
+		}
+		return state, err
+	}
 }
 
 // keepInstalled pins a chart-loading command's flags to the release this box

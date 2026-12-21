@@ -44,11 +44,30 @@ const (
 	appArmorExternalWarning   = "AppArmor: box doesn't manage this cluster's runtime, so a host profile such as Transmission's can deny an app its config. Confine the cluster's containerd and runc, or run s5n on a k0s that box installs."
 	appArmorStaleWarning      = "AppArmor: the s5n-runtime profile isn't in place. Run `sudo box update` to install it; update restarts k0s and recreates the apps."
 	appArmorConfiguredWarning = "AppArmor: installed the s5n-runtime profile. k0s keeps its old profile until it restarts. Run `sudo box update` to restart it and recreate the apps."
+	appArmorGrantWarning      = "AppArmor: this host cannot load the profile the grant names, so the pods will fail. Run `sudo box update` to turn AppArmor off and recreate the apps."
 )
+
+// appArmorOffRow is update's one plain row when the host's AppArmor answer flips
+// from true to false.
+func appArmorOffRow() say.Row {
+	return appArmorRow("pods will run without the runtime's default profile", "to turn it back on, install apparmor, restart the server and run `sudo box update`")
+}
+
+// appArmorRestartRow says why the answer stays off after apparmor is installed.
+func appArmorRestartRow() say.Row {
+	return appArmorRow("apparmor is installed, but the cluster started without it", "restart the server, then run `sudo box update` to turn it on")
+}
+
+func appArmorRow(facts ...string) say.Row {
+	return say.Row{Mark: say.MarkNote, Name: "AppArmor", State: "off", Facts: facts}
+}
 
 // hostAppArmorRoot is the filesystem root AppArmor host reads use; a test points
 // it at a temporary root instead of the host.
 var hostAppArmorRoot = ""
+
+// hostAppArmorBooted is when the host at that root booted.
+var hostAppArmorBooted = hostBooted
 
 // hostAppArmorEnsure installs the runtime profile and k0s drop-in; a test
 // replaces it to watch configure's call.
@@ -58,6 +77,28 @@ var hostAppArmorEnsure = hostapparmor.Ensure
 // is enforced and these are not a test node's paths.
 func hostAppArmorAnswer(pathsInNode bool) bool {
 	return !pathsInNode && hostapparmor.Enabled(hostAppArmorRoot)
+}
+
+// appArmorAnswerFrom is the answer to write over the grant's current one. An off
+// answer turns on only once containerd supports it: a parser installed after
+// containerd started would leave every pod refused.
+func appArmorAnswerFrom(before, pathsInNode bool) (answer, needsRestart bool) {
+	answer = hostAppArmorAnswer(pathsInNode)
+	if answer && !before && hostapparmor.RuntimeMissedParser(hostAppArmorRoot, hostAppArmorBooted()) {
+		return false, true
+	}
+	return answer, false
+}
+
+// setupAppArmorAnswer is appArmorAnswerFrom over the grant on disk; a grant that
+// is missing or cannot be read has no answer to keep.
+func setupAppArmorAnswer(grantPath, valuesPath string, pathsInNode bool) bool {
+	before := false
+	if sb, err := seedbox.Load(grantPath, valuesPath); err == nil {
+		before = grantAppArmor(sb)
+	}
+	answer, _ := appArmorAnswerFrom(before, pathsInNode)
+	return answer
 }
 
 // grantAppArmor reads the grant's global.appArmor answer; a missing or non-bool
@@ -83,8 +124,7 @@ func warnExternalAppArmorRecord(rec *bootstrap.Record, pathsInNode bool, out say
 	if pathsInNode || rec == nil || rec.Source != bootstrap.SourceExternal {
 		return
 	}
-	state := hostapparmor.Probe(hostAppArmorRoot)
-	if state.Enabled && state.Restricted {
+	if hostapparmor.KernelEnabled(hostAppArmorRoot) && hostapparmor.Restricted(hostAppArmorRoot) {
 		out.Warn(appArmorExternalWarning)
 	}
 }
@@ -103,15 +143,18 @@ func warnApplyAppArmor(recordPath string, pathsInNode bool, sb *seedbox.Seedbox,
 	if rec == nil {
 		return nil
 	}
-	state := hostapparmor.Probe(hostAppArmorRoot)
-	if !state.Enabled || !state.Restricted {
+	if grantAppArmor(sb) && !hostAppArmorAnswer(pathsInNode) {
+		out.Warn(appArmorGrantWarning)
 		return nil
 	}
 	switch rec.Source {
 	case bootstrap.SourceExternal:
-		out.Warn(appArmorExternalWarning)
+		if hostapparmor.KernelEnabled(hostAppArmorRoot) && hostapparmor.Restricted(hostAppArmorRoot) {
+			out.Warn(appArmorExternalWarning)
+		}
 	case bootstrap.SourceK0sManaged:
-		if !grantAppArmor(sb) || !hostapparmor.Loaded(hostAppArmorRoot) || !hostapparmor.DropInPresent(hostAppArmorRoot) {
+		state := hostapparmor.Probe(hostAppArmorRoot)
+		if state.Enabled && state.Restricted && (!grantAppArmor(sb) || !hostapparmor.Loaded(hostAppArmorRoot) || !hostapparmor.DropInPresent(hostAppArmorRoot)) {
 			out.Warn(appArmorStaleWarning)
 		}
 	}
@@ -144,11 +187,12 @@ func ensureConfigureAppArmor(ctx context.Context, recordPath string, pathsInNode
 	if configureHostAppArmorRetired(ctx) {
 		return nil
 	}
+	wasEnabled := hostapparmor.Enabled(hostAppArmorRoot)
 	changed, err := hostAppArmorEnsure(ctx, hostapparmor.Options{Root: hostAppArmorRoot})
 	if err != nil {
 		return fmt.Errorf("install the AppArmor runtime profile: %w", err)
 	}
-	if changed {
+	if changed && wasEnabled {
 		out.Warn(appArmorConfiguredWarning)
 	}
 	return nil
@@ -1329,7 +1373,7 @@ func (o *initFlags) run(ctx context.Context, kubeconfig string, yes, plain bool,
 		// --paths-in-node is the kind e2e's switch and a kind node cannot enforce
 		// AppArmor: record false there so kind pods stay unconfined, and the host's
 		// answer on a real k0s host.
-		AppArmor:  func() bool { return !o.pathsInNode && setup.AppArmorEnabled("/") },
+		AppArmor:  func() bool { return setupAppArmorAnswer(*o.grantPath, *o.valuesPath, o.pathsInNode) },
 		NodePorts: nodePorts(kubeconfig),
 		Installed: boxIsInstalled(kubeconfig),
 		Apply: func(ctx context.Context, req setup.ApplyOptions) error {
@@ -1384,6 +1428,8 @@ func (o *initFlags) run(ctx context.Context, kubeconfig string, yes, plain bool,
 				// Every name init decided: a serving self-signed host still has
 				// work to re-issue.
 				HostsAll: true,
+				// Only bootstrap starts a failed first install over.
+				ClearFailedInstall: o.command == "bootstrap",
 				// The anchor follows this run's issuer; a first init has no
 				// Certificate to read.
 				AnchorIssuer: req.Issuer,
