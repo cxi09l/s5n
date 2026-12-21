@@ -31,6 +31,9 @@ type Plan struct {
 	// is the primary root at /data; every other is an extra mount at
 	// /data/<mount>. Absent, apply touches no data.
 	Data []Data `yaml:"data,omitempty"`
+	// HomeMoves are the same-filesystem renames out of the single owner's home into
+	// the primary data root, performed at cutover before apps start.
+	HomeMoves []HomeMove `yaml:"homeMoves,omitempty"`
 	// Domain is the DNS name discovery read off the source, the run's default
 	// answer; empty when the source could not say and the run asks.
 	Domain string `yaml:"domain,omitempty"`
@@ -170,12 +173,13 @@ func ParseWithBox(data []byte, box string) (*Plan, error) {
 		return nil, err
 	}
 	p := &Plan{
-		Version: raw.Version,
-		Source:  raw.Source,
-		Domain:  raw.Domain,
-		Apps:    raw.Apps,
-		Hosts:   raw.Hosts,
-		Outside: raw.Outside,
+		Version:   raw.Version,
+		Source:    raw.Source,
+		Domain:    raw.Domain,
+		Apps:      raw.Apps,
+		Hosts:     raw.Hosts,
+		Outside:   raw.Outside,
+		HomeMoves: raw.HomeMoves,
 	}
 	if raw.Data.Kind != 0 {
 		switch raw.Version {
@@ -213,13 +217,14 @@ func ParseWithBox(data []byte, box string) (*Plan, error) {
 // planFile is the plan as YAML holds it: data is a node because version 2 wrote
 // one object and version 3 writes a list.
 type planFile struct {
-	Version int            `yaml:"version"`
-	Source  *Source        `yaml:"source,omitempty"`
-	Data    yaml.Node      `yaml:"data,omitempty"`
-	Domain  string         `yaml:"domain,omitempty"`
-	Apps    map[string]App `yaml:"apps"`
-	Hosts   []HostRule     `yaml:"hosts,omitempty"`
-	Outside []string       `yaml:"outside,omitempty"`
+	Version   int            `yaml:"version"`
+	Source    *Source        `yaml:"source,omitempty"`
+	Data      yaml.Node      `yaml:"data,omitempty"`
+	Domain    string         `yaml:"domain,omitempty"`
+	HomeMoves []HomeMove     `yaml:"homeMoves,omitempty"`
+	Apps      map[string]App `yaml:"apps"`
+	Hosts     []HostRule     `yaml:"hosts,omitempty"`
+	Outside   []string       `yaml:"outside,omitempty"`
 }
 
 // parseRaw reads the file once with unknown keys refused.
@@ -313,6 +318,7 @@ func (p *Plan) check(box string) []string {
 		}
 	}
 	problems = append(problems, p.checkData()...)
+	problems = append(problems, p.checkHomeMoves()...)
 	problems = append(problems, p.checkHosts()...)
 	problems = append(problems, p.checkDomain()...)
 	return problems
