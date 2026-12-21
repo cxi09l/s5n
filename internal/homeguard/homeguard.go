@@ -152,6 +152,12 @@ func ReadPasswd(path string) ([]User, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParsePasswd(raw), nil
+}
+
+// ParsePasswd parses passwd file contents into its users, skipping blank,
+// comment and malformed lines.
+func ParsePasswd(raw []byte) []User {
 	var out []User
 	for _, text := range strings.Split(string(raw), "\n") {
 		line := strings.TrimSpace(text)
@@ -182,7 +188,7 @@ func ReadPasswd(path string) ([]User, error) {
 			Shell: strings.TrimSpace(fields[6]),
 		})
 	}
-	return out, nil
+	return out
 }
 
 // Users reads this host's passwd database.
