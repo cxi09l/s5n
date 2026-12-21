@@ -104,8 +104,9 @@ networkPolicy:
 wiring:
   enabled: true
   image:
-    # The s5n image (this repo), by blessed variant from variants.yaml. The
-    # repository is chart-owned; tag/digest may be pinned within it.
+    # The s5n image (this repo), by blessed variant from variants.yaml. The repository is
+    # chart-owned. A pinned tag has to be from the chart's own release line, such as 0.9.x
+    # for a 0.9 chart. A digest can't be checked, so pin one from the same line.
     variant: default
   # How long the Job may wait for an app to answer before the release fails.
   timeoutSeconds: 300

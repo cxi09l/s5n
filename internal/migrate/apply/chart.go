@@ -15,6 +15,7 @@ import (
 	"github.com/swizzin/s5n/internal/admission"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
+	"github.com/swizzin/s5n/internal/release"
 )
 
 // The catalog app names, constants because urlBase and apiKeys key on them; a typo
@@ -285,6 +286,9 @@ func sortStrings(s []string) {
 // WiringImage resolves the s5n image the release's Job and probe pods run, as the
 // template does; a probe is a pod in a seedbox namespace, so it must be an image
 func WiringImage(variants []byte, appVersion string, values map[string]any) (string, error) {
+	if err := release.CheckWiringPin(appVersion, values); err != nil {
+		return "", err
+	}
 	images, err := admission.Images(variants)
 	if err != nil {
 		return "", err

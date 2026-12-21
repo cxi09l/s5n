@@ -50,6 +50,14 @@ app.kubernetes.io/name: {{ .inst.name }}
 {{- if and (not $tag) (eq .app "s5n") -}}
 {{- $tag = .root.Chart.AppVersion -}}
 {{- end -}}
+{{- /* The wiring Job reads this chart's config, so a published s5n image has to come from the
+       chart's own release line. A tag that isn't a version is a local build. */}}
+{{- if and .image.tag (eq .app "s5n") (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $tag) -}}
+{{- $line := regexFind "^[0-9]+\\.[0-9]+\\." .root.Chart.AppVersion -}}
+{{- if not (hasPrefix $line (trimPrefix "v" $tag)) -}}
+{{- fail (printf "%s.tag: s5n %s can't run with chart %s. Remove the pin, or pin a %sx release" .path $tag .root.Chart.Version $line) -}}
+{{- end -}}
+{{- end -}}
 {{- $digest := $v.digest -}}
 {{- if .image.digest -}}
 {{- $digest = .image.digest -}}

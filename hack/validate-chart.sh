@@ -48,6 +48,22 @@ if ! grep -qF "$port_message" "$err"; then
   rm -f "$err"; exit 1
 fi
 rm -f "$err"
+echo "== wiring.image.tag: refused from another release line, taken from this one or a local build"
+app_version=$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' charts/s5n/Chart.yaml)
+wiring_tag() { # wiring_tag <tag>: the wiring Job's image, or the render's error
+  helm template t charts/s5n -n seedbox --set apps.qbittorrent.torrent.port=30080 --set auth.edge=true \
+    --set gateway.host=box.example.com --set-string wiring.image.tag="$1" 2>&1
+}
+for tag in 0.6.3 v0.6.3 0.6.3-rc.1 99.0.0 "${app_version%%.*}.1${app_version#*.}"; do
+  if out=$(wiring_tag "$tag"); then echo "wiring.image.tag $tag rendered"; exit 1; fi
+  grep -qF "wiring.image.tag: s5n $tag can't run with chart" <<<"$out" ||
+    { echo "wiring.image.tag $tag was refused without naming itself:"; echo "$out"; exit 1; }
+done
+for tag in "$app_version" "${app_version%.*}.99" "${app_version%.*}.99-rc.1" dev e2e-1a2b3c; do
+  out=$(wiring_tag "$tag") || { echo "wiring.image.tag $tag was refused: $out"; exit 1; }
+  grep -qF "ghcr.io/swizzin/s5n:$tag" <<<"$out" || { echo "wiring.image.tag $tag is not in the render"; exit 1; }
+done
+
 echo "== peer port missing: refused, naming the key and the band box picks from"
 
 # Plex must never trust a network range by default: the Gateway's proxy dials from the pod

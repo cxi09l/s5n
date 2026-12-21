@@ -783,6 +783,12 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	// The chart refuses this pin too, but only at a step's render, with its apps stopped.
+	for _, step := range res.Steps {
+		if err := release.CheckWiringPin(stepCharts[step.To].AppVersion, values); err != nil {
+			return res, fmt.Errorf("%s: %w", opts.Apply.ValuesPath, err)
+		}
+	}
 	now := u.now()
 	applyOpts := opts.Apply
 	applyOpts.PinDigests = res.pinDigests
