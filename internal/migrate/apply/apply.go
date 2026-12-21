@@ -480,6 +480,9 @@ func openRoot(dir string, env Env) (*safefs.Anchor, error) {
 // opens them, so a config root that is a link, or one somebody else owns, is a
 // refusal before the first read rather than a surprise after the question.
 func preflight(p *plan.Plan, planBytes []byte, env Env) ([]string, error) {
+	if len(p.HomeMoves) > 0 {
+		return []string{"this plan has homeMoves, which move data out of a home directory: apply cannot perform home moves yet, so this plan cannot be applied until the home-move step lands"}, nil
+	}
 	id := PlanID(planBytes)
 	if items := preflightHomes(p, env); len(items) > 0 {
 		return items, nil
