@@ -505,7 +505,7 @@ var (
 			{"sudo box migrate apply", "set up from the newest snapshot"},
 			{"sudo box migrate apply ./migrate-final.tar.gz", "set up from a snapshot carried from another host"},
 			{"sudo box migrate apply ./migrate-final/", "set up from an unpacked snapshot whose plan you edited"},
-			{"sudo box migrate apply --rollback ./migrate-final.tar.gz", "move the migrated data back before the new apps start"},
+			{"sudo box migrate apply --rollback ./migrate-final.tar.gz", "roll back the home moves before the new apps start"},
 		},
 		docs: "/guides/migrate/",
 	}

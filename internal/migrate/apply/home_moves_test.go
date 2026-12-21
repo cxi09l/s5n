@@ -666,7 +666,7 @@ func TestRollbackRefusesAfterEnableOrNewBoxData(t *testing.T) {
 			t.Fatalf("Run: %v", err)
 		}
 		_, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{})))
-		if err == nil || !strings.Contains(err.Error(), "new-box data exists") {
+		if err == nil || !strings.Contains(err.Error(), "will not roll back") {
 			t.Fatalf("Rollback = %v, want the new-box data refusal", err)
 		}
 		if !exists(f.target1) || exists(filepath.Join(f.home, "Media")) {
@@ -682,7 +682,7 @@ func TestRollbackRefusesAfterEnableOrNewBoxData(t *testing.T) {
 		env := f.env(&fakeValues{}, yes(t, &Summary{}))
 		env.Enabled = func(name string) bool { return name == "sonarr" }
 		_, err := Rollback(t.Context(), f.p, f.raw, env)
-		if err == nil || !strings.Contains(err.Error(), "new-box data exists") || !strings.Contains(err.Error(), "sonarr") {
+		if err == nil || !strings.Contains(err.Error(), "will not roll back") || !strings.Contains(err.Error(), "sonarr") {
 			t.Fatalf("Rollback = %v, want the new-box data refusal naming sonarr", err)
 		}
 		if exists(filepath.Join(f.home, "Media")) {

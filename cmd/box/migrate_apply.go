@@ -72,7 +72,7 @@ func addMigrateApplyFlags(fs *flag.FlagSet) *migrateApplyFlags {
 		plain:      fs.Bool("plain", false, "ask with plain line prompts, not forms"),
 		details:    fs.Bool("details", false, "print every change instead of a summary"),
 		yolo:       fs.Bool("yolo", false, "allow a downgrade: an older app on config a newer one wrote"),
-		rollback:   fs.Bool("rollback", false, "move migrated data back and print how to restart the source"),
+		rollback:   fs.Bool("rollback", false, "roll back the home moves and print how to restart the source"),
 	}
 }
 
@@ -1566,7 +1566,7 @@ func migrateRollback(ctx context.Context, file string, o *migrateApplyFlags, out
 		out.Line("removed empty directory: " + dir)
 	}
 	if len(res.Restart) > 0 {
-		out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"source configs were never modified; start the old units again, nginx last"}}})
+		out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"source configs were not changed", "start the swizzin services again, nginx last"}}})
 		for _, cmd := range res.Restart {
 			commandLines(out, cmd)
 		}

@@ -1799,7 +1799,7 @@ data. Everything it will change is written down before it changes anything.
   not install: the operator clears them, or `--replace-cluster` asks for box's own k0s
   instead: cutover stops after the final snapshot with the reset recipe, and
   `box migrate apply` finishes on the clean host.
-- **Rollback reverses the journaled moves (proposed).** `box migrate apply --rollback
+- **Rollback reverses the journaled moves (decided).** `box migrate apply --rollback
   <snapshot>` moves the data back before the new apps are switched on. It renames every
   done entry in reverse journal order, removes only the `~/data` link and empty
   directories the migration created, and prints the source restart suggestion with nginx

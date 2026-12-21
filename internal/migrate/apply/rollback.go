@@ -71,7 +71,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 		if len(switchedOn) > 0 {
 			who = strings.Join(switchedOn, ", ") + " is switched on in the seedbox"
 		}
-		return res, fmt.Errorf("new-box data exists: %s, so automatic rename-back stops here: new apps may have written into the moved data. Stop the new apps and decide what to do with that data, then move it back by hand", who)
+		return res, fmt.Errorf("%s, so box will not roll back. The new apps may have written into the moved data. Stop them, decide what to keep and move the data back by hand", who)
 	}
 	ref := journalFor(configRoot, env.ConfigRoot, id)
 	jpath := ref.path
@@ -80,7 +80,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 		return res, err
 	}
 	if j == nil {
-		return res, fmt.Errorf("no journal for this plan at %s: nothing to roll back", jpath)
+		return res, fmt.Errorf("no journal for this plan at %s, so there is nothing to roll back", jpath)
 	}
 	// Never trust a path from the journal: it lives in a tree the seedbox's
 	// user owns, so check it is exactly the moves this plan makes on this host
@@ -131,7 +131,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 		}
 		if len(running) > 0 {
 			if env.StopNewApps == nil {
-				return res, fmt.Errorf("new-box apps are still running (%s): stop them before rolling back, because a rename under running apps loses writes", strings.Join(running, ", "))
+				return res, fmt.Errorf("%s still running on the new box. Stop them, then run this again", strings.Join(running, ", "))
 			}
 			if err := env.StopNewApps(ctx, running); err != nil {
 				return res, fmt.Errorf("stop the new apps before rolling back: %w", err)
@@ -141,7 +141,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 				return res, fmt.Errorf("check whether the new apps stopped: %w", err)
 			}
 			if len(again) > 0 {
-				return res, fmt.Errorf("new-box apps are still running (%s): stop them before rolling back, because a rename under running apps loses writes", strings.Join(again, ", "))
+				return res, fmt.Errorf("%s still running on the new box. Stop them, then run this again", strings.Join(again, ", "))
 			}
 		}
 	}
