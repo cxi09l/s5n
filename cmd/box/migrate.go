@@ -585,18 +585,31 @@ func (r *migrationRead) configTree(name string) (discover.ConfigTree, bool) {
 	return app.Config, true
 }
 
-// snapshotDir is an instance's source config directory for a carry decision: a
-// single-dir tree's host directory, joined under the read's root.
-func (r *migrationRead) snapshotDir(name, root string) (string, error) {
-	tree, ok := r.configTree(name)
-	if !ok {
-		return "", fmt.Errorf("%s: the read holds no config tree for it", name)
+// carrySizeTree sizes a full carry through the app's config tree. A single-dir
+// tree is walked where it lives; a multi-entry tree is materialized into a
+// private work directory first, the same normalized tree the snapshot writes.
+func (o discoverOptions) carrySizeTree(name string, tree discover.ConfigTree, root, snapshotPath string) (int64, error) {
+	if from, ok := tree.IdentityDir(); ok {
+		return o.carrySize(name, filepath.Join(root, from))
 	}
-	from, ok := tree.IdentityDir()
-	if !ok {
-		return "", fmt.Errorf("%s: its config tree is more than one directory, so it has no single directory to carry from", name)
+	under := o.Work
+	if under == "" {
+		under = filepath.Dir(snapshotPath)
 	}
-	return filepath.Join(root, from), nil
+	tmp, done, err := work.New(under)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	anchor, err := safefs.OpenAnchor(tmp)
+	if err != nil {
+		return 0, err
+	}
+	defer anchor.Close()
+	if err := tree.Materialize(discover.HostConfig{Root: root}, anchor, name); err != nil {
+		return 0, fmt.Errorf("%s: materialize its config tree: %w", name, err)
+	}
+	return o.carrySize(name, filepath.Join(tmp, name))
 }
 
 // decideSnapshotCarry writes into the plan whether each oversized app travels
@@ -621,31 +634,36 @@ func decideSnapshotCarry(read *migrationRead, o discoverOptions, path string, mo
 		if !ok {
 			continue
 		}
-		app := read.plan.Apps[name]
-		dir, err := read.snapshotDir(name, root)
-		if err != nil {
-			return nil, err
+		tree, ok := read.configTree(name)
+		if !ok {
+			return nil, fmt.Errorf("%s: the read holds no config tree for it", name)
 		}
+		app := read.plan.Apps[name]
 		// A rehearsal box is thrown away, so it gets each media server's state alone.
 		full := !o.Minimal && mode != archive.ModeRehearsal
 		// A final snapshot taken on the host it reads from leaves the bulk there by
 		// default: it is copied at apply, on this machine, and never written twice.
+		// A multi-entry tree has no single host directory to leave, so it travels
+		// in the snapshot through the same materialized tree.
 		if full && mode == archive.ModeFinal && !o.Export && read.plan.Source != nil && o.HostID != "" {
-			tree, err := carry.Bulk(name, dir)
-			if err != nil {
-				return nil, fmt.Errorf("%s: its whole data would stay on this host, and box cannot walk %s: %w", name, dir, err)
+			if from, ok := tree.IdentityDir(); ok {
+				dir := filepath.Join(root, from)
+				bulk, err := carry.Bulk(name, dir)
+				if err != nil {
+					return nil, fmt.Errorf("%s: its whole data would stay on this host, and box cannot walk %s: %w", name, dir, err)
+				}
+				app.Carry = plan.CarryReference
+				app.Bulk = &plan.Reference{Path: dir, Bytes: bulk.Bytes, Files: bulk.Files, Fingerprint: bulk.Fingerprint}
+				read.plan.Source.MachineID = o.HostID
+				read.plan.Apps[name] = app
+				continue
 			}
-			app.Carry = plan.CarryReference
-			app.Bulk = &plan.Reference{Path: dir, Bytes: tree.Bytes, Files: tree.Files, Fingerprint: tree.Fingerprint}
-			read.plan.Source.MachineID = o.HostID
-			read.plan.Apps[name] = app
-			continue
 		}
 		var why string
 		if full && mode != archive.ModeSurvey {
-			size, err := o.carrySize(name, dir)
+			size, err := o.carrySizeTree(name, tree, root, path)
 			if err != nil {
-				return nil, fmt.Errorf("%s: its whole data would be carried, and box cannot size %s: %w", name, dir, err)
+				return nil, fmt.Errorf("%s: its whole data would be carried, and box cannot size %s: %w", name, tree.DisplayPath(), err)
 			}
 			if places == nil {
 				if places, err = o.writePlaces(path); err != nil {

@@ -308,7 +308,7 @@ func appFromWorkload(wl Workload) (App, *kubeApp, bool) {
 	if cmOK && cm.volume.HostPath != "" {
 		app.Config = ConfigTree{
 			Visible: cm.dir,
-			Entries: []ConfigEntry{{From: cm.host, To: ".", Dir: true}},
+			Entries: []ConfigEntry{{From: path.Clean(cm.host), To: ".", Dir: true}},
 		}
 	} else if cmOK {
 		app.Config = ConfigTree{Visible: cm.dir}

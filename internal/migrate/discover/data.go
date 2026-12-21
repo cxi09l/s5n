@@ -976,7 +976,7 @@ func (d *discovery) readLibrary(ctx context.Context, in *instance) ([]string, st
 	if err := copyDatabase(d.appConfig(in), dbName, copyPath); err != nil {
 		var out *linkOutside
 		if errors.As(err, &out) {
-			return nil, "", fmt.Errorf("%s's %s was not read: %s leads outside %s, and discovery reads the root folders from it", in.name, dbName, out.file, out.root)
+			return nil, "", fmt.Errorf("%s's %s was not read: %s leads outside %s, and discovery reads the root folders from it", in.name, dbName, out.source, out.root)
 		}
 		return nil, "", fmt.Errorf("%s keeps no %s under %s: discovery reads its root folders from it (%w)", in.name, dbName, in.configDir, err)
 	}

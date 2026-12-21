@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/swizzin/s5n/internal/safefs"
 )
@@ -138,19 +139,24 @@ func (c *hostConfig) path(name string) string { return path.Join(c.dir, name) }
 // refused explains a read the handle would not do: a link on the way out of the
 // directory is named as one, and anything else stays the error the read gave.
 func (c *hostConfig) refused(name string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return err
+	}
 	if !leadsOutside(c.tree.Root(), path.Clean(name)) {
 		return err
 	}
-	return &linkOutside{file: c.path(name), root: c.dir}
+	return &linkOutside{file: path.Clean(name), source: c.path(name), root: c.dir}
 }
 
 // linkOutside is a file discovery did not read because a link on the way to it leads
 // out of the app's config directory. It is an answer, not a failure: what the file
 // would have said stays unsettled, and the report names the file.
 type linkOutside struct {
-	// file is the file as the source host names it.
+	// file is the name inside the normalized config root, as an error names it.
 	file string
-	// root is the directory the link leads outside.
+	// source is the same file as the source host names it, for a report row.
+	source string
+	// root is the entry directory the link leads outside.
 	root string
 }
 
@@ -200,7 +206,7 @@ func (c appConfig) file(name string) ([]byte, bool, error) {
 	case err == nil:
 		return data, true, nil
 	case errors.As(err, &out):
-		c.d.note("not read: %s leads outside %s", out.file, out.root)
+		c.d.note("not read: %s leads outside %s", out.source, out.root)
 		return nil, false, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil

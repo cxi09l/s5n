@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -489,6 +490,174 @@ func (s fakeSource) Observe(context.Context) (Inventory, error) {
 	return s.inv, s.err
 }
 func (s fakeSource) Raw(context.Context) (map[string][]byte, error) { return s.raw, s.err }
+
+func TestKubernetesConfigHostPathTrailingSlashIsNormalized(t *testing.T) {
+	f := newFixture(t)
+	f.app(t, appSpec{
+		name: "qbittorrent", image: "ghcr.io/home-operations/qbittorrent:5.3.0", port: 8080,
+		mounts: []mount{
+			{volume: "config", path: "/config", host: "/srv/apps/qbittorrent/"},
+			{volume: "downloads", path: "/downloads", host: "/srv/library/Downloads"},
+		},
+	})
+	f.file(t, "/srv/apps/qbittorrent/qBittorrent/qBittorrent.conf", "[BitTorrent]\nSession\\DefaultSavePath=/downloads\n\n[WebUI]\nPort=8080\n")
+	p, _ := f.discover(t)
+	if got := p.Apps["qbittorrent"].Config; got != "/srv/apps/qbittorrent/" {
+		t.Fatalf("plan config = %q, want the source's spelling /srv/apps/qbittorrent/", got)
+	}
+}
+
+func TestConfigTreeMaterializePreservesEntryModes(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "/home/alice/.config/qBittorrent/qBittorrent.conf", "conf")
+	writeSourceFile(t, root, "/home/alice/.rtorrent.rc", "rc")
+	if err := os.Chmod(filepath.Join(root, "home/alice/.config/qBittorrent/qBittorrent.conf"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "home/alice/.config/qBittorrent"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "home/alice/.rtorrent.rc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tree := ConfigTree{Entries: []ConfigEntry{
+		{From: "/home/alice/.config/qBittorrent", To: "qBittorrent", Dir: true},
+		{From: "/home/alice/.rtorrent.rc", To: ".rtorrent.rc", Dir: false},
+	}}
+	work := t.TempDir()
+	at, err := safefs.OpenAnchor(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer at.Close()
+	if err := tree.Materialize(HostConfig{Root: root}, at, "out"); err != nil {
+		t.Fatalf("Materialize: %v", err)
+	}
+	for rel, want := range map[string]fs.FileMode{
+		".rtorrent.rc":                 0o755,
+		"qBittorrent":                  0o700,
+		"qBittorrent/qBittorrent.conf": 0o640,
+	} {
+		info, err := os.Lstat(filepath.Join(work, "out", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("stat %s: %v", rel, err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("mode of materialized %s = %04o, want %04o", rel, got, want)
+		}
+	}
+}
+
+func TestConfigTreeReaderAfterCloseReturnsError(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "/home/alice/.config/qBittorrent/qBittorrent.conf", "conf")
+	tree := ConfigTree{Entries: []ConfigEntry{{From: "/home/alice/.config/qBittorrent", To: "qBittorrent", Dir: true}}}
+	view, err := tree.Open(HostConfig{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := view.ReadFile("qBittorrent/qBittorrent.conf"); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("ReadFile after Close = %v, want fs.ErrClosed", err)
+	}
+	if _, err := view.ReadDir("qBittorrent"); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("ReadDir after Close = %v, want fs.ErrClosed", err)
+	}
+	if err := view.ReadTo("qBittorrent/qBittorrent.conf", io.Discard); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("ReadTo after Close = %v, want fs.ErrClosed", err)
+	}
+	if _, err := view.ReadLink("qBittorrent/qBittorrent.conf"); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("ReadLink after Close = %v, want fs.ErrClosed", err)
+	}
+}
+
+func TestConfigTreeMissingFileUnderInsideSymlinkIsNotOutside(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "/home/alice/.config/qBittorrent/real/keep.conf", "x")
+	if err := os.Symlink("real", filepath.Join(root, "home/alice/.config/qBittorrent/linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	tree := ConfigTree{Entries: []ConfigEntry{{From: "/home/alice/.config/qBittorrent", To: "qBittorrent", Dir: true}}}
+	view, err := tree.Open(HostConfig{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	_, err = view.ReadFile("qBittorrent/linkdir/missing.conf")
+	var out *linkOutside
+	if errors.As(err, &out) {
+		t.Errorf("missing file under an inside symlink reported as escaping link: %v", err)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadFile = %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestConfigTreeNestedDirEntryReadDirKeepsIsDir(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "/srv/nested/config.xml", "<Config/>\n")
+	tree := ConfigTree{Entries: []ConfigEntry{{From: "/srv/nested", To: "a/b", Dir: true}}}
+	view, err := tree.Open(HostConfig{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	for _, tc := range []struct {
+		dir  string
+		name string
+		want bool
+	}{
+		{".", "a", true},
+		{"a", "b", true},
+		{"a/b", "config.xml", false},
+	} {
+		entries, err := view.ReadDir(tc.dir)
+		if err != nil {
+			t.Fatalf("ReadDir(%q): %v", tc.dir, err)
+		}
+		if len(entries) != 1 || entries[0].Name() != tc.name || entries[0].IsDir() != tc.want {
+			t.Errorf("ReadDir(%q) = %v, want one %s with IsDir=%v", tc.dir, entries, tc.name, tc.want)
+		}
+	}
+}
+
+func TestStoredDBLinkOutsideKeepsRelativeErrorName(t *testing.T) {
+	f := newFixture(t)
+	f.app(t, appSpec{
+		name: "qbittorrent", image: "ghcr.io/home-operations/qbittorrent:5.3.0", port: 8080,
+		mounts: []mount{
+			{volume: "config", path: "/config", host: "/srv/apps/qbittorrent"},
+			{volume: "downloads", path: "/downloads", host: "/srv/library/Downloads"},
+		},
+	})
+	root := t.TempDir()
+	cfg := filepath.Join(root, "srv/apps/qbittorrent")
+	if err := os.MkdirAll(filepath.Join(cfg, "qBittorrent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "qBittorrent/qBittorrent.conf"), []byte("[BitTorrent]\nSession\\DefaultSavePath=/downloads\n\n[WebUI]\nPort=8080\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secret.db"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "secret.db"), filepath.Join(cfg, "qBittorrent/torrents.db")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Discover(context.Background(), NewDirectory(f.manifests), Options{
+		Config: HostConfig{Root: root}, TempDir: filepath.Join(root, "tmp"),
+		Now: func() time.Time { return readAt },
+	})
+	want := "qbittorrent's qBittorrent/torrents.db: qBittorrent/torrents.db leads outside the app's config directory"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
 
 var _ Source = (*Directory)(nil)
 var _ Source = (*Cluster)(nil)

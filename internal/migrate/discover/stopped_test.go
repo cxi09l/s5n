@@ -15,6 +15,9 @@ import (
 	"testing/fstest"
 
 	"github.com/swizzin/s5n/internal/migrate/plan"
+	runtime "k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 // stoppedSource is a source read with nothing behind it but the workloads and
@@ -299,5 +302,17 @@ func TestStoppedPassesTheReadsFailureOn(t *testing.T) {
 	src := stoppedSource{err: want}
 	if _, err := Unstopped(context.Background(), src, stoppedPlan()); !errors.Is(err, want) {
 		t.Fatalf("Unstopped error = %v, want the read's own failure", err)
+	}
+}
+
+func TestUnstoppedPassesClusterReadErrorUnwrapped(t *testing.T) {
+	cs := k8sfake.NewSimpleClientset()
+	cs.PrependReactor("list", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("list boom")
+	})
+	_, err := Unstopped(context.Background(), NewClusterFor(cs, nil), stoppedPlan())
+	want := "list deployments in every namespace: list boom"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Unstopped error = %v, want %q", err, want)
 	}
 }
