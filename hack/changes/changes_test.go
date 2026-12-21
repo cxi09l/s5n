@@ -398,6 +398,125 @@ func TestTheAPIRuleSelectsTheFreshScenario(t *testing.T) {
 	}
 }
 
+// TestTheSwizzinRuleSelectsTheMigrateSwizzinScenario: the classic swizzin reader's own
+// paths run only the scenario that proves the fixture host root and its home moves, with
+// no app cell and no other scenario. An app's path beside one is the union, a shared
+// discovery path is everything, and an unrelated app path does not select it.
+//
+//nolint:gocognit // one table walks the classic paths, their unions and the unrelated path.
+func TestTheSwizzinRuleSelectsTheMigrateSwizzinScenario(t *testing.T) {
+	files := map[string]string{
+		"base:charts/s5n/catalog.yaml": testCatalog,
+		"head:charts/s5n/catalog.yaml": testCatalog,
+	}
+	for _, tc := range []struct {
+		name     string
+		changed  []change
+		want     []string // apps
+		scenario []string
+		all      bool
+		cells    bool
+		platform bool
+		skip     bool
+	}{
+		{"the reader", []change{{status: 'M', path: "internal/migrate/discover/swizzin/apps.go"}}, nil, []string{"migrate-swizzin"}, false, false, true, false},
+		{"the reader's data planner", []change{{status: 'M', path: "internal/migrate/discover/swizzin_data.go"}}, nil, []string{"migrate-swizzin"}, false, false, true, false},
+		{"the scenario", []change{{status: 'M', path: "hack/e2e/scenarios/migrate-swizzin.sh"}}, nil, []string{"migrate-swizzin"}, false, false, true, false},
+		{"the reader's Go test", []change{{status: 'M', path: "internal/migrate/discover/swizzin/reader_test.go"}}, nil, nil, false, false, false, true},
+		{"the reader beside its documentation", []change{
+			{status: 'M', path: "internal/migrate/discover/swizzin/apps.go"},
+			{status: 'M', path: "docs/box.md"},
+		}, nil, []string{"migrate-swizzin"}, false, false, true, false},
+		{"the reader beside an app's wiring step", []change{
+			{status: 'M', path: "internal/migrate/discover/swizzin/apps.go"},
+			{status: 'M', path: "internal/wiring/sonarr.go"},
+		}, []string{"sonarr"}, []string{"migrate-swizzin"}, false, true, true, false},
+		{"the reader beside a shared discovery path", []change{
+			{status: 'M', path: "internal/migrate/discover/swizzin/apps.go"},
+			{status: 'M', path: "internal/migrate/discover/source.go"},
+		}, nil, nil, true, true, true, false},
+		{"the API beside the reader", []change{
+			{status: 'M', path: "cmd/s5n/api.go"},
+			{status: 'M', path: "internal/migrate/discover/swizzin/apps.go"},
+		}, nil, []string{"fresh", "migrate-swizzin"}, false, false, true, false},
+		{"a file beside the reader the rule does not name", []change{{status: 'M', path: "internal/migrate/discover/swizzin.go"}}, nil, nil, true, true, true, false},
+		{"an app's own path does not select it", []change{{status: 'M', path: "hack/e2e/apps/sonarr.sh"}}, []string{"sonarr"}, nil, false, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := fakeFiles(files).decide(tc.changed, "base", "head")
+			if v.All != tc.all {
+				t.Fatalf("All=%t, want %t (%s)", v.All, tc.all, v.Reason)
+			}
+			if got := strings.Join(v.Apps, " "); got != strings.Join(tc.want, " ") {
+				t.Errorf("selected apps %q, want %q", got, strings.Join(tc.want, " "))
+			}
+			if got := strings.Join(v.Scenarios, " "); got != strings.Join(tc.scenario, " ") {
+				t.Errorf("selected scenarios %q, want %q", got, strings.Join(tc.scenario, " "))
+			}
+			if v.Run == tc.skip {
+				t.Errorf("Run=%t, want %t", v.Run, !tc.skip)
+			}
+			if v.Cells != tc.cells {
+				t.Errorf("Cells=%t, want %t", v.Cells, tc.cells)
+			}
+			if v.Platform != tc.platform {
+				t.Errorf("Platform=%t, want %t", v.Platform, tc.platform)
+			}
+			if tc.scenario != nil && !strings.Contains(v.Reason, "-> the swizzin migration: migrate-swizzin") {
+				t.Errorf("the log does not name the swizzin rule:\n%s", v.Reason)
+			}
+			if tc.skip && !strings.Contains(v.Reason, "a Go test: the go job") {
+				t.Errorf("the log does not say the reader's test is a Go test:\n%s", v.Reason)
+			}
+			if tc.all && !strings.Contains(v.Reason, "selection: every app") {
+				t.Errorf("the log does not say the selection is every app:\n%s", v.Reason)
+			}
+		})
+	}
+}
+
+// TestAPlatformPinBesideAScopedScenarioRunsEveryPlatformScenario: a moved platform pin
+// runs the platform scenarios in full and e2e-k0s, even beside an API or swizzin path
+// whose own rule names a single scenario. The workflow filters e2e-box and skips
+// e2e-k0s whenever Scenarios is non-empty, so a pin must leave it empty.
+func TestAPlatformPinBesideAScopedScenarioRunsEveryPlatformScenario(t *testing.T) {
+	files := map[string]string{
+		"base:charts/s5n/catalog.yaml":  testCatalog,
+		"head:charts/s5n/catalog.yaml":  testCatalog,
+		"base:charts/s5n/platform.yaml": platformFixture("v1.37.2+k0s.1"),
+		"head:charts/s5n/platform.yaml": platformFixture("v1.37.3+k0s.0"),
+	}
+	for _, tc := range []struct {
+		name    string
+		changed []change
+	}{
+		{"a pin beside the swizzin reader", []change{
+			{status: 'M', path: "charts/s5n/platform.yaml"},
+			{status: 'M', path: "internal/migrate/discover/swizzin/apps.go"},
+		}},
+		{"a pin beside the API", []change{
+			{status: 'M', path: "charts/s5n/platform.yaml"},
+			{status: 'M', path: "cmd/s5n/api.go"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := fakeFiles(files).decide(tc.changed, "base", "head")
+			if !v.Run || !v.Platform || v.All {
+				t.Fatalf("Run=%t Platform=%t All=%t, want a scoped platform run (%s)", v.Run, v.Platform, v.All, v.Reason)
+			}
+			if len(v.Scenarios) != 0 {
+				t.Errorf("selected scenarios %q, want none so every platform scenario and e2e-k0s run", v.Scenarios)
+			}
+			if v.Cells {
+				t.Errorf("Cells=true, want no app cell beside a pin")
+			}
+			if !strings.Contains(v.Reason, "platform: runs") {
+				t.Errorf("the log does not say the platform scenarios run:\n%s", v.Reason)
+			}
+		})
+	}
+}
+
 // TestDocumentationOnlyIsSkipped: the skip is the case this command exists for, and one
 // code path beside the docs is enough to run it.
 func TestDocumentationOnlyIsSkipped(t *testing.T) {
@@ -1081,6 +1200,7 @@ func TestEveryAllowlistEntryIsInTheTree(t *testing.T) {
 	checkRulesInTree(t, root, apps, "internal/", confPackages)
 	checkRPCFilterInTree(t, root, apps)
 	checkAPIInTree(t, root)
+	checkMigrateSwizzinInTree(t, root)
 	// Every pre-start config seeder in the tree is one of the table's: a new one is a
 	// decision, since without an entry it selects every app.
 	dirs, err := os.ReadDir(filepath.Join(root, "internal"))
@@ -1166,6 +1286,17 @@ func checkAPIInTree(t *testing.T, root string) {
 	contracts, err := filepath.Glob(filepath.Join(root, apiContractPrefix+"*"+apiContractSuffix))
 	if err != nil || len(contracts) == 0 {
 		t.Errorf("no %s*%s in the tree", apiContractPrefix, apiContractSuffix)
+	}
+}
+
+// checkMigrateSwizzinInTree is the swizzin rule's half: the reader directory, its data
+// planner and the scenario the rule names are all in the tree.
+func checkMigrateSwizzinInTree(t *testing.T, root string) {
+	t.Helper()
+	for _, path := range []string{"internal/migrate/discover/swizzin", "internal/migrate/discover/swizzin_data.go", migrateSwizzinScenario} {
+		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
 	}
 }
 

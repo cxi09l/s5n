@@ -78,6 +78,41 @@ const (
 // through the portal and reads the app list, the person's own row and the status stream.
 var apiScenarios = []string{"fresh"}
 
+// migrateSwizzinScenario and migrateSwizzinScenarios are the classic swizzin source's
+// own e2e: the reader, its home-move data planner and the scenario that proves the
+// whole flow against a fixture host root. A change to one of those paths alone runs
+// that scenario and no app cell.
+const migrateSwizzinScenario = "hack/e2e/scenarios/migrate-swizzin.sh"
+
+var migrateSwizzinScenarios = []string{"migrate-swizzin"}
+
+// isMigrateSwizzinPath reports whether path belongs to the classic swizzin surface:
+// the reader package, its data planner beside it and the scenario itself.
+func isMigrateSwizzinPath(path string) bool {
+	switch {
+	case strings.HasPrefix(path, "internal/migrate/discover/swizzin/"):
+		return true
+	case path == "internal/migrate/discover/swizzin_data.go":
+		return true
+	case path == migrateSwizzinScenario:
+		return true
+	}
+	return false
+}
+
+// scenarioList is the e2e-box scenarios a scoped run proves, in the order the workflow
+// lists them.
+func scenarioList(api, swizzin bool) []string {
+	var out []string
+	if api {
+		out = append(out, apiScenarios...)
+	}
+	if swizzin {
+		out = append(out, migrateSwizzinScenarios...)
+	}
+	return out
+}
+
 // k0sScript and k0sSumsDir are the e2e-k0s job's own paths: only e2e-k0s runs the
 // script, and only e2e-k0s and the cheap Go checks read hack/k0s-sums. A change to
 // either runs the platform scenarios and no app cell unless an app is also selected.
@@ -275,6 +310,7 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 	want := map[string]bool{}
 	all := false
 	api := false
+	swizzin := false
 	for _, c := range rest {
 		// Both sides of a rename: a file that left a shared package changes it, so the
 		// path it came from is a change the head no longer shows.
@@ -287,6 +323,11 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 			if isAPI(path) {
 				rows = append(rows, path+" -> the dashboard API: "+strings.Join(apiScenarios, " "))
 				api = true
+				continue
+			}
+			if isMigrateSwizzinPath(path) {
+				rows = append(rows, path+" -> the swizzin migration: "+strings.Join(migrateSwizzinScenarios, " "))
+				swizzin = true
 				continue
 			}
 			apps, lines, isAll := s.pathApps(change{status: c.status, path: path}, base, head, names)
@@ -306,7 +347,8 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 		v.OldBox = oldBox
 		return v
 	}
-	if len(want) == 0 && !api {
+	scenarios := scenarioList(api, swizzin)
+	if len(want) == 0 && len(scenarios) == 0 {
 		if pins {
 			v := platformOnly(rows)
 			v.OldBox = oldBox
@@ -325,19 +367,19 @@ func (s selector) decideE2E(changed []change, base, head string) Verdict {
 	}
 	v := Verdict{Run: true, Apps: apps, Cells: len(apps) > 0, OldBox: oldBox}
 	if pins {
-		// A pin runs the platform scenarios in full, beside any app or API path.
+		// A pin runs the platform scenarios in full, beside any app, API or swizzin path.
 		rows = append(rows, "platform: runs")
 		v.Platform = true
 		v.Reason = strings.Join(rows, "\n")
 		return v
 	}
-	if !api {
+	if len(scenarios) == 0 {
 		rows = append(rows, "platform: skipped")
 		v.Reason = strings.Join(rows, "\n")
 		return v
 	}
-	rows = append(rows, "platform: runs", "scenarios: "+strings.Join(apiScenarios, " "))
-	v.Platform, v.Scenarios = true, apiScenarios
+	rows = append(rows, "platform: runs", "scenarios: "+strings.Join(scenarios, " "))
+	v.Platform, v.Scenarios = true, scenarios
 	v.Reason = strings.Join(rows, "\n")
 	return v
 }

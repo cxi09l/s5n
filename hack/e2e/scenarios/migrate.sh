@@ -136,6 +136,21 @@ box_root() { # box_root <node> <box arguments...>
   # at the same path: box's container must see every tree the plan names.
   local extra_mount=()
   [ -z "${BOX_ROOT_EXTRA_MOUNT:-}" ] || extra_mount=(-v "${BOX_ROOT_EXTRA_MOUNT}:${BOX_ROOT_EXTRA_MOUNT}")
+  # A fixture host root mounts its directories at their real paths inside this
+  # container, so a live-mount chooser sees /home as its own filesystem. The
+  # fixture's own passwd database replaces the host's, and a scenario with a
+  # cluster of its own gives box its kubeconfig through the environment: a
+  # swizzin cutover refuses --kubeconfig as a source flag, while its install
+  # still needs the target cluster.
+  local fixture_mounts=()
+  local spec
+  for spec in ${BOX_ROOT_MOUNTS[@]+"${BOX_ROOT_MOUNTS[@]}"}; do
+    fixture_mounts+=(-v "$spec")
+  done
+  local passwd=/etc/passwd
+  [ -z "${BOX_ROOT_PASSWD:-}" ] || passwd=$BOX_ROOT_PASSWD
+  local kube_env=()
+  [ -z "${BOX_ROOT_KUBECONFIG:-}" ] || kube_env=(-e "KUBECONFIG=${BOX_ROOT_KUBECONFIG}")
   # A cutover records this host's machine-id beside the tree it leaves here, and a
   # run only copies that tree on the host that names itself the same: the container
   # is not another machine, so it reads the host's identity.
@@ -144,12 +159,14 @@ box_root() { # box_root <node> <box arguments...>
     [ -f "$candidate" ] && id_args=(-v "${candidate}:${candidate}:ro") && break
   done
   docker run --rm -u 0 --network host -w "$WORK" \
-    -v "${WORK}:${WORK}" ${extra_mount[@]+"${extra_mount[@]}"} --tmpfs /tmp:rw,size=1g \
+    -v "${WORK}:${WORK}" ${extra_mount[@]+"${extra_mount[@]}"} \
+    ${fixture_mounts[@]+"${fixture_mounts[@]}"} --tmpfs /tmp:rw,size=1g \
     --tmpfs /tmp/box-tmp:rw,size="${BOX_ROOT_TMPFS:-1g}" \
     -v "${bundle}:/etc/ssl/certs/ca-certificates.crt:ro" \
-    -v /etc/passwd:/etc/passwd:ro \
+    -v "${passwd}:/etc/passwd:ro" \
     ${id_args[@]+"${id_args[@]}"} \
     ${log_args[@]+"${log_args[@]}"} \
+    ${kube_env[@]+"${kube_env[@]}"} \
     -e HOME=/tmp -e DOCKER_CONFIG=/tmp/.docker -e TMPDIR=/tmp/box-tmp \
     "$BOX_ROOT_IMAGE" /box "$@"
 }

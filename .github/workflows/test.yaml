@@ -837,7 +837,9 @@ jobs:
   # then the whole platform layer and an install onto the cluster it runs on, and
   # two rows of cutover refusals before that), migrate-home 4 -> 25 (a
   # stopped two-app source read off the host, then one install and the rerun after
-  # the operator's mv), upgrade 4.1 -> 15 (the
+  # the operator's mv), migrate-swizzin 3.0 -> 15 (a stopped three-app fixture host
+  # read under its root, one install, the journaled home moves and a rollback before
+  # the finishing apply), upgrade 4.1 -> 15 (the
   # platform layer and one install, then the steps a published box's update takes:
   # the whole stack moving under it, after the charts are mirrored and the
   # published binary downloaded).
@@ -867,6 +869,7 @@ jobs:
               ("migrate", 30, "all"),
               ("migrate-keep", 30, "all"),
               ("migrate-home", 25, "all"),
+              ("migrate-swizzin", 15, "all"),
           ]
           named = set(os.environ["SCENARIOS"].split())
           unknown = named - {name for name, _, _ in rows}
