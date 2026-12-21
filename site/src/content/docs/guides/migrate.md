@@ -27,6 +27,8 @@ are never moved beyond a top-level directory rename.
 sudo box migrate discover
 ```
 
+`--source swizzin` reads a classic swizzin host instead of a cluster. Only single-user boxes are supported. A box with more than one swizzin user is refused. Cutover and apply for a swizzin source are not available yet.
+
 This reads the cluster, or manifests you saved from it (`--from-dir`), and writes a
 migration snapshot: every supported app it found, the paths and addresses they use, and
 what it would change. Where it can only guess (for example, an address that belonged to a
