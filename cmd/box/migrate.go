@@ -22,13 +22,11 @@ import (
 	"go.yaml.in/yaml/v3" // only cmd/box may import it (AGENTS.md): the plan is a YAML file and cmd/s5n stays stdlib-only
 
 	"github.com/swizzin/s5n/internal/archive"
-	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/catalog"
 	"github.com/swizzin/s5n/internal/migrate/apply"
 	"github.com/swizzin/s5n/internal/migrate/bundle"
 	"github.com/swizzin/s5n/internal/migrate/carry"
 	"github.com/swizzin/s5n/internal/migrate/discover"
-	"github.com/swizzin/s5n/internal/migrate/discover/swizzin"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/report"
 	"github.com/swizzin/s5n/internal/migrate/space"
@@ -158,7 +156,7 @@ func addDiscoverFlags(fs *flag.FlagSet, o *discoverOptions, outUsage string) *na
 	fs.StringVar(&o.Kubeconfig, "kubeconfig", "", "the source cluster's kubeconfig; no other is tried")
 	fs.StringVar(&o.Root, "root", "/", "read the apps' config directories under this root (default: /)")
 	fs.StringVar(&o.DataPath, "data-path", "", "the source's data root, for a source running no download client (default: asked)")
-	fs.StringVar(&o.Source, "source", "auto", "the source platform: kubernetes or swizzin (default: auto, swizzin when --root holds swizzin locks)")
+	fs.StringVar(&o.Source, "source", "auto", "the source platform: kubernetes or swizzin (default: auto, detects both and refuses if both are present)")
 	fs.BoolVar(&o.Minimal, "minimal", false, "carry only each media server's state; it rebuilds the rest")
 	fs.BoolVar(&o.PlexMinimal, "plex-minimal", false, "the old name for --minimal")
 	var ns namespaces
@@ -748,41 +746,36 @@ func (o discoverOptions) carrySize(instance, dir string) (int64, error) {
 	return size, err
 }
 
-// discoverSource reads a saved directory if given, else the live cluster, unless
-// the operator chose swizzin or the host root holds swizzin evidence and no
-// Kubernetes source was named.
+// discoverSource picks the source --source names, or auto-detects every source
+// probe on the host and refuses when more than one is present.
 func discoverSource(o discoverOptions) (discover.Source, error) {
-	root := o.Root
-	if root == "" {
-		root = "/"
+	probes := sourceProbes(o)
+	name := strings.ToLower(strings.TrimSpace(o.Source))
+	if name != "" && name != "auto" {
+		probe, ok := findSourceProbe(probes, name)
+		if !ok {
+			return nil, fmt.Errorf("--source %q is not a source: name %s", o.Source, sourceNames(probes))
+		}
+		return probe.Build()
 	}
-	switch strings.ToLower(strings.TrimSpace(o.Source)) {
-	case "", "auto":
-		if o.FromDir == "" && o.Kubeconfig == "" && swizzin.Detect(root) {
-			return swizzin.New(root), nil
+	found := discover.DetectProbes(probes)
+	switch len(found) {
+	case 0:
+		// None means today's Kubernetes message: the same resolveKubeconfig
+		// refusal the command gave before detection existed.
+		_, err := resolveKubeconfig(o.Kubeconfig, sourceRecordPath)
+		if err != nil {
+			return nil, err
 		}
-	case "swizzin":
-		if o.FromDir != "" {
-			return nil, errors.New("--source swizzin reads a host root, not saved Kubernetes manifests: leave --from-dir out")
+		return nil, errors.New("no source found to read: pass --source kubernetes or --source swizzin")
+	case 1:
+		if found[0].Err != nil {
+			return nil, found[0].Err
 		}
-		if o.Kubeconfig != "" {
-			return nil, errors.New("--source swizzin reads a host root, not a Kubernetes cluster: leave --kubeconfig out")
-		}
-		return swizzin.New(root), nil
-	case "kubernetes":
-		// The existing Kubernetes path below.
+		return found[0].Build()
 	default:
-		return nil, fmt.Errorf("--source %q is not a source: name kubernetes or swizzin", o.Source)
+		return nil, discover.MultiSourceError(found)
 	}
-	if o.FromDir != "" {
-		return discover.NewDirectory(os.DirFS(o.FromDir)), nil
-	}
-	// Reuse bootstrap's cluster, as apply does; an explicit path wins.
-	kc, err := resolveKubeconfig(o.Kubeconfig, bootstrap.RecordPath)
-	if err != nil {
-		return nil, err
-	}
-	return discover.NewCluster(kc, o.Namespaces)
 }
 
 // loadChart is the release this plan is for. internal/admission and

@@ -10,7 +10,18 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/plan"
 )
 
-func TestDiscoverSourceSelectsSwizzin(t *testing.T) {
+// hermeticSourceEnv keeps auto-detection tests off the host's KUBECONFIG and
+// cluster record.
+func hermeticSourceEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("KUBECONFIG", "")
+	old := sourceRecordPath
+	sourceRecordPath = filepath.Join(t.TempDir(), "box.yaml")
+	t.Cleanup(func() { sourceRecordPath = old })
+}
+
+func swizzinRoot(t *testing.T) string {
+	t.Helper()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "install"), 0o755); err != nil {
 		t.Fatal(err)
@@ -18,6 +29,66 @@ func TestDiscoverSourceSelectsSwizzin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "install", ".qbittorrent.lock"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return root
+}
+
+//nolint:gocognit // one table-driven test over the four detection combinations.
+func TestDiscoverSourceAutoDetectsEachSourceCombination(t *testing.T) {
+	const bothErr = "this host has a swizzin install and a Kubernetes cluster to read: pass --source swizzin or --source kubernetes"
+	for _, tc := range []struct {
+		name       string
+		swizzin    bool
+		cluster    bool
+		kubeconfig bool
+		wantKind   string
+		wantErr    string
+	}{
+		{name: "swizzin only", swizzin: true, wantKind: plan.Swizzin},
+		{name: "cluster only from-dir", cluster: true, wantKind: plan.Kubernetes},
+		{name: "cluster only kubeconfig", cluster: true, kubeconfig: true, wantKind: plan.Kubernetes},
+		{name: "both from-dir", swizzin: true, cluster: true, wantErr: bothErr},
+		{name: "both kubeconfig", swizzin: true, cluster: true, kubeconfig: true, wantErr: bothErr},
+		{name: "neither", wantErr: "no cluster recorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hermeticSourceEnv(t)
+			o := discoverOptions{Source: "auto"}
+			if tc.swizzin {
+				o.Root = swizzinRoot(t)
+			} else {
+				o.Root = t.TempDir()
+			}
+			if tc.cluster {
+				if tc.kubeconfig {
+					path := filepath.Join(t.TempDir(), "kubeconfig")
+					if err := os.WriteFile(path, []byte(testKubeconfig), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					o.Kubeconfig = path
+				} else {
+					o.FromDir = t.TempDir()
+				}
+			}
+			src, err := discoverSource(o)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("discoverSource = %v, want error containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("discoverSource: %v", err)
+			}
+			if src.Kind() != tc.wantKind {
+				t.Fatalf("source Kind() = %q, want %q", src.Kind(), tc.wantKind)
+			}
+		})
+	}
+}
+
+func TestDiscoverSourceSelectsSwizzin(t *testing.T) {
+	hermeticSourceEnv(t)
+	root := swizzinRoot(t)
 	// Auto-detect swizzin evidence under --root when no Kubernetes source is named.
 	src, err := discoverSource(discoverOptions{Root: root, Source: "auto"})
 	if err != nil {
@@ -50,16 +121,33 @@ func TestDiscoverSourceSelectsSwizzin(t *testing.T) {
 	if ksrc.Kind() != plan.Kubernetes {
 		t.Fatalf("from-dir source Kind() = %q, want kubernetes", ksrc.Kind())
 	}
+	// Explicit --source picks the Kubernetes source even when swizzin is present.
+	bothRoot := swizzinRoot(t)
+	ksrc, err = discoverSource(discoverOptions{Root: bothRoot, FromDir: t.TempDir(), Source: "kubernetes"})
+	if err != nil || ksrc.Kind() != plan.Kubernetes {
+		t.Fatalf("--source kubernetes with swizzin present = %v, %v", ksrc, err)
+	}
+}
+
+func TestDiscoverSourceDetectsKubeconfigEnv(t *testing.T) {
+	hermeticSourceEnv(t)
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(path, []byte(testKubeconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", path)
+	src, err := discoverSource(discoverOptions{Root: t.TempDir(), Source: "auto"})
+	if err != nil {
+		t.Fatalf("discoverSource: %v", err)
+	}
+	if src.Kind() != plan.Kubernetes {
+		t.Fatalf("source Kind() = %q, want kubernetes", src.Kind())
+	}
 }
 
 func TestCutoverRefusesSwizzinUntilTheApplyLane(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "install"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "install", ".qbittorrent.lock"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	hermeticSourceEnv(t)
+	root := swizzinRoot(t)
 	o := cutoverOptions{discoverOptions: discoverOptions{Box: version, Root: root, Source: "swizzin"}}
 	err := migrateCutover(context.Background(), o, quiet(t))
 	if err == nil || !strings.Contains(err.Error(), "swizzin cutover is not available yet") {
@@ -69,6 +157,12 @@ func TestCutoverRefusesSwizzinUntilTheApplyLane(t *testing.T) {
 	o.Source = "auto"
 	if err := migrateCutover(context.Background(), o, quiet(t)); err == nil || !strings.Contains(err.Error(), "swizzin cutover is not available yet") {
 		t.Fatalf("auto cutover on swizzin = %v, want the refusal", err)
+	}
+	// A host with both sources refuses before the swizzin-specific refusal.
+	o.FromDir = t.TempDir()
+	err = migrateCutover(context.Background(), o, quiet(t))
+	if err == nil || !strings.Contains(err.Error(), "this host has a swizzin install and a Kubernetes cluster to read: pass --source swizzin or --source kubernetes") {
+		t.Fatalf("auto cutover with both sources = %v, want the multi-source refusal", err)
 	}
 	// And the discover-only source selection leaves a Kubernetes host alone.
 	o = cutoverOptions{discoverOptions: discoverOptions{Box: version, Root: t.TempDir(), Source: "auto"}}

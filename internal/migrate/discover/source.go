@@ -9,8 +9,10 @@ package discover
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"sort"
+	"strings"
 
 	"github.com/swizzin/s5n/internal/homeguard"
 	"github.com/swizzin/s5n/internal/migrate/plan"
@@ -27,6 +29,64 @@ type Source interface {
 	// Raw is the evidence the source read, for the plan directory and report,
 	// never credentials.
 	Raw(ctx context.Context) (map[string][]byte, error)
+}
+
+// Probe is one source's detection and construction for source selection. A new
+// source adds one Probe to the list rather than changing the selection logic.
+type Probe struct {
+	// Name is the --source value that picks this source.
+	Name string
+	// Found is how a multi-source refusal names what detection saw.
+	Found string
+	// Detect reports whether the source's evidence is on the host. An error
+	// means evidence was found but could not be read.
+	Detect func() (bool, error)
+	// Build constructs the source when it is selected.
+	Build func() (Source, error)
+}
+
+// Detected is one probe that found evidence, with any detection error.
+type Detected struct {
+	Probe
+	Err error
+}
+
+// DetectProbes runs every probe once and returns the ones that found evidence.
+func DetectProbes(probes []Probe) []Detected {
+	var out []Detected
+	for _, p := range probes {
+		ok, err := p.Detect()
+		if !ok {
+			continue
+		}
+		out = append(out, Detected{Probe: p, Err: err})
+	}
+	return out
+}
+
+// MultiSourceError refuses a host with more than one source, naming what was
+// found and the --source flags that pick one.
+func MultiSourceError(found []Detected) error {
+	phrases := make([]string, len(found))
+	picks := make([]string, len(found))
+	for i, f := range found {
+		phrases[i] = f.Found
+		picks[i] = "--source " + f.Name
+	}
+	return fmt.Errorf("this host has %s: pass %s", joinWords(phrases, "and"), joinWords(picks, "or"))
+}
+
+// joinWords joins names with and or or, keeping the separator before the last.
+func joinWords(items []string, conj string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " " + conj + " " + items[1]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " " + conj + " " + items[len(items)-1]
 }
 
 // Inventory is one observation of a source: what discovery consumes, with no

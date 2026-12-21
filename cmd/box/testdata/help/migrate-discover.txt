@@ -12,8 +12,8 @@ Options:
         the source's data root, for a source running no download client
         (default: asked)
   --source <platform>
-        the source platform: kubernetes or swizzin (default: auto, swizzin when
-        --root holds swizzin locks)
+        the source platform: kubernetes or swizzin (default: auto, detects both
+        and refuses if both are present)
   --namespace <namespace>
         read only this namespace (repeatable; default: every namespace)
   --from-dir <dir>

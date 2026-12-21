@@ -133,7 +133,11 @@ type cutoverSeams struct {
 
 // migrateCutover is the command without the exit, so a test drives its refusals.
 func migrateCutover(ctx context.Context, o cutoverOptions, out say.Reporter) error {
-	if o.samplesSwizzin() {
+	name, err := o.selectedSourceName()
+	if err != nil {
+		return err
+	}
+	if name == sourceSwizzin {
 		return errors.New("swizzin cutover is not available yet: the apply and cutover home-move step comes after the reader, so run `box migrate discover --source swizzin` to read the plan")
 	}
 	o.settleHost()

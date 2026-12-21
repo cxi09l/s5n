@@ -661,3 +661,27 @@ func TestStoredDBLinkOutsideKeepsRelativeErrorName(t *testing.T) {
 
 var _ Source = (*Directory)(nil)
 var _ Source = (*Cluster)(nil)
+
+func TestDetectProbesAndMultiSourceRefusal(t *testing.T) {
+	probe := func(name, found string, present bool) Probe {
+		return Probe{
+			Name:   name,
+			Found:  found,
+			Detect: func() (bool, error) { return present, nil },
+			Build:  func() (Source, error) { return nil, nil },
+		}
+	}
+	if got := DetectProbes([]Probe{probe("swizzin", "a swizzin install", false), probe("kubernetes", "a Kubernetes cluster to read", false)}); len(got) != 0 {
+		t.Fatalf("DetectProbes none = %+v, want none", got)
+	}
+	only := DetectProbes([]Probe{probe("swizzin", "a swizzin install", true), probe("kubernetes", "a Kubernetes cluster to read", false)})
+	if len(only) != 1 || only[0].Name != "swizzin" {
+		t.Fatalf("DetectProbes one = %+v, want swizzin", only)
+	}
+	both := DetectProbes([]Probe{probe("swizzin", "a swizzin install", true), probe("kubernetes", "a Kubernetes cluster to read", true)})
+	err := MultiSourceError(both)
+	want := "this host has a swizzin install and a Kubernetes cluster to read: pass --source swizzin or --source kubernetes"
+	if err == nil || err.Error() != want {
+		t.Fatalf("MultiSourceError = %v, want %q", err, want)
+	}
+}
