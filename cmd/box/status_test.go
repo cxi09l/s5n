@@ -644,7 +644,7 @@ func TestStatusPlaybackHoldRowsAndSummary(t *testing.T) {
 	got := statusScreenText(f)
 	for _, want := range []string{
 		"held: update waiting for 1 stream until " + deadline.Local().Format("Jan 2 15:04"),
-		"held: update waiting; pod changes beyond its image until " + wholeDeadline.Local().Format("Jan 2 15:04"),
+		"held: update waiting until " + wholeDeadline.Local().Format("Jan 2 15:04") + " (pod changes beyond its image)",
 		"jellyfin",
 	} {
 		if !strings.Contains(got, want) {

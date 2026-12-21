@@ -2341,7 +2341,7 @@ token is needed to learn that something moved.
     timer: on        # off: no update checks and no health notices
     interval: 1h     # how often the timer checks for a newer release; 15m at least
     hold-box: false  # true: take no new box, the same as --hold-box on every run
-    playback-hold: 24h  # hold an update while someone is playing; off or 0s disables
+    playback-hold: 24h  # longest wait while someone is playing; off or 0s turns it off
   notices:
     url: ""          # box POSTs a JSON notice here after updates and on health changes
   ```
@@ -2420,7 +2420,7 @@ changes. A paused stream counts as playing, like any other.
   never consume the deadline.
 - **Manual and `--check` (decided).** A manual `box update` that finds someone playing
   among the candidate apps prints who (app, stream count and user names where returned)
-  and any beyond-image reason, then asks Wait or Update now once. Wait applies nothing,
+  and any beyond-image reason, then asks once (yes will update now, no will wait). Wait applies nothing,
   records the first-held time if none exists, says the timer retries until the streams
   end or the deadline, and exits 0. Update now applies the whole update including the
   playing app and clears its playback holds. `--yes` proceeds like Update now,
@@ -2600,7 +2600,7 @@ The blocks are lowercase headings and rows: a mark, a name, and its facts.
   tag or `pinned` for a digest, and a held one says `held: rolled back from 6.3`
   instead; the values and the holds status already reads are the only sources. A
   playback-held app adds `held: update waiting for 1 stream` for an image-only hold or
-  `held: update waiting; pod changes beyond its image` for a whole-release hold, with
+  `held: update waiting (pod changes beyond its image)` for a whole-release hold, with
   its deadline when it has one. `box status` reads `update.json` and never probes an
   app for playback.
   Restarts on a ready pod are information, not a problem: `ready 12d, 2 restarts`. A

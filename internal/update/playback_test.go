@@ -584,7 +584,7 @@ func TestPlaybackHoldSameReleaseDeadlineMovesAnyway(t *testing.T) {
 	if p.state.state.Playback != nil {
 		t.Fatalf("Playback = %+v, want cleared after the deadline", p.state.state.Playback)
 	}
-	if !strings.Contains(p.out.String(), "deadline passed") {
+	if !strings.Contains(p.out.String(), "the playback hold ended at") {
 		t.Fatalf("deadline row missing:\n%s", p.out)
 	}
 }
@@ -685,7 +685,7 @@ func TestPlaybackHoldBeyondImageDeadlineAppliesWholeRelease(t *testing.T) {
 	if p.state.state.Playback != nil {
 		t.Fatalf("Playback = %+v, want cleared after the deadline", p.state.state.Playback)
 	}
-	if !strings.Contains(p.out.String(), "deadline passed") {
+	if !strings.Contains(p.out.String(), "the playback hold ended at") {
 		t.Fatalf("deadline row missing:\n%s", p.out)
 	}
 	if len(res.Steps) != 1 || !reflect.DeepEqual(res.Steps[0].Moving, []string{"jellyfin", "sonarr"}) {
@@ -996,7 +996,7 @@ func TestPlaybackHoldManualWaitRecordsFirstHeldAndExitsZero(t *testing.T) {
 		t.Fatalf("asks = %d, want one Wait/Update now question", p.confirm.asks)
 	}
 	q := p.confirm.questions[0]
-	for _, want := range []string{"plex", "1 stream", "alice", "no waits"} {
+	for _, want := range []string{"plex", "1 stream", "alice", "will wait"} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("question %q missing %q", q, want)
 		}
@@ -1007,7 +1007,7 @@ func TestPlaybackHoldManualWaitRecordsFirstHeldAndExitsZero(t *testing.T) {
 	if len(p.state.state.Playback) != 1 || p.state.state.Playback[0].FirstHeld.IsZero() {
 		t.Fatalf("Playback = %+v, want first-held recorded", p.state.state.Playback)
 	}
-	if !strings.Contains(p.out.String(), "waiting:") || !strings.Contains(p.out.String(), "timer retries") {
+	if !strings.Contains(p.out.String(), "waiting.") || !strings.Contains(p.out.String(), "timer will try again") {
 		t.Fatalf("Wait sentence missing:\n%s", p.out)
 	}
 	if !res.Current && len(res.Steps) == 0 {
@@ -1232,7 +1232,7 @@ func TestPlaybackHoldRenderErrorFailsOpenWithWarning(t *testing.T) {
 	if strings.Count(out, "can't compare") != 1 {
 		t.Fatalf("output has %d compare warnings, want one:\n%s", strings.Count(out, "can't compare"), out)
 	}
-	if !strings.Contains(out, "plex: can't compare plex's pod; updating without a hold") ||
+	if !strings.Contains(out, "plex: can't compare its pod template. Updating without a playback hold") ||
 		!strings.Contains(out, "render broke") {
 		t.Fatalf("output lacks the fail-open compare warning:\n%s", out)
 	}
@@ -1330,7 +1330,7 @@ func TestPlaybackHoldImageOnlyDeadlineNewTargetMovesNormally(t *testing.T) {
 	if p.state.state.Playback != nil {
 		t.Fatalf("Playback = %+v, want cleared after the deadline", p.state.state.Playback)
 	}
-	if !strings.Contains(p.out.String(), "deadline passed") {
+	if !strings.Contains(p.out.String(), "the playback hold ended at") {
 		t.Fatalf("deadline row missing:\n%s", p.out)
 	}
 }

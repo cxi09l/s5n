@@ -70,7 +70,7 @@ update:
   timer: on        # off: no update checks and no health notices
   interval: 1h     # how often the timer checks for a newer release; 15m at least
   hold-box: false  # true: take no new box, the same as --hold-box on every run
-  playback-hold: 24h  # hold an update while someone is playing; off or 0s disables
+  playback-hold: 24h  # longest wait while someone is playing; off or 0s turns it off
 notices:
   url: ""          # box POSTs a JSON notice here after updates and on health changes
 `)
@@ -250,7 +250,7 @@ func parsePlaybackHold(v string) (time.Duration, error) {
 		return 0, errors.New("is not a duration such as 24h, or off")
 	}
 	if d < 0 {
-		return 0, errors.New("is negative; use a positive duration, 0s or off")
+		return 0, errors.New("is negative. Use a positive duration, 0s or off")
 	}
 	return d, nil
 }

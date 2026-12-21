@@ -661,7 +661,7 @@ if "jellyfin" not in (step.get("moved") or []):
     sys.exit(f"the clearing step did not move Jellyfin: {step}")
 out = open(out_path, encoding="utf-8").read()
 for want in (f"s5n {target} · 1 step · jellyfin moves",
-             "playback hold cleared; nobody is playing"):
+             "nobody is playing, playback hold cleared"):
     if want not in out:
         sys.exit(f"the clearing output lacks {want!r}:\n{out[:4000]}")
 if f"1 stream ({user})" in out:
@@ -769,8 +769,8 @@ if state.get("playback"):
     sys.exit(f"the deadline update kept a playback hold: {state['playback']}")
 old = (json.load(open(hold_path, encoding="utf-8")).get("playback") or [{}])[0]
 out = open(out_path, encoding="utf-8").read()
-row = (f"1 stream ({user}) playing — playback hold deadline passed "
-       f"({label(old['deadline'])}); updating anyway")
+row = (f"1 stream ({user}) playing — the playback hold ended at "
+       f"{label(old['deadline'])}. Updating anyway")
 if row not in out:
     sys.exit(f"the deadline output lacks {row!r}:\n{out[:4000]}")
 if f"s5n {target} · 1 step · jellyfin moves" not in out:

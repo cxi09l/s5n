@@ -195,7 +195,7 @@ func (u *Updater) planPlayback(
 // the update proceeds without a hold instead of being blocked by a comparison
 // those values might not even need.
 func compareWarning(app string, err error) string {
-	return fmt.Sprintf("%s: can't compare %s's pod; updating without a hold (%v)", app, app, err)
+	return fmt.Sprintf("%s: can't compare its pod template. Updating without a playback hold (%v)", app, err)
 }
 
 // playbackTargets computes each step chart's effective values through
@@ -819,7 +819,7 @@ func playbackRows(res Result, opts Options) (warnings []string, rows []say.Row) 
 			rows = append(rows, say.Row{
 				Mark: say.MarkNote,
 				Name: playing.App,
-				Facts: []string{fmt.Sprintf("%s playing — playback hold deadline passed (%s); updating anyway",
+				Facts: []string{fmt.Sprintf("%s playing — the playback hold ended at %s. Updating anyway",
 					streamCount(playing.Streams, playing.Users), playing.Deadline.Local().Format("Jan 2 15:04"))},
 			})
 			continue
@@ -859,7 +859,7 @@ func playbackRows(res Result, opts Options) (warnings []string, rows []say.Row) 
 		said[old.App] = true
 		fact := "playback hold cleared"
 		if pb.nobodyPlaying[old.App] {
-			fact = "playback hold cleared; nobody is playing"
+			fact = "nobody is playing, playback hold cleared"
 		}
 		if opts.Check {
 			fact = strings.Replace(fact, "cleared", "would clear", 1)
@@ -919,23 +919,23 @@ func playbackAsk(res Result, playing []playbackPlaying) string {
 	}
 	parts := make([]string, 0, len(playing))
 	for _, p := range playing {
-		part := fmt.Sprintf("%s (%s)", p.App, streamCount(p.Streams, p.Users))
+		part := fmt.Sprintf("%s has %s playing", p.App, streamCount(p.Streams, p.Users))
 		if p.Whole {
 			reason := p.Reason
 			if reason == "" {
 				reason = playbackReasonBeyondImage
 			}
-			part += ": " + reason
+			part += " and " + reason
 		}
 		parts = append(parts, part)
 	}
-	return verb + " yes updates; no waits for " + strings.Join(parts, ", ")
+	return verb + " " + strings.Join(parts, ", ") + ". Choosing no will wait until nobody is playing"
 }
 
 // playbackWaitLine says what Wait leaves in place and when the timer tries again.
 func playbackWaitLine(pb *playbackOutcome) string {
 	if pb == nil || len(pb.holds) == 0 {
-		return "waiting: the timer retries until the streams end or the hold deadline"
+		return "waiting. The timer will try again until nobody is playing or the hold ends"
 	}
 	var earliest time.Time
 	for _, h := range pb.holds {
@@ -944,8 +944,8 @@ func playbackWaitLine(pb *playbackOutcome) string {
 		}
 	}
 	if earliest.IsZero() {
-		return "waiting: the timer retries until the streams end or the hold deadline"
+		return "waiting. The timer will try again until nobody is playing or the hold ends"
 	}
-	return fmt.Sprintf("waiting: update held until %s; the timer retries until the streams end",
+	return fmt.Sprintf("waiting. The timer will try again until nobody is playing, and will update anyway at %s",
 		earliest.Local().Format("Jan 2 15:04"))
 }

@@ -24,44 +24,43 @@ The timer can be managed by the following options in `/etc/s5n/box.yaml`:
 |---|---|---|
 | `update.timer` | on | `off` stops the timer |
 | `update.interval` | 1h | how often it checks |
-| `update.playback-hold` | 24h | hold an update while someone is playing; `off` or `0s` disables |
+| `update.playback-hold` | 24h | how long an update can wait while someone is playing. `off` or `0s` turns it off |
 
 ## Playback holds
 
-`box update` can wait while a video app is playing. The wait is capped by
-`update.playback-hold` in `/etc/s5n/box.yaml`: 24 hours by default, and `off` or `0s`
-turns holding off.
+`box update` can wait while someone is playing a video. `update.playback-hold` in
+`/etc/s5n/box.yaml` sets the longest wait. It is 24 hours by default, and `off` or `0s`
+turns playback holds off.
 
-Before an update, box compares the rendered pod template of each enabled app that
-declares playback, and asks only the apps whose pod template changes whether someone is
-playing. A paused stream counts as playing, like any other. Torrent activity never holds
-an update.
+Before an update, box compares the rendered pod template of each enabled video app. It
+asks only the apps whose pod template changes whether someone is playing. A paused
+stream counts as playing. Torrent activity never holds an update.
 
-- If only the app's image changes, box moves the chart and the other apps, and keeps
-  the playing app on its current image with a one-run overlay. Your values file is not
-  changed.
+- If only the app's image changes, box updates the chart and the other apps. The playing
+  app stays on its current image for this run. Your values file is not changed.
 - If anything else in the pod changes, such as its environment, probes, mounts,
   resources, pod labels or annotations, or an init image, box holds the whole release
-  until nobody is playing that app or the deadline passes. Other apps do not move while
-  the release is held.
-- A pin in your values wins over the hold, so a pinned playing app holds the whole
-  release instead.
+  until nobody is playing that app or the deadline passes. The other apps are not
+  updated either.
+- If the playing app is pinned in your values, box holds the whole release instead.
 - At the deadline box updates anyway, says so in a row, and clears the hold.
 - If box cannot ask an app (a missing Secret key, a timeout or any probe error), it
   prints one warning and updates without a hold. If box cannot compare an app's pod
   template, it also prints one warning and updates without a hold.
 
-A manual `box update` asks **Wait** or **Update now** when someone is playing among the
-apps it would move. Wait applies nothing, records when the hold started if there was
-none, and exits 0; the timer retries until the streams end or the deadline passes.
-Update now applies the whole update including the playing app and clears the hold.
-`--yes` proceeds like Update now, `--timer` never asks, and `--check` reports the
-playing apps, the reason and the deadline without writing anything but the check time.
+A manual `box update` asks before it updates an app someone is playing on. Choosing yes
+will update now, including the playing app, and clear the hold. Choosing no will wait.
+box will apply nothing, record when the hold started and exit 0. The timer will then try
+again until nobody is playing or the deadline passes.
+
+`--yes` chooses yes. `--timer` never asks and follows the hold rules above. `--check`
+reports the playing apps, the reason and the deadline, and writes nothing but the check
+time.
 
 Plex needs the server token in `secrets.plexToken` in your values, stored as `plex-token`
-in the release Secret. Without it Plex cannot be asked, so Plex fails open and is never
-held. Emby signs in with `values.login` and the release Secret's `emby-user-password`.
-Jellyfin signs in with its automation account and `jellyfin-box-password`.
+in the release Secret. Without it box cannot ask Plex, so Plex is never held. Emby
+signs in with `values.login` and the release Secret's `emby-user-password`. Jellyfin
+signs in with its automation account and `jellyfin-box-password`.
 
 ## Rollbacks
 
@@ -142,7 +141,7 @@ The first line is the versions and domain. The second is a summary. Below that:
 
 - **apps:** every app, its image, how long it has been ready, and whether it is pinned or
   held. An app held while someone is playing says `held: update waiting for 1 stream` or
-  `held: update waiting; pod changes beyond its image`, with the deadline when there is
+  `held: update waiting (pod changes beyond its image)`, with the deadline when there is
   one. An app that isn't ready shows why.
 - **wiring:** the last wiring run and what it changed.
 - **storage:** how full the data and config paths are.

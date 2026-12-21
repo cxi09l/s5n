@@ -472,30 +472,29 @@ func statusHold(f statusFacts, app string) string {
 
 // statusPlaybackFact is a playback-held app's row ending, worded as the summary's
 // held segment is: "held: update waiting for 1 stream until ..." or "held: update
-// waiting; pod changes beyond its image until ...".
+// waiting until ... (pod changes beyond its image)".
 func statusPlaybackFact(f statusFacts, app string) string {
 	for _, h := range f.State.Playback {
 		if h.App != app {
 			continue
 		}
-		var line string
-		if h.Whole {
-			reason := h.Reason
-			if reason == "" {
-				reason = "pod changes beyond its image"
-			}
-			line = "held: update waiting; " + reason
-		} else if h.Streams > 0 {
+		line := "held: update waiting"
+		if !h.Whole && h.Streams > 0 {
 			word := "streams"
 			if h.Streams == 1 {
 				word = "stream"
 			}
 			line = fmt.Sprintf("held: update waiting for %d %s", h.Streams, word)
-		} else {
-			line = "held: update waiting"
 		}
 		if !h.Deadline.IsZero() {
 			line += " until " + h.Deadline.Local().Format("Jan 2 15:04")
+		}
+		if h.Whole {
+			reason := h.Reason
+			if reason == "" {
+				reason = "pod changes beyond its image"
+			}
+			line += " (" + reason + ")"
 		}
 		return line
 	}
