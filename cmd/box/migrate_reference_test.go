@@ -32,7 +32,7 @@ func referenceRead(t *testing.T) (discoverOptions, migrationRead) {
 			},
 		},
 	}
-	return discoverOptions{Root: root, HostID: hostID}, migrationRead{plan: p}
+	return discoverOptions{Root: root, HostID: hostID}, migrationRead{plan: p, inventory: planInventory(p)}
 }
 
 // TestACutoverLeavesPlexDataOnThisHost: the default carries the state and records

@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/swizzin/s5n/internal/kube"
+	"github.com/swizzin/s5n/internal/migrate/plan"
 )
 
 // Cluster is a Source over a live source cluster. It only ever lists: no object
@@ -55,6 +56,15 @@ func NewCluster(kubeconfig string, namespaces []string) (*Cluster, error) {
 // NewClusterFor is NewCluster over an existing clientset, which is what the
 func NewClusterFor(cs kubernetes.Interface, namespaces []string) *Cluster {
 	return &Cluster{cs: cs, namespaces: namespaces}
+}
+
+// Kind is the platform a plan from this source records.
+func (c *Cluster) Kind() string { return plan.Kubernetes }
+
+// Observe reads the cluster once and returns the neutral observation the shared
+// discovery analysis consumes.
+func (c *Cluster) Observe(ctx context.Context) (Inventory, error) {
+	return observeKubernetes(ctx, c)
 }
 
 // Workloads is the source's pod templates nothing owns above them: its

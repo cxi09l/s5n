@@ -40,7 +40,7 @@ func carryRead(t *testing.T) (discoverOptions, migrationRead) {
 		"sonarr": {Kind: plan.Kubernetes, Source: "sonarr", Config: "/srv/apps/sonarr"},
 	}}
 	return discoverOptions{Root: root, CarrySize: func(string, string) (int64, error) { return 40 << 30, nil }},
-		migrationRead{plan: p}
+		migrationRead{plan: p, inventory: planInventory(p)}
 }
 
 // carryOf is the plan's answer for one app, and whether the read wrote one at
@@ -217,7 +217,8 @@ func TestMinimalCoversEveryMediaServerInThePlan(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := discoverOptions{Root: t.TempDir(), Minimal: true}
-			read := migrationRead{plan: mediaPlan(t, tc.apps...)}
+			mp := mediaPlan(t, tc.apps...)
+			read := migrationRead{plan: mp, inventory: planInventory(mp)}
 			if _, err := decideSnapshotCarry(&read, o, "/snapshots/final.tar.gz", archive.ModeFinal); err != nil {
 				t.Fatalf("decide the carry: %v", err)
 			}
@@ -235,7 +236,8 @@ func TestMinimalCoversEveryMediaServerInThePlan(t *testing.T) {
 func TestPlexMinimalIsTheOldNameForMinimal(t *testing.T) {
 	carries := func(o discoverOptions) map[string]string {
 		t.Helper()
-		read := migrationRead{plan: mediaPlan(t, "plex", "jellyfin", "sonarr")}
+		mp := mediaPlan(t, "plex", "jellyfin", "sonarr")
+		read := migrationRead{plan: mp, inventory: planInventory(mp)}
 		var said bytes.Buffer
 		o.settleMinimal(&say.Plain{W: &said})
 		o.CarrySize = func(string, string) (int64, error) { return 1, nil }
@@ -340,7 +342,7 @@ apps:
 		t.Fatalf("the fixture plan: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "final.tar.gz")
-	read := migrationRead{plan: p, text: "plan: the read\n"}
+	read := migrationRead{plan: p, inventory: planInventory(p), text: "plan: the read\n"}
 	if err := encodeRead(&read); err != nil {
 		t.Fatalf("encode the read: %v", err)
 	}
@@ -423,7 +425,7 @@ apps:
 		t.Fatalf("the fixture plan: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "final.tar.gz")
-	read := migrationRead{plan: p, text: "plan: the read\n"}
+	read := migrationRead{plan: p, inventory: planInventory(p), text: "plan: the read\n"}
 	if err := encodeRead(&read); err != nil {
 		t.Fatalf("encode the read: %v", err)
 	}

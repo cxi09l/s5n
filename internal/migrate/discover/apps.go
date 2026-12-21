@@ -320,10 +320,10 @@ func (in *instance) findConfigMount() (configMount, bool) {
 	return configMount{}, false
 }
 
-// configAt reports whether an app's own config file is in dir: an image whose home
-// is under its volume may have been run with the volume itself as its home.
-func (d *discovery) configAt(app, dir string) bool {
-	reader, err := d.opt.Config.Open(dir)
+// configAt reports whether an app's own config file is in tree: an image whose
+// home is under its volume may have been run with the volume itself as its home.
+func (d *discovery) configAt(app string, tree ConfigTree) bool {
+	reader, err := tree.Open(d.opt.Config)
 	if err != nil {
 		return false
 	}
@@ -339,27 +339,42 @@ func (d *discovery) configAt(app, dir string) bool {
 
 // readApp settles one app's config directory and the port it listened on.
 func (d *discovery) readApp(ctx context.Context, in *instance) error {
-	cm, ok := in.findConfigMount()
-	if !ok {
-		return fmt.Errorf("workload %s mounts no config directory: %s keeps its config at %s",
-			workloadID(in.wl), in.app, strings.Join(in.info.config, " or "))
-	}
-	if cm.volume.HostPath == "" {
-		return fmt.Errorf("workload %s mounts its config at %s from %s, which is not a host directory: discovery reads the config off the host, so the volume has to be a hostPath or a claim bound to one",
-			workloadID(in.wl), cm.dir, cm.volume)
-	}
-	if sub := in.info.home[path.Clean(cm.mount.Path)]; sub != "" && !d.configAt(in.app, cm.host) {
-		// The app's config is not in the home under the volume: an image run with
-		// the volume itself as its home wrote it at the mount's root.
-		cm.dir, cm.host = path.Clean(cm.mount.Path), cm.volume.HostPath
-	}
-	in.configMount, in.configDir, in.configVolume = cm.dir, cm.host, cm.mount.Volume
-	if in.app == "syncthing" {
-		// Its folders live in its home, and ~ is relative to it, so both sides of
-		// the home are what a folder path is settled against.
-		in.home = syncthingHome(in)
-		if in.home != "" {
-			in.homeHost, _ = in.wl.hostDirOf(in.container, in.home)
+	if in.kube != nil {
+		cm, ok := in.kube.cm, in.kube.cmOK
+		if !ok {
+			return fmt.Errorf("workload %s mounts no config directory: %s keeps its config at %s",
+				workloadID(in.wl), in.app, strings.Join(in.info.config, " or "))
+		}
+		if cm.volume.HostPath == "" {
+			return fmt.Errorf("workload %s mounts its config at %s from %s, which is not a host directory: discovery reads the config off the host, so the volume has to be a hostPath or a claim bound to one",
+				workloadID(in.wl), cm.dir, cm.volume)
+		}
+		if sub := in.info.home[path.Clean(cm.mount.Path)]; sub != "" && !d.configAt(in.app, in.config) {
+			// The app's config is not in the home under the volume: an image run with
+			// the volume itself as its home wrote it at the mount's root.
+			cm.dir, cm.host = path.Clean(cm.mount.Path), cm.volume.HostPath
+			in.kube.cm = cm
+			in.config = ConfigTree{Visible: cm.dir, Entries: []ConfigEntry{{From: cm.host, To: ".", Dir: true}}}
+		}
+		in.configMount, in.configDir, in.configVolume = cm.dir, cm.host, cm.mount.Volume
+		if in.app == "syncthing" {
+			// Its folders live in its home, and ~ is relative to it, so both sides of
+			// the home are what a folder path is settled against.
+			in.home = syncthingHome(in)
+			if in.home != "" {
+				in.homeHost, _ = in.hostDirOf(in.home)
+			}
+		}
+	} else {
+		in.configMount = in.config.Visible
+		if len(in.config.Entries) == 0 {
+			return fmt.Errorf("%s mounts no config directory: %s keeps its config at %s",
+				in.name, in.app, strings.Join(in.info.config, " or "))
+		}
+		if dir, ok := in.config.IdentityDir(); ok {
+			in.configDir = dir
+		} else if in.configDir == "" && len(in.config.Entries) > 0 {
+			in.configDir = in.config.Entries[0].From
 		}
 	}
 	if in.app == "seerr" {
@@ -381,11 +396,18 @@ func (d *discovery) readApp(ctx context.Context, in *instance) error {
 		}
 	}
 
-	port, ok, err := listenPort(in.app, appConfig{d: d, dir: in.configDir}, in.container.Env)
+	port, ok, err := listenPort(in.app, d.appConfig(in), in.container.Env)
 	if err != nil {
 		return fmt.Errorf("workload %s: %w", workloadID(in.wl), err)
 	}
 	if !ok {
+		if in.kube == nil {
+			if len(in.ports) > 0 {
+				return nil
+			}
+			return fmt.Errorf("workload %s: neither %s, the container, nor a Service that selects only it says which port it listens on, and a localhost address another app stored can only be resolved by its port",
+				workloadID(in.wl), in.app)
+		}
 		// The pod's declaration can be stale (5006 declared while the app served
 		// 9898), so a Service selecting only this app is evidence of its port.
 		pod := dedupe(in.container.Ports)
@@ -884,7 +906,7 @@ const (
 // snapshot carries is that sign-in, so the instance box runs it as must be that
 // server's; a missing file is a Seerr nobody set up, and box's default serves it.
 func (d *discovery) readSeerrServer(in *instance) error {
-	raw, ok, err := appConfig{d: d, dir: in.configDir}.file("settings.json")
+	raw, ok, err := d.appConfig(in).file("settings.json")
 	if err != nil {
 		return fmt.Errorf("read %s's settings.json: %w", in.name, err)
 	}

@@ -207,27 +207,6 @@ type Node struct {
 	KubeletVersion string
 }
 
-// Source is what discovery reads. There are two: Cluster, over a live install
-// read-only through client-go, and Directory, over manifests saved to disk so a
-// plan can be rebuilt after the source is gone and a test needs no API server.
-//
-// Raw is the manifests read, for the plan directory, keyed
-// <kind>/<namespace>/<name> (a cluster-scoped object carries no namespace). It
-// is the record of what the plan was built from; nothing reads it back.
-type Source interface {
-	Workloads(ctx context.Context) ([]Workload, error)
-	Services(ctx context.Context) ([]Service, error)
-	// Ingresses are the source's public addresses, which is how a stored
-	// address that named a public host resolves to the app behind it.
-	Ingresses(ctx context.Context) ([]Ingress, error)
-	// Pods are the pods the source still has, for the two things a workload's
-	// template cannot say: the addresses the app answered on, and whether any
-	Pods(ctx context.Context) ([]Pod, error)
-	// Nodes are the source cluster's nodes. Its error is not fatal: a
-	Nodes(ctx context.Context) ([]Node, error)
-	Raw(ctx context.Context) (map[string][]byte, error)
-}
-
 // Options is what discovery is told that the source cannot say.
 type Options struct {
 	// Namespaces limits discovery to these source namespaces; empty means
@@ -306,6 +285,11 @@ type Ignored struct {
 type discovery struct {
 	opt Options
 	rep Report
+	// inv is the source's observation: the apps and their config trees, and the
+	// facts the report and the snapshot carry from one read.
+	inv Inventory
+	// sourceKind is the platform name the plan records.
+	sourceKind string
 	// svcs is the source's Services, kept for the fallback that needs them (an
 	svcs []Service
 	// ings are the source's Ingress rules, which turn a public address into an
@@ -331,67 +315,71 @@ type discovery struct {
 	children map[string][]string
 }
 
+// Result is one read: the plan, the report, and the observation the plan was
+// built from, with each app's ConfigTree and the source's activity.
+type Result struct {
+	Plan      *plan.Plan
+	Report    Report
+	Inventory Inventory
+}
+
 // Discover reads a source and returns the plan that migrates it, with what it
 // could not settle in the report. Nothing is written anywhere, here or by the
-// discovery cannot map onto the chart's data contract is refused here rather
-// make by hand (docs/box.md, "Data is adopted by renaming, never by moving").
+// caller: the plan is a value and the source is only got and listed.
 func Discover(ctx context.Context, src Source, opt Options) (*plan.Plan, Report, error) {
+	res, err := Read(ctx, src, opt)
+	return res.Plan, res.Report, err
+}
+
+// Read is Discover with the observation kept: the plan, the report and the
+// source-neutral Inventory the plan was built from, whose apps hold the
+// ConfigTree every later read of the configs uses.
+func Read(ctx context.Context, src Source, opt Options) (Result, error) {
 	d := &discovery{opt: opt, children: map[string][]string{}}
 	if src == nil {
-		return nil, d.rep, errors.New("discover: no source to read")
+		return Result{Report: d.rep}, errors.New("discover: no source to read")
 	}
 	// Config is where every app's config directory is read from; without it
 	// nothing can be planned, since a port and a library are both in it.
 	if opt.Config == nil {
-		return nil, d.rep, errors.New("discover: no config filesystem: each app's config directory and database is read through a handle on that directory")
+		return Result{Report: d.rep}, errors.New("discover: no config filesystem: each app's config directory and database is read through a handle on that directory")
 	}
-	wls, err := src.Workloads(ctx)
+	d.sourceKind = src.Kind()
+	inv, err := src.Observe(ctx)
 	if err != nil {
-		return nil, d.rep, fmt.Errorf("read the source's workloads: %w", err)
+		return Result{Report: d.rep}, err
 	}
-	svcs, err := src.Services(ctx)
-	if err != nil {
-		return nil, d.rep, fmt.Errorf("read the source's services: %w", err)
+	d.inv = inv
+	if inv.kube != nil {
+		d.svcs = inv.kube.svcs
+		d.ings = inv.kube.ings
+		d.pods = inv.kube.pods
+		d.nodes = inv.kube.nodes
+		d.nodeErr = inv.kube.nodeErr
 	}
-	d.svcs = svcs
-	ings, err := src.Ingresses(ctx)
-	if err != nil {
-		return nil, d.rep, fmt.Errorf("read the source's ingress rules: %w", err)
-	}
-	d.ings = ings
-	pods, err := src.Pods(ctx)
-	if err != nil {
-		return nil, d.rep, fmt.Errorf("read the source's pods: %w", err)
-	}
-	d.pods = pods
-	// The node list is the one read discovery can do without: a kubeconfig
-	if nodes, err := src.Nodes(ctx); err != nil {
-		d.nodeErr = err
-	} else {
-		d.nodes = nodes
-	}
-	if err := d.classify(wls); err != nil {
-		return nil, d.rep, err
+	if err := d.classify(inv); err != nil {
+		return Result{Report: d.rep}, err
 	}
 	if len(d.instances) == 0 {
-		return nil, d.rep, errors.New("no catalog app runs in the source: discovery found no workload whose image is one of the apps box installs")
+		return Result{Report: d.rep}, errors.New("no catalog app runs in the source: discovery found no workload whose image is one of the apps box installs")
 	}
 	for _, in := range d.instances {
 		if err := d.readApp(ctx, in); err != nil {
-			return nil, d.rep, err
+			return Result{Report: d.rep}, err
 		}
 	}
 	data, err := d.findData(ctx)
 	if err != nil {
-		return nil, d.rep, err
+		return Result{Report: d.rep}, err
 	}
 	p := d.plan(data)
 	raw, err := src.Raw(ctx)
 	if err != nil {
-		return nil, d.rep, fmt.Errorf("read the source's manifests: %w", err)
+		return Result{Report: d.rep}, fmt.Errorf("read the source's manifests: %w", err)
 	}
 	d.rep.Raw = raw
-	return p, d.rep, nil
+	d.syncInventory()
+	return Result{Plan: p, Report: d.rep, Inventory: d.inv}, nil
 }
 
 // note records something the operator should know that stops nothing.
@@ -432,10 +420,22 @@ type instance struct {
 	app string
 	// info is that app's entry in the catalog.
 	info appInfo
-	// wl is the source workload.
-	wl Workload
-	// container is the workload's container that runs the app.
+	// kind, sourceName and image are the observation's platform identity.
+	kind, sourceName, image string
+	// config is the app's config as its rewriters see it.
+	config ConfigTree
+	// paths maps app-visible roots onto host roots.
+	paths []PathMap
+	// owner is the account the source observed.
+	owner Owner
+	// routes are the source's address rules for the app.
+	routes []Route
+	// wl is the source workload; container is the workload's container that runs
+	// the app. Both are Kubernetes facts; another source leaves them zero.
+	wl        Workload
 	container Container
+	// kube is the Kubernetes adapter's platform facts for this app.
+	kube *kubeApp
 	// configMount is the container directory the app's config is mounted at,
 	// and configDir the host directory behind it. configVolume is the volume,
 	// which a mount of the same volume elsewhere must not count as data.
@@ -458,32 +458,75 @@ type instance struct {
 	home, homeHost string
 }
 
-// classify decides which workloads are catalog apps, and what box will call
+// applyApp fills an instance's neutral fields from the observation.
+func (in *instance) applyApp(app App) {
+	in.config = app.Config
+	in.paths = app.Paths
+	in.owner = app.Owner
+	in.kind = app.Kind
+	in.sourceName = app.Source
+	in.image = app.Image
+	in.routes = app.Routes
+	in.home, in.homeHost = app.Home, app.HomeHost
+	if len(app.Ports) > 0 {
+		in.ports = append([]int(nil), app.Ports...)
+	}
+	if app.kube != nil {
+		in.kube = app.kube
+		in.configMount = app.kube.cm.dir
+		in.configDir = app.kube.cm.host
+		in.configVolume = app.kube.cm.mount.Volume
+	} else {
+		in.configMount = app.Config.Visible
+		if dir, ok := app.Config.IdentityDir(); ok {
+			in.configDir = dir
+		} else if len(app.Config.Entries) > 0 {
+			in.configDir = app.Config.Entries[0].From
+		}
+	}
+}
+
+// classify decides which source apps are catalog apps, and what box will call
 // each one. Workloads it does not migrate go to the report and the plan's
 // Outside list: an install commonly runs something box has no app for, and
 // migrating half of it silently is the failure this list exists to prevent. The
 // containers of a migrated app's own pod that the chart's pod cannot carry are
 // listed there too, for the same reason.
-func (d *discovery) classify(wls []Workload) error {
-	byName := make(map[string]*instance, len(wls))
-	for _, wl := range wls {
-		if !d.inScope(wl) {
-			continue
+func (d *discovery) classify(inv Inventory) error {
+	byName := make(map[string]*instance, len(inv.Apps))
+	if inv.kube != nil {
+		for i, wl := range inv.kube.wls {
+			if !d.inScope(wl) {
+				continue
+			}
+			in, why, err := classifyWorkload(wl)
+			if err != nil {
+				return err
+			}
+			if in == nil {
+				d.rep.Skipped = append(d.rep.Skipped, Skipped{Workload: workloadID(wl), Why: why})
+				continue
+			}
+			if app, ok := inv.kube.appsByWorkload[i]; ok {
+				in.applyApp(app)
+			}
+			if prev, dup := byName[in.name]; dup {
+				return fmt.Errorf("two workloads are both box's %s instance: %s and %s; migrate one seedbox, so the second has to be removed or renamed",
+					in.name, workloadID(prev.wl), workloadID(wl))
+			}
+			byName[in.name] = in
+			d.sidecars(wl, in)
 		}
-		in, why, err := classifyWorkload(wl)
-		if err != nil {
-			return err
+	} else {
+		for _, app := range inv.Apps {
+			in := &instance{name: app.Name, app: app.Catalog, info: catalogApps[app.Catalog]}
+			in.applyApp(app)
+			if prev, dup := byName[in.name]; dup {
+				return fmt.Errorf("two source apps are both box's %s instance: %s and %s; migrate one seedbox, so the second has to be removed or renamed",
+					in.name, prev.sourceName, app.Source)
+			}
+			byName[in.name] = in
 		}
-		if in == nil {
-			d.rep.Skipped = append(d.rep.Skipped, Skipped{Workload: workloadID(wl), Why: why})
-			continue
-		}
-		if prev, dup := byName[in.name]; dup {
-			return fmt.Errorf("two workloads are both box's %s instance: %s and %s; migrate one seedbox, so the second has to be removed or renamed",
-				in.name, workloadID(prev.wl), workloadID(wl))
-		}
-		byName[in.name] = in
-		d.sidecars(wl, in)
 	}
 	for _, in := range byName {
 		d.instances = append(d.instances, in)
@@ -491,6 +534,35 @@ func (d *discovery) classify(wls []Workload) error {
 	sort.Slice(d.instances, func(i, j int) bool { return d.instances[i].name < d.instances[j].name })
 	sort.Slice(d.rep.Skipped, func(i, j int) bool { return d.rep.Skipped[i].Workload < d.rep.Skipped[j].Workload })
 	return nil
+}
+
+// syncInventory writes each planned instance's final fields back into the
+// observation, so callers get the ConfigTree and ports discovery actually used.
+func (d *discovery) syncInventory() {
+	d.inv.Host.MachineID = d.opt.MachineID
+	if len(d.opt.Namespaces) > 0 {
+		d.inv.Host.Scope = sortedNamespaces(d.opt.Namespaces)
+	}
+	apps := make([]App, 0, len(d.instances))
+	for _, in := range d.instances {
+		app := App{
+			Name: in.name, Catalog: in.app, Source: in.sourceName, Kind: in.kind,
+			Owner: in.owner, Image: in.image, Config: in.config, Paths: in.paths,
+			Home: in.home, HomeHost: in.homeHost, Ports: append([]int(nil), in.ports...),
+			Routes: in.routes, kube: in.kube,
+		}
+		if app.Source == "" {
+			app.Source = in.wl.Name
+		}
+		if app.Kind == "" {
+			app.Kind = d.sourceKind
+		}
+		if app.Image == "" && in.kube != nil {
+			app.Image = in.container.Image
+		}
+		apps = append(apps, app)
+	}
+	d.inv.Apps = apps
 }
 
 // classifyWorkload maps one workload onto a catalog app and box's instance
@@ -611,9 +683,17 @@ func (in *instance) isConfigMount(m Mount) bool {
 	return path.Clean(m.Path) == in.configMount || (m.Volume == in.configVolume && covers(m.Path, in.configMount))
 }
 
+// appConfig is one app's config as the readers take it.
+func (d *discovery) appConfig(in *instance) appConfig {
+	return appConfig{d: d, tree: in.config, dir: in.configDir}
+}
+
 // onConfig says a container path is on the app's config claim, which is a claim
 // and never data.
 func (in *instance) onConfig(containerPath string) bool {
+	if in.kube == nil {
+		return false
+	}
 	m, ok := in.container.mountOf(containerPath)
 	return ok && in.isConfigMount(m)
 }
@@ -622,6 +702,10 @@ func (in *instance) onConfig(containerPath string) bool {
 // whole tree the operator mounted there, not the path inside it. False when that
 // mount is the config claim or names no host directory.
 func (in *instance) mountHost(containerPath string) (string, bool) {
+	if in.kube == nil {
+		host, ok := in.pathMapHost(containerPath)
+		return host, ok
+	}
 	m, ok := in.container.mountOf(containerPath)
 	if !ok || in.isConfigMount(m) {
 		return "", false
@@ -631,6 +715,45 @@ func (in *instance) mountHost(containerPath string) (string, bool) {
 		return "", false
 	}
 	return path.Clean(vol.HostPath), true
+}
+
+// hostDirOf maps an app-visible path onto the host directory that holds it: the
+// deepest PathMap covering it, and whatever the path adds below that root.
+func (in *instance) hostDirOf(visible string) (string, bool) {
+	if len(in.paths) == 0 && in.kube != nil {
+		return in.hostDirOf(visible)
+	}
+	best := -1
+	host := ""
+	for _, pm := range in.paths {
+		rest, ok := trimDir(visible, pm.Visible)
+		if !ok || len(path.Clean(pm.Visible)) <= best {
+			continue
+		}
+		best = len(path.Clean(pm.Visible))
+		host = path.Join(pm.Host, rest)
+	}
+	if best < 0 {
+		return "", false
+	}
+	return canonicalPath(host), true
+}
+
+// pathMapHost is the whole host root of the deepest PathMap covering visible.
+func (in *instance) pathMapHost(visible string) (string, bool) {
+	best := -1
+	host := ""
+	for _, pm := range in.paths {
+		if _, ok := trimDir(visible, pm.Visible); !ok || len(path.Clean(pm.Visible)) <= best {
+			continue
+		}
+		best = len(path.Clean(pm.Visible))
+		host = path.Clean(pm.Host)
+	}
+	if best < 0 {
+		return "", false
+	}
+	return host, true
 }
 
 // portNamed is a port of the workload's pod by the name its container declares

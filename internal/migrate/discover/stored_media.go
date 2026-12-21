@@ -110,7 +110,7 @@ func (d *discovery) sqliteStoredPaths(ctx context.Context, in *instance, rel str
 	}
 	defer os.RemoveAll(tmp) //nolint:forbidigo // the 0700 directory this run made under a random name
 	copyPath := filepath.Join(tmp, filepath.Base(rel))
-	if err := copyDatabase(appConfig{d: d, dir: in.configDir}, rel, copyPath); err != nil {
+	if err := copyDatabase(d.appConfig(in), rel, copyPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || err.Error() == nothingToCopy {
 			return nil, nil
 		}

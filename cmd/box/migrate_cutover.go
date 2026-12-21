@@ -232,7 +232,7 @@ func cutover(ctx context.Context, o cutoverOptions, out say.Reporter, seams cuto
 			Facts: []string{countApps(len(running)) + " running", "stop them, then run this again"},
 		}})
 		// One command per namespace and kind (rule 3), for the cluster found.
-		nodes, _ := read.src.Nodes(ctx)
+		nodes := read.inventory.Nodes()
 		for _, stop := range discover.Stops(running) {
 			commandLines(out, stop.Command(discover.Kubectl(nodes)))
 		}
@@ -288,7 +288,7 @@ func cutover(ctx context.Context, o cutoverOptions, out say.Reporter, seams cuto
 		}})
 		// The teardown follows the nodes' distribution; an unread list leaves the
 		// recipe saying so rather than guessing.
-		nodes, _ := read.src.Nodes(ctx)
+		nodes := read.inventory.Nodes()
 		for _, step := range resetSteps(nodes) {
 			if !step.Command {
 				out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{step.Text}}})

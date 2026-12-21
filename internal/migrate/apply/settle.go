@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/swizzin/s5n/internal/migrate/carry"
+	"github.com/swizzin/s5n/internal/migrate/discover"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
 	"github.com/swizzin/s5n/internal/migrate/work"
@@ -43,9 +44,11 @@ const (
 type SettleInput struct {
 	// Catalog is the chart's app names, how an instance becomes its rewriter.
 	Catalog []string
-	// Configs answers an instance's source config path; nil reads app.Config,
-	// right when the plan's host is this host.
-	Configs func(instance string) string
+	// Configs answers an instance's config tree from the source observation;
+	// nil reads the plan's own config directory as one entry mapped to ".".
+	Configs func(instance string) (discover.ConfigTree, bool)
+	// Host opens host directories behind the trees' entries; nil is this host.
+	Host discover.ConfigHost
 	// Targets is where every instance answers; a rewriter writes every address it
 	// settles, so a missing endpoint is a check it cannot make.
 	Targets map[string]rewrite.Endpoint
@@ -268,21 +271,20 @@ func (s *settler) checkAll(ctx context.Context) error {
 			})
 			continue
 		}
-		src := s.plan.Apps[name].Config
-		if s.in.Configs != nil {
-			src = s.in.Configs(name)
-		}
-		if !isDir(src) {
+		tree, ok := s.configTree(name)
+		if !ok || !tree.Present(s.host()) {
 			// A read with no source tree behind it (--from-dir, or a survey on
-			// survey that refused to be written would be a read with nothing
+			// another host) is a read with nothing to check; a missing config
+			// tree is the same gap, named with the source path.
+			src := discover.HostPath(s.host(), tree.DisplayPath())
 			s.settled.add(actionAtApply, SettledItem{
 				Value: name, Default: true,
 				Why: fmt.Sprintf("its config is not at %s on this host, so the addresses and paths it stores are checked at apply", src),
 			})
 			continue
 		}
-		if err := s.stageForCheck(catalog, name, src); err != nil {
-			return fmt.Errorf("settle %s from %s: %w", name, src, err)
+		if err := s.stageTreeForCheck(catalog, name, tree); err != nil {
+			return fmt.Errorf("settle %s from %s: %w", name, discover.HostPath(s.host(), tree.DisplayPath()), err)
 		}
 		rep, err := rw.Check(ctx, rewrite.Input{App: name, Dir: filepath.Join(s.dir, name), Plan: s.plan, Targets: s.in.Targets, Runs: runs, Run: s.in.Run})
 		if err != nil {
@@ -292,6 +294,40 @@ func (s *settler) checkAll(ctx context.Context) error {
 		s.reports = append(s.reports, rep)
 	}
 	return nil
+}
+
+// configTree is one instance's config tree from the observation, or a single-dir
+// tree from the plan when the caller gave no observation.
+func (s *settler) configTree(name string) (discover.ConfigTree, bool) {
+	if s.in.Configs != nil {
+		return s.in.Configs(name)
+	}
+	if dir := s.plan.Apps[name].Config; dir != "" {
+		return discover.SingleDirConfig(dir), true
+	}
+	return discover.ConfigTree{}, false
+}
+
+// host is where the trees' entries are read; nil is this host.
+func (s *settler) host() discover.ConfigHost {
+	if s.in.Host != nil {
+		return s.in.Host
+	}
+	return discover.HostConfig{Root: "/"}
+}
+
+// stageTreeForCheck copies the tree's normalized config into the check's private
+// directory: a single-dir tree stages straight from that directory, as Kubernetes
+// always did, and a multi-entry tree is materialized first so the rewriter reads
+// the same normalized layout the snapshot carries.
+func (s *settler) stageTreeForCheck(app, name string, tree discover.ConfigTree) error {
+	if dir, ok := tree.IdentityDir(); ok {
+		return s.stageForCheck(app, name, discover.HostPath(s.host(), dir))
+	}
+	if err := tree.Materialize(s.host(), s.root, ".config-"+name); err != nil {
+		return err
+	}
+	return s.stageForCheck(app, name, filepath.Join(s.dir, ".config-"+name))
 }
 
 // stageForCheck copies what one app's check reads into dst: its whole config, or

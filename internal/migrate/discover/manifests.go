@@ -16,6 +16,8 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+
+	"github.com/swizzin/s5n/internal/migrate/plan"
 )
 
 // Directory is a Source over manifests saved to disk: a directory of YAML or
@@ -45,6 +47,15 @@ type savedObject struct {
 // NewDirectory reads a saved source from fsys. Files ending in .yaml, .yml or
 // discovery at a directory that also holds a backup or a log is not an error.
 func NewDirectory(fsys fs.FS) *Directory { return &Directory{fsys: fsys} }
+
+// Kind is the platform a plan from this source records.
+func (d *Directory) Kind() string { return plan.Kubernetes }
+
+// Observe reads the saved manifests once and returns the neutral observation the
+// shared discovery analysis consumes.
+func (d *Directory) Observe(ctx context.Context) (Inventory, error) {
+	return observeKubernetes(ctx, d)
+}
 
 // Workloads is the saved pod templates nothing owns above them, which is the
 // set a live source reads: Deployments, StatefulSets and DaemonSets, and the

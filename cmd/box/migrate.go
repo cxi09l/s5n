@@ -33,6 +33,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/space"
 	"github.com/swizzin/s5n/internal/migrate/work"
 	"github.com/swizzin/s5n/internal/release"
+	"github.com/swizzin/s5n/internal/safefs"
 	"github.com/swizzin/s5n/internal/say"
 	"github.com/swizzin/s5n/internal/seedbox"
 	"github.com/swizzin/s5n/internal/setup"
@@ -257,6 +258,9 @@ type migrationRead struct {
 	// src holds the pods left and the installing distribution, for the stop
 	// proof and reset recipe.
 	src discover.Source
+	// inventory is the observation the plan was built from, with each app's
+	// ConfigTree for settle and the snapshot.
+	inventory discover.Inventory
 	// settled is what the checks could not settle, for the report and questions.
 	settled apply.Settled
 	// chart is the release this plan is for: variants, catalog and endpoints.
@@ -367,7 +371,7 @@ func readSource(ctx context.Context, o discoverOptions, mode archive.Mode) (migr
 		read.setReport(mode, "", o, err)
 		return read, err
 	}
-	p, rep, derr := discover.Discover(ctx, src, discover.Options{
+	res, derr := discover.Read(ctx, src, discover.Options{
 		Namespaces: o.Namespaces,
 		Variants:   chart.Variants,
 		Categories: categories,
@@ -382,7 +386,7 @@ func readSource(ctx context.Context, o discoverOptions, mode archive.Mode) (migr
 		DataPath:    o.DataPath,
 		AskDataRoot: o.dataRootAsker(),
 	})
-	read.plan, read.report = p, rep
+	read.plan, read.report, read.inventory = res.Plan, res.Report, res.Inventory
 	if derr != nil {
 		read.setReport(mode, "", o, derr)
 		return read, derr
@@ -464,11 +468,49 @@ func writeSnapshot(path string, mode archive.Mode, o discoverOptions, read migra
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		for _, name := range names {
-			app := bundle.Config{
-				Instance: name,
-				Dir:      filepath.Join(root, read.plan.Apps[name].Config),
+		// Multi-entry trees are normalized into a private work directory beside
+		// the snapshot; a single-dir tree is copied from its own host directory.
+		var workDir string
+		var done func()
+		var anchor *safefs.Anchor
+		var err error
+		defer func() {
+			if anchor != nil {
+				anchor.Close()
 			}
+			if done != nil {
+				done()
+			}
+		}()
+		under := o.Work
+		if under == "" {
+			under = filepath.Dir(path)
+		}
+		for _, name := range names {
+			tree, ok := read.configTree(name)
+			if !ok {
+				return bundle.Written{}, fmt.Errorf("%s: the read holds no config tree for it, so the snapshot cannot carry its config", name)
+			}
+			dir := ""
+			if from, ok := tree.IdentityDir(); ok {
+				dir = filepath.Join(root, from)
+			} else {
+				if anchor == nil {
+					workDir, done, err = work.New(under)
+					if err != nil {
+						return bundle.Written{}, err
+					}
+					anchor, err = safefs.OpenAnchor(workDir)
+					if err != nil {
+						return bundle.Written{}, err
+					}
+				}
+				if err := tree.Materialize(discover.HostConfig{Root: root}, anchor, name); err != nil {
+					return bundle.Written{}, fmt.Errorf("%s: materialize its config tree: %w", name, err)
+				}
+				dir = filepath.Join(workDir, name)
+			}
+			app := bundle.Config{Instance: name, Dir: dir}
 			// An app carrying more than state travels as its plan says; every
 			// other app's whole tree goes in. A carry by reference holds the state
 			// alone: the tree stays on the host and apply copies it there.
@@ -534,6 +576,29 @@ func finishOp(h say.Handle, fact string) func(error) {
 	}
 }
 
+// configTree is one instance's config tree from the observation.
+func (r *migrationRead) configTree(name string) (discover.ConfigTree, bool) {
+	app, ok := r.inventory.App(name)
+	if !ok || len(app.Config.Entries) == 0 {
+		return discover.ConfigTree{}, false
+	}
+	return app.Config, true
+}
+
+// snapshotDir is an instance's source config directory for a carry decision: a
+// single-dir tree's host directory, joined under the read's root.
+func (r *migrationRead) snapshotDir(name, root string) (string, error) {
+	tree, ok := r.configTree(name)
+	if !ok {
+		return "", fmt.Errorf("%s: the read holds no config tree for it", name)
+	}
+	from, ok := tree.IdentityDir()
+	if !ok {
+		return "", fmt.Errorf("%s: its config tree is more than one directory, so it has no single directory to carry from", name)
+	}
+	return filepath.Join(root, from), nil
+}
+
 // decideSnapshotCarry writes into the plan whether each oversized app travels
 // whole or as state, and returns the line for an app that did not fit, with
 // numbers. A survey settles the answer without measuring.
@@ -557,7 +622,10 @@ func decideSnapshotCarry(read *migrationRead, o discoverOptions, path string, mo
 			continue
 		}
 		app := read.plan.Apps[name]
-		dir := filepath.Join(root, app.Config)
+		dir, err := read.snapshotDir(name, root)
+		if err != nil {
+			return nil, err
+		}
 		// A rehearsal box is thrown away, so it gets each media server's state alone.
 		full := !o.Minimal && mode != archive.ModeRehearsal
 		// A final snapshot taken on the host it reads from leaves the bulk there by
@@ -670,7 +738,7 @@ func (o discoverOptions) loadChart(ctx context.Context) (release.Chart, error) {
 	return (&chartRelease{flags: o.chart, source: o.Charts}).load(ctx)
 }
 
-// settleInput is Settle's apps, source directories, targets and work directory.
+// settleInput is Settle's apps, source config trees, targets and work directory.
 func settleInput(read *migrationRead, root, workDir string) (apply.SettleInput, error) {
 	var in apply.SettleInput
 	chart := read.chart
@@ -694,15 +762,10 @@ func settleInput(read *migrationRead, root, workDir string) (apply.SettleInput, 
 	return apply.SettleInput{
 		Catalog: cat.Names(),
 		Work:    workDir,
-		// The source's own directories, the bytes apply will rewrite; a survey
+		// The observation's config trees, the bytes apply will rewrite; a survey
 		// still checks, so it reports what apply would have refused.
-		Configs: func(name string) string {
-			config := read.plan.Apps[name].Config
-			if config == "" {
-				return ""
-			}
-			return filepath.Join(root, config)
-		},
+		Configs: read.configTree,
+		Host:    discover.HostConfig{Root: root},
 		Targets: targets,
 	}, nil
 }

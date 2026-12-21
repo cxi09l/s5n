@@ -25,11 +25,16 @@ type stoppedSource struct {
 	err  error
 }
 
-func (s stoppedSource) Workloads(context.Context) ([]Workload, error) { return s.wls, s.err }
-func (s stoppedSource) Services(context.Context) ([]Service, error)   { return nil, nil }
-func (s stoppedSource) Ingresses(context.Context) ([]Ingress, error)  { return nil, nil }
-func (s stoppedSource) Pods(context.Context) ([]Pod, error)           { return s.pods, s.err }
-func (s stoppedSource) Nodes(context.Context) ([]Node, error)         { return nil, nil }
+func (s stoppedSource) Kind() string { return plan.Kubernetes }
+func (s stoppedSource) Observe(context.Context) (Inventory, error) {
+	if s.err != nil {
+		return Inventory{}, s.err
+	}
+	return Inventory{
+		kube:     &kubeInventory{wls: s.wls, pods: s.pods},
+		Activity: Activity{kube: &kubeActivity{wls: s.wls, pods: s.pods}},
+	}, nil
+}
 func (s stoppedSource) Raw(context.Context) (map[string][]byte, error) {
 	return nil, nil
 }

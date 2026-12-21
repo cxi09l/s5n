@@ -39,7 +39,7 @@ func (d *discovery) navidromeMusicFolder(ctx context.Context, in *instance) (str
 	}
 	defer os.RemoveAll(tmp) //nolint:forbidigo // the 0700 directory this run made under a random name
 	copyPath := filepath.Join(tmp, "navidrome.db")
-	if err := copyDatabase(appConfig{d: d, dir: in.configDir}, "navidrome.db", copyPath); err != nil {
+	if err := copyDatabase(d.appConfig(in), "navidrome.db", copyPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", false, nil
 		}

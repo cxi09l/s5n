@@ -37,6 +37,8 @@ type ConfigReader interface {
 	// ReadDir lists one directory, named relative to the directory: what a home
 	// holds beside the config is a fact only a listing can say.
 	ReadDir(name string) ([]fs.DirEntry, error)
+	// ReadLink reads a symbolic link's target, named relative to the directory.
+	ReadLink(name string) (string, error)
 	// Close releases the handle.
 	Close() error
 }
@@ -118,6 +120,15 @@ func (c *hostConfig) ReadDir(name string) ([]fs.DirEntry, error) {
 	return f.ReadDir(-1)
 }
 
+// ReadLink reads one link of the directory.
+func (c *hostConfig) ReadLink(name string) (string, error) {
+	target, err := c.tree.Root().Readlink(path.Clean(name))
+	if err != nil {
+		return "", c.refused(name, err)
+	}
+	return target, nil
+}
+
 // Close releases the handle on the directory.
 func (c *hostConfig) Close() error { return c.tree.Close() }
 
@@ -130,15 +141,17 @@ func (c *hostConfig) refused(name string, err error) error {
 	if !leadsOutside(c.tree.Root(), path.Clean(name)) {
 		return err
 	}
-	return &linkOutside{file: name}
+	return &linkOutside{file: c.path(name), root: c.dir}
 }
 
 // linkOutside is a file discovery did not read because a link on the way to it leads
 // out of the app's config directory. It is an answer, not a failure: what the file
 // would have said stays unsettled, and the report names the file.
 type linkOutside struct {
-	// file is the name inside the directory, as the read asked for it.
+	// file is the file as the source host names it.
 	file string
+	// root is the directory the link leads outside.
+	root string
 }
 
 // Error names the file that was not read.
@@ -162,18 +175,21 @@ func leadsOutside(root *os.Root, name string) bool {
 	return false
 }
 
-// appConfig is one app's config directory as the readers take it: the host directory
-// its files are in, and the discovery a file it will not read is reported to.
+// appConfig is one app's config as the readers take it: the ConfigTree view its
+// files are read through, the host directory its plan entry names, and the
+// discovery a file it will not read is reported to.
 type appConfig struct {
-	d   *discovery
-	dir string
+	d    *discovery
+	tree ConfigTree
+	dir  string
 }
 
-// file reads one file of the app's config, named relative to its directory, through a
-// handle opened for that read. A file a link on the way puts outside the directory is
-// a row of the report and reads as absent: the plan takes the app's default for it.
+// file reads one file of the app's config, named relative to its normalized config
+// root, through a handle opened for that read. A file a link on the way puts
+// outside the tree is a row of the report and reads as absent: the plan takes the
+// app's default for it.
 func (c appConfig) file(name string) ([]byte, bool, error) {
-	tree, err := c.d.opt.Config.Open(c.dir)
+	tree, err := c.tree.Open(c.d.opt.Config)
 	if err != nil {
 		return nil, false, err
 	}
@@ -184,17 +200,10 @@ func (c appConfig) file(name string) ([]byte, bool, error) {
 	case err == nil:
 		return data, true, nil
 	case errors.As(err, &out):
-		c.d.notRead(c.dir, name)
+		c.d.note("not read: %s leads outside %s", out.file, out.root)
 		return nil, false, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
 	}
 	return nil, false, err
-}
-
-// notRead is the report's row for a file discovery did not read, named as the source
-// host names it: the operator acts on the row, and the plan holds a default for what
-// the file would have settled.
-func (d *discovery) notRead(dir, name string) {
-	d.note("not read: %s leads outside %s", path.Join(dir, name), dir)
 }

@@ -2,6 +2,7 @@ package discover
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -373,6 +374,18 @@ func (c mapConfig) ReadDir(name string) ([]fs.DirEntry, error) {
 	return fs.ReadDir(c.files, c.name(name))
 }
 
+// ReadLink reads one link of the app's, as the MapFS holds it.
+func (c mapConfig) ReadLink(name string) (string, error) {
+	f, ok := c.files[c.name(name)]
+	if !ok {
+		return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrNotExist}
+	}
+	if f.Mode&fs.ModeSymlink == 0 {
+		return "", &fs.PathError{Op: "readlink", Path: name, Err: errors.New("not a symbolic link")}
+	}
+	return string(f.Data), nil
+}
+
 // name is one file of the directory as the MapFS holds it.
 func (c mapConfig) name(name string) string {
 	return strings.TrimPrefix(path.Join(c.dir, name), "/")
@@ -381,7 +394,11 @@ func (c mapConfig) name(name string) string {
 // mapFiles is the appConfig the port readers are tested with: the files a test
 // names, read as the app's own directory.
 func mapFiles(files map[string]string) appConfig {
-	return appConfig{d: &discovery{opt: Options{Config: mapHost(mapFS(files))}}, dir: "."}
+	return appConfig{
+		d:    &discovery{opt: Options{Config: mapHost(mapFS(files))}},
+		tree: SingleDirConfig("/"),
+		dir:  "/",
+	}
 }
 
 // readAt is the time every fixture discovery says it read its source: the plan

@@ -24,6 +24,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/swizzin/s5n/internal/migrate/discover"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
 )
@@ -162,7 +163,10 @@ func (r *rehearsal) plan() *plan.Plan {
 func (r *rehearsal) settleInput() SettleInput {
 	return SettleInput{
 		Catalog: rehearsalCatalog,
-		Configs: func(app string) string { return r.path(app) },
+		Configs: func(app string) (discover.ConfigTree, bool) {
+			return discover.SingleDirConfig(r.path(app)), true
+		},
+		Host:    discover.HostConfig{Root: "/"},
 		Targets: rehearsalTargets(),
 		Work:    r.t.TempDir(),
 	}
@@ -740,7 +744,9 @@ func TestSettleLeavesAnUncoveredPathAsItIs(t *testing.T) {
 func TestSettleRecordsAConfigItCannotRead(t *testing.T) {
 	r := newRehearsal(t, rehearsalHosts(false), false)
 	in := r.settleInput()
-	in.Configs = func(app string) string { return filepath.Join(r.dir, "absent", app) }
+	in.Configs = func(app string) (discover.ConfigTree, bool) {
+		return discover.SingleDirConfig(filepath.Join(r.dir, "absent", app)), true
+	}
 
 	settled, called, err := Settle(context.Background(), r.plan(), in)
 	if err != nil {

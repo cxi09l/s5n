@@ -19,10 +19,9 @@ func (d *discovery) plan(data []plan.Data) *plan.Plan {
 	hosts := d.hostRules()
 	p := &plan.Plan{
 		Version: plan.Version,
-		// Only the cluster reader exists; another reader adds its kind here.
 		Source: &plan.Source{
 			Taken: d.now().UTC().Format(time.RFC3339),
-			Kinds: []string{plan.Kubernetes},
+			Kinds: []string{d.kind()},
 			Host:  d.sourceHost(),
 			Owner: d.owner(),
 			// The identity of the host whose directories these are.
@@ -38,10 +37,14 @@ func (d *discovery) plan(data []plan.Data) *plan.Plan {
 	}
 	variants := d.imageVariants()
 	for _, in := range d.instances {
-		p.Apps[in.name] = plan.App{
-			Kind:             plan.Kubernetes,
-			Source:           in.wl.Name,
-			Image:            in.container.Image,
+		kind := in.kind
+		if kind == "" {
+			kind = d.kind()
+		}
+		app := plan.App{
+			Kind:             kind,
+			Source:           in.sourceName,
+			Image:            in.image,
 			Variant:          d.variant(in, variants),
 			Config:           in.configDir,
 			Namespace:        in.wl.Namespace,
@@ -53,6 +56,10 @@ func (d *discovery) plan(data []plan.Data) *plan.Plan {
 			HomeHost:         in.homeHost,
 			Paths:            addRules(d.pathRules(in, data), d.homeRules(in)),
 		}
+		if app.Source == "" {
+			app.Source = in.wl.Name
+		}
+		p.Apps[in.name] = app
 	}
 	for _, s := range d.rep.Skipped {
 		p.Outside = append(p.Outside, s.Workload)
@@ -78,9 +85,20 @@ func sortedNamespaces(list []string) []string {
 	return out
 }
 
+// kind is the platform the plan records for this read.
+func (d *discovery) kind() string {
+	if d.sourceKind != "" {
+		return d.sourceKind
+	}
+	return plan.Kubernetes
+}
+
 // sourceHost is the single node's name; several nodes, or none readable, name no
 // host rather than picking one that may hold none of the data.
 func (d *discovery) sourceHost() string {
+	if d.inv.kube == nil {
+		return d.inv.Host.Name
+	}
 	switch {
 	case len(d.nodes) == 1:
 		return d.nodes[0].Name
@@ -102,6 +120,14 @@ func (d *discovery) owner() *plan.Owner {
 	}
 	users := make([]appUser, 0, len(d.instances))
 	for _, in := range d.instances {
+		if in.kube == nil {
+			if !in.owner.Known {
+				d.note("%s's source names no owner, so the plan names no owner", in.name)
+				return nil
+			}
+			users = append(users, appUser{name: in.name, uid: in.owner.UID, gid: in.owner.GID})
+			continue
+		}
 		uid, gid, ok := appIDs(in)
 		if !ok {
 			d.note("%s's pod names no uid:gid (no PUID/PGID in its environment and no securityContext), so the plan names no owner", in.name)
@@ -279,7 +305,7 @@ func (d *discovery) navidromeOnExtraRoot(in *instance, data []plan.Data) bool {
 	if in.musicFolder == "" {
 		return false
 	}
-	host, ok := in.wl.hostDirOf(in.container, in.musicFolder)
+	host, ok := in.hostDirOf(in.musicFolder)
 	if !ok {
 		return false
 	}
@@ -905,10 +931,10 @@ func (d *discovery) variant(in *instance, variants map[string]map[string]admissi
 	}
 	byVariant, ok := variants[in.app]
 	if !ok || len(byVariant) == 0 {
-		d.note("the chart blesses no image for %s, so the plan maps %s onto no variant", in.app, in.container.Image)
+		d.note("the chart blesses no image for %s, so the plan maps %s onto no variant", in.app, in.image)
 		return ""
 	}
-	repo, tag, digest := splitImageRef(in.container.Image)
+	repo, tag, digest := splitImageRef(in.image)
 	candidates := make([]string, 0, len(byVariant))
 	for name, image := range byVariant {
 		if image.Repository == repo {
@@ -919,7 +945,7 @@ func (d *discovery) variant(in *instance, variants map[string]map[string]admissi
 	switch len(candidates) {
 	case 0:
 		d.note("%s runs %s, which is not one of the chart's blessed variants, so the chart's default runs: apps.%s.image.variant names one of %s",
-			in.name, in.container.Image, in.app, variantList(byVariant))
+			in.name, in.image, in.app, variantList(byVariant))
 		return ""
 	case 1:
 		return candidates[0]
@@ -945,7 +971,7 @@ func (d *discovery) variant(in *instance, variants map[string]map[string]admissi
 	}
 	// Nothing of the source's is one of them, and the note says what box
 	d.note("%s runs %s, and no blessed variant for that repository has its tag or digest (%s), so the chart's default runs: apps.%s.image.variant names one of %s",
-		in.name, in.container.Image, comparedTags(candidates, byVariant), in.app, variantList(byVariant))
+		in.name, in.image, comparedTags(candidates, byVariant), in.app, variantList(byVariant))
 	return ""
 }
 
@@ -1033,7 +1059,7 @@ func (d *discovery) variantVersionNote(in *instance, tag, name string, image adm
 		return
 	}
 	d.note("%s runs %s, and the chart's %s variant is %s, so the chart's qBittorrent version runs",
-		in.name, in.container.Image, name, image.Tag)
+		in.name, in.image, name, image.Tag)
 }
 
 // comparedTags is the tags of the variants that share the source's repository,

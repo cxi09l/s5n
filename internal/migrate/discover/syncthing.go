@@ -102,7 +102,7 @@ func (d *discovery) homeRules(in *instance) []plan.PathRule {
 // syncthingFolders is every folder path a Syncthing config.xml stores, as the app
 // wrote it: ~/<name>, an absolute path, or nothing at all.
 func (d *discovery) syncthingFolders(in *instance) ([]string, error) {
-	raw, ok, err := appConfig{d: d, dir: in.configDir}.file("config.xml")
+	raw, ok, err := d.appConfig(in).file("config.xml")
 	if err != nil || !ok {
 		return nil, err
 	}

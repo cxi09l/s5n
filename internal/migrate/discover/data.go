@@ -152,7 +152,7 @@ func (d *discovery) downloadClient() (*instance, string) {
 // root that does not hold it is not this source's. A source that mounts no library
 // takes the first, which is the tree its client's kind names.
 func (d *discovery) downloadsTree(in *instance, name, savePath string, placed []placed) (tree, root, note string, err error) {
-	save, ok := in.wl.hostDirOf(in.container, savePath)
+	save, ok := in.hostDirOf(savePath)
 	if !ok {
 		return "", "", "", fmt.Errorf("%s saves under %s, which no host-backed mount of %s covers: discovery cannot tell which host directory the downloads are in",
 			name, savePath, workloadID(in.wl))
@@ -521,7 +521,7 @@ func (d *discovery) rootFolderPaths(ctx context.Context) ([]placed, error) {
 		}
 		in.downloadCategory = category
 		for _, folder := range folders {
-			host, ok := in.wl.hostDirOf(in.container, folder)
+			host, ok := in.hostDirOf(folder)
 			if !ok {
 				return nil, fmt.Errorf("%s root folder %s is not under a host-backed mount of %s: discovery cannot tell where the library is",
 					in.name, folder, workloadID(in.wl))
@@ -671,7 +671,7 @@ func (d *discovery) clientSavePath(in *instance) (string, bool, error) {
 // completed torrent to: the Arrs import from the one that holds finished
 // downloads (PreferencesManager's move_completed_path at 2.2.0).
 func (d *discovery) delugeSavePath(in *instance) (string, bool, error) {
-	data, ok, err := appConfig{d: d, dir: in.configDir}.file("core.conf")
+	data, ok, err := d.appConfig(in).file("core.conf")
 	if err != nil {
 		return "", false, fmt.Errorf("read Deluge's core.conf: %w", err)
 	}
@@ -701,7 +701,7 @@ func (d *discovery) delugeSavePath(in *instance) (string, bool, error) {
 // sabnzbdSavePath is complete_dir in sabnzbd.ini [misc] (sabnzbd/cfg.py at
 // 5.1.3), and the mount the chart names when the source never wrote one.
 func (d *discovery) sabnzbdSavePath(in *instance) (string, bool, error) {
-	data, ok, err := appConfig{d: d, dir: in.configDir}.file("sabnzbd.ini")
+	data, ok, err := d.appConfig(in).file("sabnzbd.ini")
 	if err != nil {
 		return "", false, fmt.Errorf("read SABnzbd's sabnzbd.ini: %w", err)
 	}
@@ -723,7 +723,7 @@ func (d *discovery) sabnzbdSavePath(in *instance) (string, bool, error) {
 // way the app resolves it (daemon/main/Options.cpp at v26.3): a value still naming
 // a variable discovery does not know is no save path at all.
 func (d *discovery) nzbgetSavePath(in *instance) (string, bool, error) {
-	data, ok, err := appConfig{d: d, dir: in.configDir}.file("nzbget.conf")
+	data, ok, err := d.appConfig(in).file("nzbget.conf")
 	if err != nil {
 		return "", false, fmt.Errorf("read NZBGet's nzbget.conf: %w", err)
 	}
@@ -768,7 +768,7 @@ func jsonPath(v any) (string, bool) {
 // transmissionSavePath is download-dir in settings.json (or its snake_case spelling),
 // and the mount the chart names when the source never wrote one.
 func (d *discovery) transmissionSavePath(in *instance) (string, bool, error) {
-	data, ok, err := appConfig{d: d, dir: in.configDir}.file("settings.json")
+	data, ok, err := d.appConfig(in).file("settings.json")
 	if err != nil {
 		return "", false, fmt.Errorf("read Transmission's settings: %w", err)
 	}
@@ -793,7 +793,7 @@ func (d *discovery) transmissionSavePath(in *instance) (string, bool, error) {
 // spelling), and the mount the chart names when the source never wrote one.
 func (d *discovery) rtorrentSavePath(in *instance) (string, bool, error) {
 	for _, name := range []string{rtorrentRC, ".rtorrent.rc"} {
-		data, ok, err := appConfig{d: d, dir: in.configDir}.file(name)
+		data, ok, err := d.appConfig(in).file(name)
 		if err != nil {
 			return "", false, fmt.Errorf("read rTorrent's rc: %w", err)
 		}
@@ -827,7 +827,7 @@ func (d *discovery) rtorrentSavePath(in *instance) (string, bool, error) {
 // qbtSavePath is the directory qBittorrent saved into, as qBittorrent saw it,
 // and whether it came from the mount rather than from the app's config.
 func (d *discovery) qbtSavePath(qbit *instance) (string, bool, error) {
-	data, ok, err := appConfig{d: d, dir: qbit.configDir}.file("qBittorrent/qBittorrent.conf")
+	data, ok, err := d.appConfig(qbit).file("qBittorrent/qBittorrent.conf")
 	if err != nil {
 		return "", false, fmt.Errorf("read qBittorrent's config: %w", err)
 	}
@@ -973,10 +973,10 @@ func (d *discovery) readLibrary(ctx context.Context, in *instance) ([]string, st
 	}
 	defer os.RemoveAll(tmp) //nolint:forbidigo // the 0700 directory this run made under a random name
 	copyPath := filepath.Join(tmp, dbName)
-	if err := copyDatabase(appConfig{d: d, dir: in.configDir}, dbName, copyPath); err != nil {
+	if err := copyDatabase(d.appConfig(in), dbName, copyPath); err != nil {
 		var out *linkOutside
 		if errors.As(err, &out) {
-			return nil, "", fmt.Errorf("%s's %s was not read: %s leads outside %s, and discovery reads the root folders from it", in.name, dbName, path.Join(in.configDir, out.file), in.configDir)
+			return nil, "", fmt.Errorf("%s's %s was not read: %s leads outside %s, and discovery reads the root folders from it", in.name, dbName, out.file, out.root)
 		}
 		return nil, "", fmt.Errorf("%s keeps no %s under %s: discovery reads its root folders from it (%w)", in.name, dbName, in.configDir, err)
 	}
@@ -1099,7 +1099,7 @@ func settingsCategory(settings, app string) string {
 const nothingToCopy = "nothing to copy"
 
 func copyDatabase(conf appConfig, name, dest string) error {
-	tree, err := conf.d.opt.Config.Open(conf.dir)
+	tree, err := conf.tree.Open(conf.d.opt.Config)
 	if err != nil {
 		return err
 	}

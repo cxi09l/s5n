@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/swizzin/s5n/internal/archive"
 	"github.com/swizzin/s5n/internal/migrate/bundle"
+	"github.com/swizzin/s5n/internal/migrate/discover"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 	"github.com/swizzin/s5n/internal/release"
@@ -107,6 +109,21 @@ func (f fixedCharts) Load(context.Context, release.ChartRef) (release.Chart, err
 func quiet(t *testing.T) say.Reporter {
 	t.Helper()
 	return &say.Plain{W: io.Discard}
+}
+
+// planInventory is the observation a hand-built plan's read carries: one
+// single-dir config tree per app at the plan's own config path.
+func planInventory(p *plan.Plan) discover.Inventory {
+	var apps []discover.App
+	for name, app := range p.Apps {
+		apps = append(apps, discover.App{
+			Name: name, Catalog: name, Source: app.Source, Kind: app.Kind,
+			Image: app.Image, Config: discover.SingleDirConfig(app.Config),
+			Home: app.Home, HomeHost: app.HomeHost, Ports: append([]int(nil), app.Ports...),
+		})
+	}
+	sort.Slice(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
+	return discover.Inventory{Apps: apps}
 }
 
 // chartWithVariants is the release a read loads: the chart's own variants.yaml,
@@ -563,7 +580,7 @@ apps:
 		t.Fatalf("the fixture plan: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "final.tar.gz")
-	read := migrationRead{plan: p, text: "plan: the read\n"}
+	read := migrationRead{plan: p, inventory: planInventory(p), text: "plan: the read\n"}
 	if err := encodeRead(&read); err != nil {
 		t.Fatalf("encode the read: %v", err)
 	}

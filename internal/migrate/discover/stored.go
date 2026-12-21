@@ -68,7 +68,7 @@ func (d *discovery) storedPaths(ctx context.Context, placed []placed) ([]storedP
 			if in.onConfig(stored) {
 				continue
 			}
-			host, ok := in.wl.hostDirOf(in.container, stored)
+			host, ok := in.hostDirOf(stored)
 			if !ok || host == "" {
 				continue
 			}
@@ -120,12 +120,12 @@ func (d *discovery) appStoredPaths(ctx context.Context, in *instance) ([]string,
 
 // configFile reads one file of an app's config through its handle.
 func (d *discovery) configFile(in *instance, name string) ([]byte, bool, error) {
-	return appConfig{d: d, dir: in.configDir}.file(name)
+	return d.appConfig(in).file(name)
 }
 
 // configHas reports whether a file exists in an app's config directory.
 func (d *discovery) configHas(in *instance, name string) bool {
-	tree, err := d.opt.Config.Open(in.configDir)
+	tree, err := in.config.Open(d.opt.Config)
 	if err != nil {
 		return false
 	}
@@ -255,7 +255,7 @@ func (d *discovery) qbitFastresumePaths(in *instance) []string {
 // bencodeFilesIn reads the stored paths out of every matching resume file in
 // one config directory.
 func (d *discovery) bencodeFilesIn(in *instance, dir, suffix string) []string {
-	tree, err := d.opt.Config.Open(in.configDir)
+	tree, err := in.config.Open(d.opt.Config)
 	if err != nil {
 		return nil
 	}
@@ -291,7 +291,7 @@ func (d *discovery) qbitResumeDB(ctx context.Context, in *instance) ([]string, e
 	}
 	defer os.RemoveAll(tmp) //nolint:forbidigo // the 0700 directory this run made under a random name
 	copyPath := filepath.Join(tmp, "torrents.db")
-	if err := copyDatabase(appConfig{d: d, dir: in.configDir}, name, copyPath); err != nil {
+	if err := copyDatabase(d.appConfig(in), name, copyPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || err.Error() == nothingToCopy {
 			return nil, nil
 		}
@@ -610,7 +610,7 @@ func (d *discovery) plexStoredPaths(ctx context.Context, in *instance) ([]string
 	}
 	defer os.RemoveAll(tmp) //nolint:forbidigo // the 0700 directory this run made under a random name
 	copyPath := filepath.Join(tmp, "plex.db")
-	if err := copyDatabase(appConfig{d: d, dir: in.configDir}, dbRel, copyPath); err != nil {
+	if err := copyDatabase(d.appConfig(in), dbRel, copyPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || err.Error() == nothingToCopy {
 			return out, nil
 		}

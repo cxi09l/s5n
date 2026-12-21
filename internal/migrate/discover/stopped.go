@@ -95,14 +95,14 @@ func Unstopped(ctx context.Context, src Source, p *plan.Plan) ([]Running, error)
 	if _, saved := src.(*Directory); saved {
 		return nil, fmt.Errorf("a saved read of manifests cannot prove a source stopped: it carries no live pods, so run cutover against the cluster")
 	}
-	wls, err := src.Workloads(ctx)
+	inv, err := src.Observe(ctx)
 	if err != nil {
 		return nil, err
 	}
-	pods, err := src.Pods(ctx)
-	if err != nil {
-		return nil, err
+	if inv.kube == nil {
+		return nil, fmt.Errorf("the source carries no workloads and pods, so whether its apps are stopped cannot be proved: run cutover against the cluster")
 	}
+	wls, pods := inv.kube.wls, inv.kube.pods
 	names := make([]string, 0, len(p.Apps))
 	for name := range p.Apps {
 		names = append(names, name)
