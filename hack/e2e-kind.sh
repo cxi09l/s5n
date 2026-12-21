@@ -1725,10 +1725,24 @@ echo "network.xml after the restart: ${jf_live_net}"
 case "$jf_live_net" in
   *127.0.0.1*) echo "the app's network.xml still binds the loopback: nothing outside the pod can reach it"; fail=1 ;;
 esac
-# And the app answers where the person reaches it, with its own data intact.
-code=$(host_get "$JELLYFIN_HOST" /System/Info/Public "$WORK/jf-info-restart.json")
+# And the app answers where the person reaches it, with its own data intact. A pod can
+# be Ready before the Gateway has moved to its new endpoint, so give the data plane
+# a bounded wait before judging the wizard and the sign-in.
+jf_deadline=$((SECONDS + 60))
+while :; do
+  code=$(host_get "$JELLYFIN_HOST" /System/Info/Public "$WORK/jf-info-restart.json")
+  if [ "$code" = 200 ]; then
+    break
+  fi
+  [ "$SECONDS" -lt "$jf_deadline" ] || break
+  sleep 1
+done
 echo "GET https://${JELLYFIN_HOST}/System/Info/Public after the restart -> ${code}"
-[ "$code" = 200 ] || { echo "Jellyfin did not come back through the Gateway after a killed wizard's loopback (${code})"; fail=1; }
+if [ "$code" != 200 ]; then
+  jf_endpoints=$($K -n "$NS" get endpoints jellyfin -o jsonpath='{range .subsets[*].addresses[*]}{.ip}{"\n"}{end}' 2>/dev/null | grep -c . || true)
+  echo "Jellyfin did not come back through the Gateway after a killed wizard's loopback (${code}; jellyfin endpoints: ${jf_endpoints})"
+  fail=1
+fi
 grep -q '"StartupWizardCompleted":true' "$WORK/jf-info-restart.json" ||
   { echo "the restarted server does not report its wizard complete"; fail=1; }
 [ -n "$(jf_signin "$APP_LOGIN" "$jf_user_pw")" ] ||
