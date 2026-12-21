@@ -4,10 +4,10 @@
 //
 // Usage:
 //
-//	e2eimages key [all|k0s]
-//	e2eimages list [all|k0s]
+//	e2eimages key [all|k0s|ngf]
+//	e2eimages list [all|k0s|ngf]
 //	e2eimages verify
-//	e2eimages start [all|k0s]
+//	e2eimages start [all|k0s|ngf]
 //	e2eimages stop
 //	e2eimages kind-config <base.yaml> <out.yaml>
 //	e2eimages k0s-config <containerd.d dir>
@@ -39,9 +39,10 @@ import (
 
 const (
 	registryImage = "registry:3@sha256:41d26afe8fcc6a4207477775043700b6a3af939268b9d5b44b8af9bd6aeef2c0"
-	cacheFormat   = "s5n-e2e-images-v1"
+	cacheFormat   = "s5n-e2e-images-v3"
 	scopeAll      = "all"
 	scopeK0s      = "k0s"
+	scopeNGF      = "ngf"
 	hostDocker    = "docker.io"
 )
 
@@ -67,32 +68,38 @@ var envoyGatewayDefaults = map[string]envoyGatewayDefault{
 	},
 }
 
-// legacyPublishedImages are the published releases the old-box and upgrade
-// scenarios install before moving to this tree's chart. The tree's chart pins
-// are read from this checkout; these releases are immutable and stay here.
-var legacyPublishedImages = []string{
-	// chart 0.6.0, installed by the old-box scenario first.
-	"ghcr.io/swizzin/s5n:0.6.0@sha256:cb8eeca0234e3e0e131d1bfd7fa71ecd9d44c451331b591de0be47196ae947e9",
-	"ghcr.io/home-operations/sonarr:5.0.0.3041@sha256:ec7797f30e65cc411fba6768ed575337a5787de7d06c382173df610f2d23a317",
-	"ghcr.io/home-operations/radarr:7.0.3.10918@sha256:55d3cf8a4c4c531bb8b5c1ba88eb270d4435e01e228fbdb16cdfc910a17e3b06",
-	"ghcr.io/home-operations/prowlarr:3.0.2.5780@sha256:58fa5dbed20738ce0a72077315e818eeb731cb4b4a5173c4a837d343a9573750",
-	// chart 0.8.32, installed by the upgrade scenario and reached by old-box.
-	"ghcr.io/swizzin/s5n:0.8.32@sha256:c492b6f84a797558df3e12d23c0c1100431db22a8448ed1247bd8907b6ce6c33",
-	"ghcr.io/swizzin/s5n-prep:c-8821bd032eac1ad8",
-	"ghcr.io/swizzin/qbittorrent:5.3.1-lt2.1@sha256:5ca2031fc9b973fd594d0cf2d1812ec61245505d8e2c6427baf896c012718121",
-	"ghcr.io/home-operations/sonarr:5.0.0.3119@sha256:921745682cc184349373b740a146596adb6289e3a17377cdacccebaa49f8eab0",
-	// chart 0.8.37, the highest published release below 0.9.0 that old-box reaches.
-	"ghcr.io/swizzin/s5n:0.8.33@sha256:6cd0731075c384ce9e71793fd1eb66a61697809f509daee00807e5682f16ae7d",
-	"ghcr.io/swizzin/s5n-prep:c-777be3e881e3d9d5",
+// k0sImages are the control-plane images a k0s release pulls from quay.io.
+// The e2e starts one patch behind the tree's pin and updates to it, so both
+// versions' images are cached. A new k0s pin needs its entry here before the
+// cache can hold every image the k0s jobs pull.
+var k0sImages = map[string][]string{
+	"v1.37.4+k0s.0": {
+		"quay.io/k0sproject/apiserver-network-proxy-agent:v0.37.2-k0s.1",
+		"quay.io/k0sproject/pause:3.10.2-0",
+		"quay.io/k0sproject/kube-proxy:v1.37.4-k0s.0",
+		"quay.io/k0sproject/coredns:1.14.7-k0s.3",
+		"quay.io/k0sproject/kube-router:v2.11.2-iptables1.8.13-k0s.1",
+		"quay.io/k0sproject/cni-node:v1.9.1-k0s.3",
+	},
+	"v1.37.3+k0s.0": {
+		"quay.io/k0sproject/apiserver-network-proxy-agent:v0.37.2-k0s.0",
+		"quay.io/k0sproject/pause:3.10.2-0",
+		"quay.io/k0sproject/kube-proxy:v1.37.3",
+		"quay.io/k0sproject/coredns:1.14.7-k0s.2",
+		"quay.io/k0sproject/kube-router:v2.11.2-iptables1.8.13-k0s.0",
+		"quay.io/k0sproject/cni-node:v1.9.1-k0s.3",
+	},
 }
 
-// old Platform releases before the reach chart.
-const (
-	legacyEnvoyGateway = "1.9.3"
-	legacyCertManager  = "v1.21.3"
-	legacyMetalLB      = "0.16.1"
-)
+var k0sPrehop = map[string]string{
+	"v1.37.4+k0s.0": "v1.37.3+k0s.0",
+}
 
+// fixtureRefs reads the test fixtures pinned by digest in the e2e scripts.
+// Published releases older than this tree (old-box and upgrade install them
+// before moving to this chart) are not cached: their images are fetched on
+// demand through the same local registries, and keeping them would push the
+// repository cache past its 10 GB limit.
 type Image struct {
 	Ref    string
 	Host   string
@@ -112,6 +119,7 @@ type platformPin struct {
 	EnvoyGateway string
 	MetalLB      string
 	CertManager  string
+	K0s          string
 }
 
 func main() {
@@ -144,7 +152,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: e2eimages key|list|start [all|k0s] | verify | stop | kind-config <base> <out> | k0s-config <dir>")
+	fmt.Fprintln(os.Stderr, "usage: e2eimages key|list|start [all|k0s|ngf] | verify | stop | kind-config <base> <out> | k0s-config <dir>")
 	os.Exit(2)
 }
 
@@ -169,9 +177,20 @@ func inventory(root, scope string) ([]Image, error) {
 	switch scope {
 	case "", scopeAll:
 		scope = scopeAll
-	case scopeK0s:
+	case scopeK0s, scopeNGF:
 	default:
-		return nil, fmt.Errorf("unknown scope %q (want all or k0s)", scope)
+		return nil, fmt.Errorf("unknown scope %q (want all, k0s or ngf)", scope)
+	}
+	if scope == scopeNGF {
+		ngf, err := ngfRef(root)
+		if err != nil {
+			return nil, err
+		}
+		img, err := parseImageRef(ngf)
+		if err != nil {
+			return nil, err
+		}
+		return []Image{img}, nil
 	}
 	variants, err := readVariants(root)
 	if err != nil {
@@ -185,16 +204,16 @@ func inventory(root, scope string) ([]Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	k0sRefs, err := k0sControlPlaneRefs(pins.K0s)
+	if err != nil {
+		return nil, err
+	}
 	var refs []string
 	if scope == scopeK0s {
 		refs = append(refs, platformRefs...)
-		k0sRefs, err := k0sAppRefs(variants)
-		if err != nil {
-			return nil, err
-		}
 		refs = append(refs, k0sRefs...)
 	} else {
-		allRefs, err := allInventoryRefs(root, variants, pins, platformRefs)
+		allRefs, err := allInventoryRefs(root, variants, platformRefs, k0sRefs)
 		if err != nil {
 			return nil, err
 		}
@@ -219,40 +238,52 @@ func inventory(root, scope string) ([]Image, error) {
 	return imgs, nil
 }
 
-func k0sAppRefs(variants map[string]map[string]variant) ([]string, error) {
+func k0sControlPlaneRefs(pin string) ([]string, error) {
+	if _, ok := k0sImages[pin]; !ok {
+		return nil, fmt.Errorf("hack/e2eimages has no k0s image mapping for %s (add its control-plane images)", pin)
+	}
+	seen := map[string]bool{}
 	var refs []string
-	for _, app := range []string{"qbittorrent", "sonarr", "filebrowser", "transmission"} {
-		v, ok := variants[app]["default"]
-		if !ok || v.Digest == "" || v.Tag == "" {
-			return nil, fmt.Errorf("charts/s5n/variants.yaml has no digest-pinned default for %s", app)
+	for _, version := range []string{pin, k0sPrehop[pin]} {
+		for _, ref := range k0sImages[version] {
+			if ref == "" || seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			refs = append(refs, ref)
 		}
-		refs = append(refs, fmt.Sprintf("%s:%s@%s", v.Repository, v.Tag, v.Digest))
 	}
 	return refs, nil
 }
 
-func allInventoryRefs(root string, variants map[string]map[string]variant, pins platformPin, platformRefs []string) ([]string, error) {
+func allInventoryRefs(root string, variants map[string]map[string]variant, platformRefs, k0sRefs []string) ([]string, error) {
 	var refs []string
 	for _, entries := range variants {
 		for _, v := range entries {
 			if v.Digest == "" || v.Tag == "" || v.Repository == "" {
 				continue
 			}
-			refs = append(refs, fmt.Sprintf("%s:%s@%s", v.Repository, v.Tag, v.Digest))
+			ref := fmt.Sprintf("%s:%s@%s", v.Repository, v.Tag, v.Digest)
+			img, err := parseImageRef(ref)
+			if err != nil {
+				return nil, err
+			}
+			// Docker Hub is the registry that rate-limits the e2e. The ghcr.io
+			// app images stay on the local pull-through proxy without a saved
+			// entry, which keeps the repository cache under its quota.
+			if img.Host != hostDocker {
+				continue
+			}
+			refs = append(refs, img.Ref)
 		}
 	}
 	refs = append(refs, platformRefs...)
+	refs = append(refs, k0sRefs...)
 	fixtures, err := fixtureRefs(root)
 	if err != nil {
 		return nil, err
 	}
 	refs = append(refs, fixtures...)
-	legacyPlatform, err := platformImageRefs(legacyEnvoyGateway, legacyMetalLB, legacyCertManager, pins.Authelia)
-	if err != nil {
-		return nil, err
-	}
-	refs = append(refs, legacyPlatform...)
-	refs = append(refs, legacyPublishedImages...)
 	return refs, nil
 }
 
@@ -298,6 +329,7 @@ func readPlatformPins(root string) (platformPin, error) {
 		{"envoyGateway", &p.EnvoyGateway},
 		{"metallb", &p.MetalLB},
 		{"certManager", &p.CertManager},
+		{"k0s", &p.K0s},
 	} {
 		v, err := get(x.key)
 		if err != nil {
@@ -361,15 +393,11 @@ func fixtureRefs(root string) ([]string, error) {
 			}
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(root, "hack/e2e-box.sh"))
+	ngf, err := ngfRef(root)
 	if err != nil {
 		return nil, err
 	}
-	ngf := "2.8.1"
-	if m := regexp.MustCompile(`NGF_VERSION=\$\{NGF_VERSION:-([^}]+)\}`).FindSubmatch(raw); len(m) == 2 {
-		ngf = string(m[1])
-	}
-	refs = append(refs, "ghcr.io/nginx/nginx-gateway-fabric:"+ngf)
+	refs = append(refs, ngf)
 	update, err := os.ReadFile(filepath.Join(root, "hack/e2e/scenarios/update.sh"))
 	if err != nil {
 		return nil, err
@@ -382,6 +410,18 @@ func fixtureRefs(root string) ([]string, error) {
 		refs = append(refs, "busybox:"+busy+"@"+string(m[1]))
 	}
 	return refs, nil
+}
+
+func ngfRef(root string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "hack/e2e-box.sh"))
+	if err != nil {
+		return "", err
+	}
+	version := "2.8.1"
+	if m := regexp.MustCompile(`NGF_VERSION=\$\{NGF_VERSION:-([^}]+)\}`).FindSubmatch(raw); len(m) == 2 {
+		version = string(m[1])
+	}
+	return "ghcr.io/nginx/nginx-gateway-fabric:" + version, nil
 }
 
 func parseImageRef(ref string) (Image, error) {
@@ -457,7 +497,7 @@ func cmdKey(args []string) error {
 	}
 	scope := scopeAll
 	if len(args) > 1 {
-		return errors.New("usage: e2eimages key [all|k0s]")
+		return errors.New("usage: e2eimages key [all|k0s|ngf]")
 	}
 	if len(args) == 1 {
 		scope = args[0]
@@ -486,7 +526,7 @@ func cmdList(args []string) error {
 	}
 	scope := scopeAll
 	if len(args) > 1 {
-		return errors.New("usage: e2eimages list [all|k0s]")
+		return errors.New("usage: e2eimages list [all|k0s|ngf]")
 	}
 	if len(args) == 1 {
 		scope = args[0]
@@ -808,7 +848,7 @@ func cmdStart(args []string) error {
 	}
 	scope := scopeAll
 	if len(args) > 1 {
-		return errors.New("usage: e2eimages start [all|k0s]")
+		return errors.New("usage: e2eimages start [all|k0s|ngf]")
 	}
 	if len(args) == 1 {
 		scope = args[0]

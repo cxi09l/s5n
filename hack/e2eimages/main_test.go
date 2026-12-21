@@ -72,16 +72,20 @@ func TestInventoryCoversPinsAndScopes(t *testing.T) {
 		seen[img.Ref] = true
 	}
 	want := []string{
-		// The chart's variants, including both the default and the home-operations qBittorrent.
-		"ghcr.io/swizzin/qbittorrent:5.3.1-lt2.1@sha256:480811fa6d457406b99160ac6a13b9cf5125810a816fbf27520ef1e2f80991b5",
-		"ghcr.io/home-operations/qbittorrent:5.3.1@sha256:fcdbc4ac4a66d8c205ac67e4fe1b578158aaee0a50369c3d04918977f4f359c4",
-		"ghcr.io/swizzin/toolbox:1.0.0@sha256:a2768f5254acf8bd5398d56db2c1c83eabe77abc75788922b4d96f5a50391768",
-		// Platform pins.
+		// Docker Hub app images: the registry that rate-limits the e2e.
+		"docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771",
+		"docker.io/ghostchu/peerbanhelper:v9.7.0@sha256:cdccad8d2b6daf6bf8a2463613b475dbe11416af23e5f87a0cd19e87bf8c6cca",
+		"docker.io/nginxinc/nginx-unprivileged:alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7",
+		"docker.io/syncthing/syncthing:2.2.0@sha256:49a99e4b6c1304ecd7b726a0fc04c6481a51aa47b5b1cecfb7b595f2ef4f9078",
+		// Platform pins and k0s control-plane images.
 		"docker.io/authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54",
 		"docker.io/envoyproxy/gateway:v1.10.1",
 		"docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded",
 		"quay.io/jetstack/cert-manager-controller:v1.22.0",
 		"quay.io/metallb/speaker:v0.16.2",
+		"quay.io/k0sproject/kube-proxy:v1.37.4-k0s.0",
+		"quay.io/k0sproject/kube-proxy:v1.37.3",
+		"quay.io/k0sproject/pause:3.10.2-0",
 		// Fixtures, scanned and parsed.
 		"docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",
 		"docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
@@ -90,19 +94,30 @@ func TestInventoryCoversPinsAndScopes(t *testing.T) {
 		"ghcr.io/nginx/nginx-gateway-fabric:2.8.1",
 		"docker.io/ghostchu/peerbanhelper:v7.3.0@sha256:53b3daccaa9e1dfb929540a4ad5026963a054b8af51099fa84860a8a1989e58b",
 		"ghcr.io/home-operations/prowlarr:2.7.0.5723@sha256:fcf7498692f97698ea8b8f7078a0f81120a16e7354e4c232b5e3810e3e783dff",
-		// Published releases the old-box and upgrade scenarios install.
-		"ghcr.io/swizzin/s5n:0.6.0@sha256:cb8eeca0234e3e0e131d1bfd7fa71ecd9d44c451331b591de0be47196ae947e9",
-		"ghcr.io/swizzin/s5n:0.8.32@sha256:c492b6f84a797558df3e12d23c0c1100431db22a8448ed1247bd8907b6ce6c33",
-		"ghcr.io/swizzin/s5n:0.8.33@sha256:6cd0731075c384ce9e71793fd1eb66a61697809f509daee00807e5682f16ae7d",
-		"ghcr.io/swizzin/s5n-prep:c-8821bd032eac1ad8",
-		"ghcr.io/swizzin/s5n-prep:c-777be3e881e3d9d5",
-		"docker.io/envoyproxy/gateway:v1.9.3",
-		"quay.io/jetstack/cert-manager-controller:v1.21.3",
-		"quay.io/metallb/controller:v0.16.1",
 	}
 	for _, ref := range want {
 		if !seen[ref] {
 			t.Errorf("inventory all is missing %s", ref)
+		}
+	}
+	for _, gone := range []string{
+		"ghcr.io/swizzin/s5n:0.6.0@sha256:cb8eeca0234e3e0e131d1bfd7fa71ecd9d44c451331b591de0be47196ae947e9",
+		"ghcr.io/swizzin/s5n:0.8.32@sha256:c492b6f84a797558df3e12d23c0c1100431db22a8448ed1247bd8907b6ce6c33",
+		"ghcr.io/swizzin/s5n-prep:c-8821bd032eac1ad8",
+		"docker.io/envoyproxy/gateway:v1.9.3",
+		"quay.io/jetstack/cert-manager-controller:v1.21.3",
+		"quay.io/metallb/controller:v0.16.1",
+	} {
+		if seen[gone] {
+			t.Errorf("inventory all still carries published release image %s", gone)
+		}
+	}
+	for _, gone := range []string{
+		"ghcr.io/home-operations/emby:4.10.3.0@sha256:495b218cd125a5503af8754069b55d56df6474ba7749dc5980f2beeb512ffde5",
+		"ghcr.io/swizzin/qbittorrent:5.3.1-lt2.1@sha256:480811fa6d457406b99160ac6a13b9cf5125810a816fbf27520ef1e2f80991b5",
+	} {
+		if seen[gone] {
+			t.Errorf("inventory all still caches ghcr app image %s", gone)
 		}
 	}
 	for ref := range seen {
@@ -121,10 +136,9 @@ func TestInventoryCoversPinsAndScopes(t *testing.T) {
 	}
 	for _, must := range []string{
 		"docker.io/authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54",
-		"ghcr.io/swizzin/qbittorrent:5.3.1-lt2.1@sha256:480811fa6d457406b99160ac6a13b9cf5125810a816fbf27520ef1e2f80991b5",
-		"ghcr.io/home-operations/sonarr:5.0.0.3190@sha256:fe7ae20ae8230a13bf1cc6998cc322fbbc7c58b1fb898bf73e8beda7c98f8843",
-		"ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable@sha256:17de8d0ac6a6bcfd5ef9aca43d6c0aa2fd031a07d6ee9b8a3b7c6c646efe35bf",
-		"ghcr.io/home-operations/transmission:4.1.5@sha256:2c23fede18261a1b664f8ccabbbce9cb0955d8db182b7b2dc36cb67ebf2d088f",
+		"quay.io/k0sproject/kube-proxy:v1.37.4-k0s.0",
+		"quay.io/k0sproject/kube-proxy:v1.37.3",
+		"quay.io/k0sproject/coredns:1.14.7-k0s.2",
 	} {
 		if !k0sSeen[must] {
 			t.Errorf("inventory k0s is missing %s", must)
@@ -133,10 +147,18 @@ func TestInventoryCoversPinsAndScopes(t *testing.T) {
 	for _, no := range []string{
 		"ghcr.io/autobrr/autobrr:v1.93.0@sha256:c6ef24a1a9d04161e2f27889a7fb2628e4188340bc5d59c0ce122c7081930285",
 		"ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef",
+		"ghcr.io/swizzin/qbittorrent:5.3.1-lt2.1@sha256:480811fa6d457406b99160ac6a13b9cf5125810a816fbf27520ef1e2f80991b5",
 	} {
 		if k0sSeen[no] {
-			t.Errorf("inventory k0s carries %s, which the k0s job never pulls", no)
+			t.Errorf("inventory k0s carries %s, which the k0s job does not warm", no)
 		}
+	}
+	ngf, err := inventory(root, "ngf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ngf) != 1 || ngf[0].Ref != "ghcr.io/nginx/nginx-gateway-fabric:2.8.1" {
+		t.Errorf("inventory ngf = %+v, want only the NGINX Gateway Fabric image", ngf)
 	}
 	if _, err := inventory(root, "bogus"); err == nil {
 		t.Error("inventory accepted an unknown scope")

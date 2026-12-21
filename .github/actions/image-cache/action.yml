@@ -3,7 +3,7 @@ description: Restore the e2e image cache, or seed it, and expose the local pull-
 
 inputs:
   scope:
-    description: "all or k0s: the image set the cache holds"
+    description: "all, k0s or ngf: the image set the cache holds"
     required: false
     default: all
   seed:
@@ -32,23 +32,33 @@ runs:
         set -euo pipefail
         echo "key=$(e2e-images key "$SCOPE")" >> "$GITHUB_OUTPUT"
 
-    # The seed job only asks whether the entry exists: a miss downloads every
-    # image once, saves the cache, and the e2e jobs then restore it.
+    # A moved image digest changes the primary key. The prefix restore key then
+    # hands the job the previous entry, and the helper fetches only the blobs
+    # whose digests are not in it.
     - name: look up the seed cache
       id: probe
       if: inputs.seed == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/s5n-ci-images
-        key: s5n-ci-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
+        key: s5n-ci-images-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
         lookup-only: true
+
+    - name: restore the previous seed cache on a miss
+      if: inputs.seed == 'true' && steps.probe.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/s5n-ci-images
+        key: s5n-ci-images-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
+        restore-keys: s5n-ci-images-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-
 
     - name: restore the image cache
       if: inputs.seed != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/s5n-ci-images
-        key: s5n-ci-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
+        key: s5n-ci-images-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
+        restore-keys: s5n-ci-images-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-
 
     - name: verify cached blobs against their digests
       if: inputs.seed != 'true'
@@ -78,6 +88,7 @@ runs:
         set -euo pipefail
         state="${RUNNER_TEMP}/s5n-ci-images/seed-state.json"
         mkdir -p "$(dirname "$state")"
+        e2e-images verify
         S5N_E2E_IMAGE_MIRROR_STATE="$state" e2e-images start "$SCOPE"
         S5N_E2E_IMAGE_MIRROR_STATE="$state" e2e-images stop
         e2e-images verify
@@ -87,4 +98,4 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/s5n-ci-images
-        key: s5n-ci-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
+        key: s5n-ci-images-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}

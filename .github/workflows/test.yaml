@@ -539,16 +539,24 @@ jobs:
   # whether they are needed. A failure in either job still fails the run, so no
   # assertion is let through.
   #
-  # The image cache is one entry for every amd64 e2e job: a local pull-through
-  # registry per upstream host, keyed by the pinned image list. The seed job
-  # checks for the entry without downloading it; on a miss it fetches every
-  # pinned image once and saves the compressed blobs. Each e2e job restores that
-  # entry, verifies each blob's sha256 against its digest, starts its own local
-  # registries from the cache and points the cluster's containerd at them. A
-  # corrupt cache is cleared and fetched again, and a miss pulls with retries
-  # and is saved for the next run. arm64 has only the k0s job, so it warms its
-  # own smaller entry in place. Host Docker pulls (kind's node, the build bases,
-  # registry:3) stay on the daemon mirror.
+  # The image cache holds the images that rate-limit or hold up the cluster:
+  # Docker Hub app images, the platform charts, fixtures and k0s control-plane
+  # images. ghcr.io app images stay on the local pull-through registry without
+  # a saved entry. One entry serves the amd64 jobs that run several apps, and a
+  # small NGF entry serves foreign-gateway: a local pull-through registry per
+  # upstream host, keyed by the pinned image list. The seed job checks for the
+  # entry without downloading it; on a miss it fetches every cached image once
+  # and saves the compressed blobs. A restore-key prefix starts a changed key
+  # from the previous entry, so a moved digest fetches only its changed blobs.
+  # Each e2e job restores the entry, verifies each blob's sha256 against its
+  # digest, starts its own local registries from the cache and points the
+  # cluster's containerd at them. A corrupt cache is cleared and fetched again,
+  # and a miss pulls with retries and is saved for the next run. arm64 has only
+  # the k0s job, so it warms its own smaller entry in place. The published
+  # releases older than this tree's pins are fetched on demand through the
+  # local registries and not cached, so the repository stays under its quota.
+  # Host Docker pulls (kind's node, the build bases, registry:3) stay on the
+  # daemon mirror.
   #
   images:
     needs: [changes]
@@ -844,21 +852,21 @@ jobs:
           python3 - <<'PY' > scenarios.json
           import json, os, sys
           rows = [
-              ("fresh", 25),
-              ("jellyfin", 20),
-              ("preinstalled", 25),
-              ("foreign-gateway", 15),
-              ("update", 25),
-              ("upgrade", 15),
-              ("migrate", 30),
-              ("migrate-keep", 30),
-              ("migrate-home", 25),
+              ("fresh", 25, "all"),
+              ("jellyfin", 20, "all"),
+              ("preinstalled", 25, "all"),
+              ("foreign-gateway", 15, "ngf"),
+              ("update", 25, "all"),
+              ("upgrade", 15, "all"),
+              ("migrate", 30, "all"),
+              ("migrate-keep", 30, "all"),
+              ("migrate-home", 25, "all"),
           ]
           named = set(os.environ["SCENARIOS"].split())
-          unknown = named - {name for name, _ in rows}
+          unknown = named - {name for name, _, _ in rows}
           if unknown:
               sys.exit("no such scenario: " + " ".join(sorted(unknown)))
-          chosen = [{"scenario": n, "timeout": t} for n, t in rows if not named or n in named]
+          chosen = [{"scenario": n, "timeout": t, "scope": sc} for n, t, sc in rows if not named or n in named]
           if not chosen:
               sys.exit("the selection named no scenario")
           print(json.dumps({"include": chosen}))
@@ -929,7 +937,7 @@ jobs:
       - name: image cache
         uses: ./.github/actions/image-cache
         with:
-          scope: all
+          scope: ${{ matrix.scope }}
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
