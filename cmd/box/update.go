@@ -15,6 +15,7 @@ import (
 
 	"github.com/swizzin/s5n/internal/attention"
 	"github.com/swizzin/s5n/internal/bootstrap"
+	"github.com/swizzin/s5n/internal/hostapparmor"
 	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/notice"
 	"github.com/swizzin/s5n/internal/release"
@@ -104,22 +105,67 @@ func (o *updateFlags) runOptions(step release.Options, grantAnswerChanged bool) 
 	}
 }
 
+// appArmorAnswerChange is what updateSeedbox found or did to the grant's AppArmor
+// answer.
+type appArmorAnswerChange struct {
+	Changed   bool
+	Rewritten bool
+	Before    bool
+	After     bool
+	// NeedsRestart says the parser is there, but containerd started without it.
+	NeedsRestart bool
+}
+
 // updateSeedbox loads the grant and values and splices the host's AppArmor answer
-// when it differs. A check writes nothing and reports no change, leaving the
-// re-apply to the next real run.
-func updateSeedbox(grantPath, valuesPath string, pathsInNode, check bool) (*seedbox.Seedbox, bool, error) {
+// when it differs. A check reports the difference without writing the grant.
+func updateSeedbox(grantPath, valuesPath string, pathsInNode, check bool) (*seedbox.Seedbox, appArmorAnswerChange, error) {
+	change := appArmorAnswerChange{}
 	sb, err := seedbox.Load(grantPath, valuesPath)
 	if err != nil {
-		return nil, false, err
+		return nil, change, err
 	}
-	answer := hostAppArmorAnswer(pathsInNode)
-	if grantAppArmor(sb) == answer || check {
-		return sb, false, nil
+	change.Before = grantAppArmor(sb)
+	answer, needsRestart := appArmorAnswerFrom(change.Before, pathsInNode)
+	change.NeedsRestart = needsRestart
+	change.Changed = change.Before != answer
+	change.After = answer
+	if !change.Changed || check {
+		return sb, change, nil
 	}
 	if err := sb.SetGrant("global.appArmor", answer); err != nil {
-		return nil, false, fmt.Errorf("write the AppArmor answer to %s: %w", grantPath, err)
+		return nil, change, fmt.Errorf("write the AppArmor answer to %s: %w", grantPath, err)
 	}
-	return sb, true, nil
+	change.Rewritten = true
+	return sb, change, nil
+}
+
+// reportAppArmorChange prints one row when the answer flips true to false, or
+// stays off until the server restarts.
+func reportAppArmorChange(out say.Reporter, change appArmorAnswerChange) {
+	if change.Changed && change.Before && !change.After {
+		out.Rows([]say.Row{appArmorOffRow()})
+	}
+	if change.NeedsRestart {
+		out.Rows([]say.Row{appArmorRestartRow()})
+	}
+}
+
+// retireUnsupportedHostAppArmor removes a stale bridge on a parser-less host
+// before update plans, since a failed release stops it before converge does.
+func retireUnsupportedHostAppArmor(ctx context.Context, rec *bootstrap.Record) error {
+	if rec == nil || rec.Source != bootstrap.SourceK0sManaged {
+		return nil
+	}
+	if hostAppArmorRoot == "" && geteuid() != 0 {
+		return nil
+	}
+	if hostapparmor.Enabled(hostAppArmorRoot) {
+		return nil
+	}
+	if _, err := hostAppArmorEnsure(ctx, hostapparmor.Options{Root: hostAppArmorRoot}); err != nil {
+		return fmt.Errorf("retire the AppArmor runtime bridge: %w", err)
+	}
+	return nil
 }
 
 // selfUpdateOptions is the version, release page, package and hold.
@@ -344,9 +390,16 @@ func updateCharts(ctx context.Context, o *updateFlags, out say.Reporter, resolve
 	if err != nil {
 		return fmt.Errorf("read cluster record: %w", err)
 	}
-	sb, answerChanged, err := updateSeedbox(*o.grantPath, *o.valuesPath, o.pathsInNode, *o.check)
+	sb, answer, err := updateSeedbox(*o.grantPath, *o.valuesPath, o.pathsInNode, *o.check)
 	if err != nil {
 		return err
+	}
+	answerChanged := answer.Changed
+	reportAppArmorChange(out, answer)
+	if !*o.check && !o.pathsInNode {
+		if err := retireUnsupportedHostAppArmor(ctx, rec); err != nil {
+			return err
+		}
 	}
 	warnExternalAppArmorRecord(rec, o.pathsInNode, out)
 	// The grant gives the notices the namespace and the box's name.
@@ -810,6 +863,10 @@ func rolledBackApp(n update.Notice) string {
 // (rule 2).
 func reportUpdateFailure(out say.Reporter, res update.Result, err error) error {
 	if res.Target == "" {
+		if subject, ok := say.SubjectOf(err); ok {
+			out.Rows([]say.Row{{Mark: say.MarkFailed, Name: subject.Name, Facts: subject.Facts, Why: subject.Why, Command: subject.Command}})
+			return say.Reported{Err: err}
+		}
 		out.Rows([]say.Row{{Mark: say.MarkFailed, Name: "chart", Facts: []string{err.Error()}}})
 	} else {
 		out.Note(err.Error())

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/hostapparmor"
@@ -22,7 +23,11 @@ const (
 	testExternalAppArmorWarning = "AppArmor: box doesn't manage this cluster's runtime, so a host profile such as Transmission's can deny an app its config. Confine the cluster's containerd and runc, or run s5n on a k0s that box installs."
 	testStaleAppArmorWarning    = "AppArmor: the s5n-runtime profile isn't in place. Run `sudo box update` to install it; update restarts k0s and recreates the apps."
 	testConfiguredAppArmorWarn  = "AppArmor: installed the s5n-runtime profile. k0s keeps its old profile until it restarts. Run `sudo box update` to restart it and recreate the apps."
+	testGrantAppArmorWarning    = "AppArmor: this host cannot load the profile the grant names, so the pods will fail. Run `sudo box update` to turn AppArmor off and recreate the apps."
 )
+
+// containerdLoaded is the kernel's list once containerd has found AppArmor supported.
+const containerdLoaded = "cri-containerd.apparmor.d (enforce)\n"
 
 func writeAppArmorFile(t *testing.T, path, body string) {
 	t.Helper()
@@ -34,14 +39,16 @@ func writeAppArmorFile(t *testing.T, path, body string) {
 	}
 }
 
-// appArmorTestRoot builds the host state the hostapparmor reads see: enabled and
-// restricted, with the loaded profile and drop-in when asked.
+// appArmorTestRoot builds the host state the hostapparmor reads see: enabled,
+// restricted and with the parser, with the loaded profile and drop-in when asked.
 func appArmorTestRoot(t *testing.T, enabled, restricted bool) string {
 	t.Helper()
+	t.Setenv("container", "")
 	root := t.TempDir()
 	if enabled {
-		writeAppArmorFile(t, filepath.Join(root, "sys/kernel/security/apparmor/profiles"), "")
+		writeAppArmorFile(t, filepath.Join(root, "sys/kernel/security/apparmor/profiles"), containerdLoaded)
 		writeAppArmorFile(t, filepath.Join(root, "sys/module/apparmor/parameters/enabled"), "Y\n")
+		writeAppArmorFile(t, filepath.Join(root, "sbin/apparmor_parser"), "#!/bin/sh\n")
 	}
 	if restricted {
 		writeAppArmorFile(t, filepath.Join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_unconfined"), "1\n")
@@ -49,11 +56,22 @@ func appArmorTestRoot(t *testing.T, enabled, restricted bool) string {
 	return root
 }
 
+// appArmorParserlessHost is an AppArmor-enabled, restricted host without the
+// parser, the reporter's Debian 13 image.
+func appArmorParserlessHost(t *testing.T) string {
+	t.Helper()
+	root := appArmorTestRoot(t, true, true)
+	if err := os.Remove(filepath.Join(root, "sbin/apparmor_parser")); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func writeAppArmorLoaded(t *testing.T, root string, loaded bool) {
 	t.Helper()
-	body := ""
+	body := containerdLoaded
 	if loaded {
-		body = "s5n-runtime (enforce)\n"
+		body += "s5n-runtime (enforce)\n"
 	}
 	writeAppArmorFile(t, filepath.Join(root, "sys/kernel/security/apparmor/profiles"), body)
 }
@@ -319,6 +337,9 @@ func checkApplyAppArmorWarning(t *testing.T, source bootstrap.Source, enabled, r
 		t.Fatalf("warnApplyAppArmor: %v", err)
 	}
 	want := ""
+	if !pathsInNode && source != "" && grant && !enabled {
+		want = "! " + testGrantAppArmorWarning + "\n"
+	}
 	restrictedHost := !pathsInNode && enabled && restricted
 	if restrictedHost && source == bootstrap.SourceExternal {
 		want = "! " + testExternalAppArmorWarning + "\n"
@@ -349,6 +370,25 @@ func TestApplyAppArmorWarningMatrix(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			checkApplyAppArmorWarning(t, source, enabled, restricted, pathsInNode, grant, loaded, dropin)
 		})
+	}
+}
+
+// A broken box (grant appArmor true, host without the parser) gets one apply
+// warning telling the user to run update, and apply writes no host file.
+func TestApplyWarnsThatABrokenGrantNeedsUpdate(t *testing.T) {
+	root := appArmorParserlessHost(t)
+	useHostAppArmorRoot(t, root)
+	recordPath := appArmorRecordPath(t, bootstrap.SourceK0sManaged)
+	before := snapshotTree(t, root)
+	var out bytes.Buffer
+	if err := warnApplyAppArmor(recordPath, false, appArmorGrantBox(t, "namespace: testbox\nglobal:\n  appArmor: true\n"), &say.Plain{W: &out}); err != nil {
+		t.Fatalf("warnApplyAppArmor: %v", err)
+	}
+	if want := "! " + testGrantAppArmorWarning + "\n"; out.String() != want {
+		t.Fatalf("warning = %q, want %q", out.String(), want)
+	}
+	if got := snapshotTree(t, root); !equalTrees(before, got) {
+		t.Fatalf("apply changed host files:\n before=%v\n after=%v", before, got)
 	}
 }
 
@@ -449,12 +489,12 @@ func checkUpdateSeedboxCase(t *testing.T, tc updateSeedboxCase) {
 	if err := os.WriteFile(grantPath, []byte(tc.body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sb, changed, err := updateSeedbox(grantPath, filepath.Join(dir, "values.yaml"), tc.pathsInNode, tc.check)
+	sb, change, err := updateSeedbox(grantPath, filepath.Join(dir, "values.yaml"), tc.pathsInNode, tc.check)
 	if err != nil {
 		t.Fatalf("updateSeedbox: %v", err)
 	}
-	if changed != tc.wantChanged {
-		t.Fatalf("changed = %v, want %v", changed, tc.wantChanged)
+	if change.Rewritten != tc.wantChanged {
+		t.Fatalf("Rewritten = %v, want %v", change.Rewritten, tc.wantChanged)
 	}
 	if got := grantAppArmor(sb); got != tc.wantAnswer {
 		t.Fatalf("returned seedbox answer = %v, want %v", got, tc.wantAnswer)
@@ -514,6 +554,11 @@ global:
 			body: withAnswer, hostEnabled: true, wantAnswer: true,
 		},
 		{
+			name: "false answer on an AppArmor host writes true",
+			body: withFalse, hostEnabled: true, wantChanged: true, wantAnswer: true,
+			wantContain: "  appArmor: true # old answer\n",
+		},
+		{
 			name: "explicit false on a non-AppArmor host is not rewritten",
 			body: withFalse, hostEnabled: false, wantAnswer: false,
 		},
@@ -531,6 +576,113 @@ global:
 		t.Run(tc.name, func(t *testing.T) {
 			checkUpdateSeedboxCase(t, tc)
 		})
+	}
+}
+
+func TestABrokenGrantHealsOnUpdate(t *testing.T) {
+	useHostAppArmorRoot(t, appArmorParserlessHost(t))
+	dir := t.TempDir()
+	grantPath := filepath.Join(dir, "grant.yaml")
+	body := "namespace: testbox\nglobal:\n  puid: 1000\n  pgid: 1000\n  appArmor: true\n"
+	if err := os.WriteFile(grantPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sb, change, err := updateSeedbox(grantPath, filepath.Join(dir, "values.yaml"), false, false)
+	if err != nil {
+		t.Fatalf("updateSeedbox: %v", err)
+	}
+	if !change.Changed || !change.Rewritten || !change.Before || change.After {
+		t.Fatalf("change = %+v, want changed and rewritten true -> false", change)
+	}
+	if grantAppArmor(sb) {
+		t.Fatal("the returned seedbox still answers true")
+	}
+	reloaded, err := seedbox.Load(grantPath, filepath.Join(dir, "values.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grantAppArmor(reloaded) {
+		t.Fatal("the grant still says appArmor: true after update")
+	}
+	var out bytes.Buffer
+	(&say.Plain{W: &out}).Rows([]say.Row{appArmorOffRow()})
+	got := out.String()
+	if strings.Count(strings.TrimSpace(got), "\n") != 0 {
+		t.Fatalf("the AppArmor notice is not one row:\n%s", got)
+	}
+	for _, want := range []string{"· AppArmor", "off", "pods will run without the runtime's default profile", "to turn it back on, install apparmor, restart the server and run `sudo box update`"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("notice row missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestUpdateCheckShowsTheBrokenGrantFlipWithoutWriting(t *testing.T) {
+	useHostAppArmorRoot(t, appArmorParserlessHost(t))
+	dir := t.TempDir()
+	grantPath := filepath.Join(dir, "grant.yaml")
+	body := "namespace: testbox\nglobal:\n  puid: 1000\n  pgid: 1000\n  appArmor: true\n"
+	if err := os.WriteFile(grantPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, change, err := updateSeedbox(grantPath, filepath.Join(dir, "values.yaml"), false, true)
+	if err != nil {
+		t.Fatalf("updateSeedbox(check): %v", err)
+	}
+	if !change.Changed || change.Rewritten || !change.Before || change.After {
+		t.Fatalf("change = %+v, want a reported but unwritten true -> false", change)
+	}
+	data, err := os.ReadFile(grantPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != body {
+		t.Fatalf("--check rewrote the grant:\n%s", data)
+	}
+	var out bytes.Buffer
+	reportAppArmorChange(&say.Plain{W: &out}, change)
+	if !strings.Contains(out.String(), "AppArmor") || !strings.Contains(out.String(), "off") {
+		t.Fatalf("--check does not show the AppArmor flip:\n%s", out.String())
+	}
+}
+
+func TestExternalWarningsSurviveMissingParser(t *testing.T) {
+	root := appArmorParserlessHost(t)
+	useHostAppArmorRoot(t, root)
+	var out bytes.Buffer
+	if err := warnExternalAppArmor(appArmorRecordPath(t, bootstrap.SourceExternal), false, &say.Plain{W: &out}); err != nil {
+		t.Fatalf("warnExternalAppArmor: %v", err)
+	}
+	if want := "! " + testExternalAppArmorWarning + "\n"; out.String() != want {
+		t.Fatalf("external warning = %q, want %q", out.String(), want)
+	}
+	out.Reset()
+	if err := warnApplyAppArmor(appArmorRecordPath(t, bootstrap.SourceExternal), false, appArmorGrantBox(t, "namespace: testbox\n"), &say.Plain{W: &out}); err != nil {
+		t.Fatalf("warnApplyAppArmor: %v", err)
+	}
+	if want := "! " + testExternalAppArmorWarning + "\n"; out.String() != want {
+		t.Fatalf("apply external warning = %q, want %q", out.String(), want)
+	}
+}
+
+func TestUpdateRetiresAStaleBridgeOnAParserlessHost(t *testing.T) {
+	root := appArmorParserlessHost(t)
+	useHostAppArmorRoot(t, root)
+	for _, rel := range []string{"etc/apparmor.d/s5n-runtime", "etc/systemd/system/k0scontroller.service.d/10-s5n-apparmor.conf"} {
+		writeAppArmorFile(t, filepath.Join(root, rel), "stale\n")
+	}
+	useHostAppArmorEnsure(t, func(ctx context.Context, opts hostapparmor.Options) (bool, error) {
+		opts.Run = func(context.Context, string, ...string) error { return nil }
+		return hostapparmor.Ensure(ctx, opts)
+	})
+	rec := &bootstrap.Record{Source: bootstrap.SourceK0sManaged}
+	if err := retireUnsupportedHostAppArmor(context.Background(), rec); err != nil {
+		t.Fatalf("retireUnsupportedHostAppArmor: %v", err)
+	}
+	for _, rel := range []string{"etc/apparmor.d/s5n-runtime", "etc/systemd/system/k0scontroller.service.d/10-s5n-apparmor.conf"} {
+		if _, err := os.Stat(filepath.Join(root, rel)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s survived the retirement: %v", rel, err)
+		}
 	}
 }
 
@@ -557,5 +709,55 @@ func TestUpdateSeedboxRejectsAWriteErrorBeforeAnyMove(t *testing.T) {
 	}
 	if string(data) != body {
 		t.Fatalf("the failed splice rewrote the grant:\n%s", data)
+	}
+}
+
+// A parser installed after containerd started changes nothing for containerd until it
+// restarts, so turning the answer on then would leave every pod refused.
+func TestTheAnswerWaitsForARestartAfterTheParserIsInstalled(t *testing.T) {
+	booted := time.Now().Add(-time.Hour)
+	old := hostAppArmorBooted
+	hostAppArmorBooted = func() time.Time { return booted }
+	t.Cleanup(func() { hostAppArmorBooted = old })
+	// host is one whose parser is installed now, with containerd started that many
+	// minutes after boot; 0 is a host where none runs.
+	host := func(startedAfter int, profiles string) string {
+		root := appArmorTestRoot(t, true, true)
+		writeAppArmorFile(t, filepath.Join(root, "sys/kernel/security/apparmor/profiles"), profiles)
+		if startedAfter > 0 {
+			writeAppArmorFile(t, filepath.Join(root, "proc/42/stat"),
+				fmt.Sprintf("42 (containerd) S 1%s %d 0\n", strings.Repeat(" 0", 17), startedAfter*60*100))
+		}
+		return root
+	}
+	missed := host(1, "docker-default (enforce)\n")
+	supported := host(1, containerdLoaded)
+	for name, tc := range map[string]struct {
+		root                  string
+		before, want, restart bool
+	}{
+		"off, containerd missed it":   {root: missed, restart: true},
+		"off, containerd has it":      {root: supported, want: true},
+		"on stays on when unproven":   {root: missed, before: true, want: true},
+		"containerd started after it": {root: host(120, ""), want: true},
+		"no containerd yet":           {root: host(0, ""), want: true},
+		"off, no parser, no restart":  {root: appArmorParserlessHost(t)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useHostAppArmorRoot(t, tc.root)
+			answer, restart := appArmorAnswerFrom(tc.before, false)
+			if answer != tc.want || restart != tc.restart {
+				t.Fatalf("answer, restart = %v, %v; want %v, %v", answer, restart, tc.want, tc.restart)
+			}
+			dir := t.TempDir()
+			grant := filepath.Join(dir, "grant.yaml")
+			body := fmt.Sprintf("namespace: testbox\nglobal:\n  puid: 1000\n  pgid: 1000\n  appArmor: %v\n", tc.before)
+			if err := os.WriteFile(grant, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := setupAppArmorAnswer(grant, filepath.Join(dir, "values.yaml"), false); got != tc.want {
+				t.Fatalf("setup's answer = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

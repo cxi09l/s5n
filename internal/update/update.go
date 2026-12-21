@@ -57,6 +57,9 @@ type Cluster interface {
 	// Health reads whether every StatefulSet is ready and which moved apps keep
 	// exiting; an app that kept its image cannot be this step's fault.
 	Health(ctx context.Context, moving []string) (Health, error)
+	// ReplaceStuck deletes pods a rollout cannot replace: a StatefulSet waits for
+	// its old pod to be ready, and one the runtime refused never is.
+	ReplaceStuck(ctx context.Context) error
 	// Running reads each app's asked-for reference and reported digest: what
 	// runs, which an apply compares with what it will render.
 	Running(ctx context.Context) (map[string]Running, error)
@@ -377,12 +380,20 @@ func (u *Updater) Run(ctx context.Context, opts Options) (Result, error) {
 	question := fmt.Sprintf("update %s from %s to %s?", res.Name, res.Installed, res.Target)
 	if res.Installed == res.Target {
 		question = fmt.Sprintf("move %s's pinned images?", res.Name)
+		if opts.GrantAnswerChanged {
+			question = fmt.Sprintf("apply the AppArmor change to %s?", res.Name)
+		}
 	}
 	ok, err := u.Confirm.Ask(question, false)
 	if err != nil {
 		return res, err
 	}
 	if !ok {
+		if opts.GrantAnswerChanged {
+			if err := restoreGrantAnswer(opts.Apply); err != nil {
+				return res, err
+			}
+		}
 		u.report().Line("oh heck, nvm")
 		return res, release.ErrCancelled
 	}
@@ -418,6 +429,21 @@ func (u *Updater) Run(ctx context.Context, opts Options) (Result, error) {
 		return res, fmt.Errorf("%s is on %s, but the pins could not be written: %w", res.Name, res.Target, err)
 	}
 	return res, nil
+}
+
+// restoreGrantAnswer puts back the AppArmor answer a declined update would have
+// applied, so the next run still sees the difference.
+func restoreGrantAnswer(opts release.Options) error {
+	sb, err := seedbox.Load(opts.GrantPath, opts.ValuesPath)
+	if err != nil {
+		return err
+	}
+	global, _ := sb.Grant.Map()["global"].(map[string]any)
+	on, _ := global["appArmor"].(bool)
+	if err := sb.SetGrant("global.appArmor", !on); err != nil {
+		return fmt.Errorf("restore the AppArmor answer in %s: %w", opts.GrantPath, err)
+	}
+	return nil
 }
 
 // k0sPath is what the one-minor rule reads: the version this host runs, when its cluster
@@ -499,8 +525,13 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 	if opts.Retry {
 		res.Retried = newestHeld(state.Failed)
 		if res.Retried == "" {
-			res.NothingHeld = true
-			return res, nil
+			if opts.GrantAnswerChanged {
+				// A changed AppArmor answer still re-applies the current release.
+				opts.Retry = false
+			} else {
+				res.NothingHeld = true
+				return res, nil
+			}
 		}
 	}
 
@@ -521,12 +552,16 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 		// A held release the box already runs, or one it has moved past, is a step
 		// that ended: a passing step drops the failures at or below it.
 		if cmp, cmpErr := compareVersions(res.Retried, installed.ChartVersion); cmpErr != nil || cmp <= 0 {
-			res.NothingHeld = true
-			if cmpErr == nil && cmp == 0 {
-				// The failure a person is looking at: name the app still down.
-				res.notReady = u.notReadyOnRetry(ctx, res)
+			if opts.GrantAnswerChanged {
+				opts.Retry, res.Retried, res.notReady = false, "", nil
+			} else {
+				res.NothingHeld = true
+				if cmpErr == nil && cmp == 0 {
+					// The failure a person is looking at: name the app still down.
+					res.notReady = u.notReadyOnRetry(ctx, res)
+				}
+				return res, nil
 			}
-			return res, nil
 		}
 	}
 
@@ -1589,6 +1624,9 @@ func waitHealthy(ctx context.Context, rel Release, cluster Cluster, moving []str
 
 	since := make(map[string]time.Time, len(moving))
 	waited, err := wait.Until(ctx, g.Budget, g.Poll, func(ctx context.Context) (bool, error) {
+		if err := cluster.ReplaceStuck(ctx); err != nil {
+			return false, err
+		}
 		health, err := cluster.Health(ctx, moving)
 		if err != nil {
 			return false, err

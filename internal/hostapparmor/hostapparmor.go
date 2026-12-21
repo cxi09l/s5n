@@ -12,7 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/swizzin/s5n/internal/atomicfile"
 )
@@ -28,6 +31,7 @@ const (
 	profilesFile          = "sys/kernel/security/apparmor/profiles"
 	restrictedFile        = "proc/sys/kernel/apparmor_restrict_unprivileged_unconfined"
 	appArmorDir           = "etc/apparmor.d"
+	parserFile            = "sbin/apparmor_parser"
 )
 
 // The profile grants everything unconfined grants; only the label changes, so
@@ -69,16 +73,44 @@ func rootOr(root string) string {
 	return root
 }
 
-// Enabled reports whether the machine at root enforces AppArmor, by the test
-// kubelet applies: the securityfs directory exists and the enabled parameter
-// starts with "Y" and carries more than that byte.
+// Enabled reports whether the machine at root enforces AppArmor for kubelet and
+// containerd: securityfs exists, box is not in a container, the parser exists,
+// and the enabled parameter starts with "Y" and more follows
+// (pkg/security/apparmor/validate.go:78 at v1.37.0; pkg/apparmor/apparmor_linux.go:34 at v2.3.8).
 func Enabled(root string) bool {
 	r := rootOr(root)
 	if _, err := os.Stat(filepath.Join(r, securityFS)); err != nil {
 		return false
 	}
-	data, err := os.ReadFile(filepath.Join(r, enabledFile))
+	if os.Getenv("container") != "" {
+		return false
+	}
+	if !parserInstalled(r) {
+		return false
+	}
+	return enabledParameter(r)
+}
+
+// KernelEnabled reports whether the kernel exposes AppArmor enabled, by kubelet's
+// test alone: securityfs exists and the enabled parameter starts with "Y" and more.
+func KernelEnabled(root string) bool {
+	r := rootOr(root)
+	if _, err := os.Stat(filepath.Join(r, securityFS)); err != nil {
+		return false
+	}
+	return enabledParameter(r)
+}
+
+func enabledParameter(root string) bool {
+	data, err := os.ReadFile(filepath.Join(root, enabledFile))
 	return err == nil && len(data) > 1 && data[0] == 'Y'
+}
+
+// parserInstalled reports whether the parser exists at root, the path containerd
+// checks for its own support decision.
+func parserInstalled(root string) bool {
+	_, err := os.Stat(filepath.Join(rootOr(root), parserFile))
+	return err == nil
 }
 
 // Restricted reports whether the kernel refuses unprivileged tasks changes out
@@ -112,6 +144,62 @@ func profileLoaded(root, name string) bool {
 	return false
 }
 
+// RuntimeMissedParser reports whether containerd started before the parser was
+// installed, and so decided AppArmor is unsupported until it restarts. Its default
+// profile in the kernel proves the opposite. booted is the host's boot time. What
+// cannot be read answers false, because it proves nothing.
+func RuntimeMissedParser(root string, booted time.Time) bool {
+	if booted.IsZero() || profileLoaded(root, containerdProfileName) {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(rootOr(root), parserFile))
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	// The change time is when the package landed; the modified time is the build's.
+	installed := time.Unix(st.Ctim.Unix())
+	started, ok := containerdStarted(root, booted)
+	return ok && started.Before(installed)
+}
+
+// containerdStarted is when the oldest running containerd started. Docker's own can
+// be newer than the cluster's, so the oldest is the careful answer.
+func containerdStarted(root string, booted time.Time) (time.Time, bool) {
+	stats, err := filepath.Glob(filepath.Join(rootOr(root), "proc/[0-9]*/stat"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	var oldest time.Time
+	for _, path := range stats {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		// pid (comm) state ppid ...: the start is field 22, in ticks since boot.
+		_, rest, ok := strings.Cut(string(raw), " (containerd) ")
+		fields := strings.Fields(rest)
+		if !ok || len(fields) < 20 {
+			continue
+		}
+		ticks, err := strconv.ParseInt(fields[19], 10, 64)
+		if err != nil {
+			continue
+		}
+		started := booted.Add(time.Duration(ticks) * time.Second / userHZ)
+		if oldest.IsZero() || started.Before(oldest) {
+			oldest = started
+		}
+	}
+	return oldest, !oldest.IsZero()
+}
+
+// userHZ is the tick /proc counts in, fixed by the kernel's ABI on amd64 and arm64.
+const userHZ = 100
+
 // DropInPresent reports whether the k0scontroller systemd drop-in is on disk.
 func DropInPresent(root string) bool {
 	_, err := os.Stat(filepath.Join(rootOr(root), dropInFile))
@@ -125,6 +213,11 @@ func Ensure(ctx context.Context, opts Options) (changed bool, err error) {
 	root := rootOr(opts.Root)
 	state := Probe(root)
 	if !state.Enabled || !state.Restricted {
+		if !parserInstalled(root) || (!state.Enabled && os.Getenv("container") == "") {
+			// Without AppArmor or the parser the drop-in names a profile the
+			// kernel cannot load; retire any bridge an earlier box left.
+			return remove(ctx, opts)
+		}
 		return false, nil
 	}
 	profilePath := filepath.Join(root, profileFile)
@@ -272,9 +365,15 @@ func appArmorMacroExists(root, name string) bool {
 	return err == nil
 }
 
-// Reload reloads the profile text when present.
+// Reload reloads the profile text when present and the parser exists; without
+// the parser it retires any bridge left behind so no drop-in names it.
 func Reload(ctx context.Context, opts Options) error {
-	profilePath := filepath.Join(rootOr(opts.Root), profileFile)
+	root := rootOr(opts.Root)
+	if !parserInstalled(root) {
+		_, err := remove(ctx, opts)
+		return err
+	}
+	profilePath := filepath.Join(root, profileFile)
 	if _, err := os.Stat(profilePath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -287,33 +386,45 @@ func Reload(ctx context.Context, opts Options) error {
 }
 
 // Remove deletes the drop-in and profile file, daemon-reloads and tries a
-// best-effort profile unload.
+// best-effort profile unload when the parser exists.
 func Remove(ctx context.Context, opts Options) error {
+	_, err := remove(ctx, opts)
+	return err
+}
+
+func remove(ctx context.Context, opts Options) (bool, error) {
 	root := rootOr(opts.Root)
+	changed := false
+	var reloadErr error
 	dropInPath := filepath.Join(root, dropInFile)
 	removedDropIn, err := removeFile(dropInPath)
 	if err != nil {
-		return fmt.Errorf("remove %s: %w", dropInPath, err)
+		return false, fmt.Errorf("remove %s: %w", dropInPath, err)
 	}
 	if removedDropIn {
+		changed = true
 		// Removes the drop-in directory only when it is empty.
 		_ = os.Remove(filepath.Dir(dropInPath)) //nolint:forbidigo // the box-owned drop-in directory under /etc, root's
 		if err := runHost(ctx, opts, "systemctl", "daemon-reload"); err != nil {
-			return fmt.Errorf("systemctl daemon-reload: %w", err)
+			reloadErr = fmt.Errorf("systemctl daemon-reload: %w", err)
 		}
 	}
 	profilePath := filepath.Join(root, profileFile)
 	if _, err := os.Stat(profilePath); err == nil {
 		// Unload before deleting: apparmor_parser reads the profile file to find
-		// the name to remove, and a busy profile is best-effort.
-		_ = runHost(ctx, opts, "apparmor_parser", "-R", profilePath)
-		if _, err := removeFile(profilePath); err != nil {
-			return fmt.Errorf("remove %s: %w", profilePath, err)
+		// the name to remove, and a busy profile is best-effort. Without the
+		// parser the file still goes; nothing can reload it at boot anyway.
+		if parserInstalled(root) {
+			_ = runHost(ctx, opts, "apparmor_parser", "-R", profilePath)
 		}
+		if _, err := removeFile(profilePath); err != nil {
+			return changed, errors.Join(reloadErr, fmt.Errorf("remove %s: %w", profilePath, err))
+		}
+		changed = true
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("stat %s: %w", profilePath, err)
+		return changed, errors.Join(reloadErr, fmt.Errorf("stat %s: %w", profilePath, err))
 	}
-	return nil
+	return changed, reloadErr
 }
 
 // writeIfChanged writes path atomically when its bytes differ, creating the
