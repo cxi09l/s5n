@@ -316,6 +316,8 @@ type discovery struct {
 	// homeMoves are the plan's same-filesystem renames out of a swizzin owner's
 	// home into the chosen data root.
 	homeMoves []plan.HomeMove
+	// swizzinInside are stored paths already under the chosen data root.
+	swizzinInside []string
 }
 
 // Result is one read: the plan, the report, and the observation the plan was
@@ -464,6 +466,9 @@ type instance struct {
 	// it, and homeHost the same directory on the host. Both are empty for an app
 	// whose files are all in its config, and for a home not on a host mount.
 	home, homeHost string
+	// storedPaths are host data paths the source's own metadata named outside
+	// its config tree.
+	storedPaths []string
 }
 
 // applyApp fills an instance's neutral fields from the observation.
@@ -476,6 +481,7 @@ func (in *instance) applyApp(app App) {
 	in.image = app.Image
 	in.routes = app.Routes
 	in.home, in.homeHost = app.Home, app.HomeHost
+	in.storedPaths = append([]string(nil), app.StoredPaths...)
 	if len(app.Ports) > 0 {
 		in.ports = append([]int(nil), app.Ports...)
 	}
@@ -556,7 +562,8 @@ func (d *discovery) syncInventory() {
 		app := App{
 			Name: in.name, Catalog: in.app, Source: in.sourceName, Kind: in.kind,
 			Owner: in.owner, Image: in.image, Config: in.config, Paths: in.paths,
-			Home: in.home, HomeHost: in.homeHost, Ports: append([]int(nil), in.ports...),
+			Home: in.home, HomeHost: in.homeHost, StoredPaths: append([]string(nil), in.storedPaths...),
+			Ports:  append([]int(nil), in.ports...),
 			Routes: in.routes, kube: in.kube,
 		}
 		if app.Source == "" {

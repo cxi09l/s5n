@@ -180,3 +180,73 @@ func TestHomeMovePathRuleGenerationShapes(t *testing.T) {
 		t.Fatalf("Rewrite = %q, %v; want /data/media/media/x.mkv", got, ok)
 	}
 }
+
+func TestHomeMoveRulesRenameMediaFoldersOnlyUnderMedia(t *testing.T) {
+	const base = `version: 3
+data:
+  - root: /srv/s5n/alice/data
+    downloads: downloads
+    media: media
+    folders:
+      - {from: TV, to: tv}
+homeMoves:
+  - {from: /home/alice/torrents, to: /srv/s5n/alice/data/downloads/torrents}
+  - {from: /home/alice/Media, to: /srv/s5n/alice/data/media}
+apps:
+  q:
+    kind: swizzin
+    source: q
+    config: /home/alice/.config/q
+    category: tv
+    paths:
+      - {from: /home/alice/torrents, to: /data/downloads/torrents}
+      - {from: /home/alice/torrents/TV, to: /data/downloads/torrents/TV}
+      - {from: /home/alice/Media, to: /data/media}
+      - {from: /home/alice/Media/TV, to: /data/media/tv}
+`
+	if _, err := Parse([]byte(base)); err != nil {
+		t.Errorf("valid downloads child rule TV->TV refused: %v", err)
+	}
+	renamed := strings.Replace(base, "to: /data/downloads/torrents/TV", "to: /data/downloads/torrents/tv", 1)
+	if _, err := Parse([]byte(renamed)); err == nil {
+		t.Error("downloads child rule TV->tv accepted, applying a media category rename under downloads")
+	}
+}
+
+func TestHomeMoveTargetEqualToAnotherSourceIsRefused(t *testing.T) {
+	const src = `version: 3
+data:
+  - root: /home/alice/data
+homeMoves:
+  - {from: /home/alice/a, to: /home/alice/data/x}
+  - {from: /home/alice/data/x, to: /home/alice/data/y}
+apps:
+  q:
+    kind: swizzin
+    source: q
+    config: /home/alice/.config/q
+    paths:
+      - {from: /home/alice/a, to: /data/x}
+      - {from: /home/alice/data/x, to: /data/y}
+`
+	if _, err := Parse([]byte(src)); err == nil {
+		t.Fatal("a move target equal to another move's source was accepted")
+	}
+}
+
+func TestHomeMoveRuleFromChosenSeedboxRootNeedsNoMove(t *testing.T) {
+	const src = `version: 3
+data:
+  - root: /home/s5n/alice/data
+apps:
+  q:
+    kind: swizzin
+    source: q
+    config: /home/alice/.config/q
+    paths:
+      - {from: /home/s5n/alice/data/downloads/already, to: /data/downloads/already}
+`
+	if _, err := Parse([]byte(src)); err != nil {
+		t.Fatalf("rule under the chosen /home/s5n tree refused: %v", err)
+	}
+}

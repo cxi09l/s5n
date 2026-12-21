@@ -123,7 +123,7 @@ func checkHomeMoveOverlaps(moves []HomeMove) []string {
 			if isAncestor(a.To, b.To) {
 				problems = append(problems, fmt.Sprintf("homeMoves[%d]: to %q contains homeMoves[%d]'s to %q", i, a.To, j, b.To))
 			}
-			if isAncestor(a.From, b.To) || isAncestor(a.To, b.From) {
+			if a.To == b.From || a.From == b.To || isAncestor(a.From, b.To) || isAncestor(a.To, b.From) {
 				problems = append(problems, fmt.Sprintf("homeMoves[%d]: %q and %q overlaps homeMoves[%d] (%q and %q)", i, a.From, a.To, j, b.From, b.To))
 			}
 		}
@@ -189,14 +189,27 @@ func (p *Plan) checkHomeMoveRules(users []homeguard.User, root string) []string 
 
 // expectedRuleTarget maps a rule starting at or under a moved tree to the
 // container path the data contract gives it, applying category folder renames
-// inside the media tree.
+// only inside the media tree.
 func expectedRuleTarget(target, root, rest string, data *Data) string {
 	base := "/data" + strings.TrimPrefix(target, root)
 	rel := strings.TrimPrefix(rest, "/")
+	full := target
+	if rel != "" {
+		full = path.Join(target, rel)
+	}
+	if data != nil && data.Media != "" {
+		mediaTarget := path.Join(root, data.Media)
+		if mediaRel, ok := trimDir(full, mediaTarget); ok {
+			mediaRel = strings.TrimPrefix(mediaRel, "/")
+			if mediaRel != "" {
+				return path.Join("/data", data.Media) + folderRenamedRest(mediaRel, data)
+			}
+		}
+	}
 	if rel == "" {
 		return base
 	}
-	return base + folderRenamedRest(rel, data)
+	return base + "/" + rel
 }
 
 // folderRenamedRest applies the plan's media folder renames to a path relative
@@ -241,7 +254,7 @@ func underPasswdHome(p string, users []homeguard.User) bool {
 		return false
 	}
 	head, tail, ok := strings.Cut(rest, "/")
-	return ok && head != "" && tail != ""
+	return ok && head != "" && head != "s5n" && tail != ""
 }
 
 // ruleEntersHome reports whether a path rule's target is a login home or inside one.

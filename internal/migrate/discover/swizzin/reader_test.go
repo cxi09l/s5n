@@ -513,7 +513,7 @@ func TestRefusalMatrix(t *testing.T) {
 			[]string{"sonarr", "/home/alice/.config/Sonarr"},
 		},
 		{
-			"ambiguous single owner",
+			"several owner candidates use the multi-user line",
 			func(f *fixture) {
 				f.lock("sonarr")
 				f.owner("sonarr", "alice")
@@ -523,7 +523,7 @@ func TestRefusalMatrix(t *testing.T) {
 				data, _ := os.ReadFile(f.path("/etc/passwd"))
 				f.write("/etc/passwd", string(data)+"bob:x:1002:1002:Bob:/home/bob:/bin/bash\n")
 			},
-			[]string{"sonarr", "has ambiguous owners", "alice", "carol", "bob"},
+			[]string{"this box has 3 swizzin users", "(users: alice, bob, carol)"},
 		},
 		{
 			"per-user unit names a user not in passwd",
@@ -559,18 +559,19 @@ func TestRefusalMatrix(t *testing.T) {
 			[]string{"seerr", "swizzin does not ship"},
 		},
 		{
-			"cross-owner stored path",
+			"stored path under another login home is multi-user",
 			func(f *fixture) {
 				f.lock("qbittorrent")
-				f.write("/home/alice/.config/qBittorrent/qBittorrent.conf", "[Preferences]\nWebUI\\Port=8081\nDownloads\\SavePath=/home/bob/torrents/qbittorrent\n")
+				f.write("/home/alice/.config/qBittorrent/qBittorrent.conf", "[Preferences]\nWebUI\\Port=8081\nDownloads\\SavePath=/home/carol/torrents/qbittorrent\n")
 			},
-			[]string{"cross-owner", "/home/bob/torrents/qbittorrent"},
+			[]string{"this box has 2 swizzin users", "(users: alice, carol)"},
 		},
 		{
 			"home move target exists",
 			func(f *fixture) {
 				f.lock("qbittorrent")
 				f.write("/home/alice/.config/qBittorrent/qBittorrent.conf", "[Preferences]\nWebUI\\Port=8081\nDownloads\\SavePath=/home/alice/torrents/qbittorrent\n")
+				f.mkdir("/home/alice/torrents/qbittorrent")
 				f.mkdir("/home/s5n/alice/data/downloads")
 			},
 			[]string{"home move target", "already exists", "/home/s5n/alice/data/downloads"},
@@ -580,6 +581,7 @@ func TestRefusalMatrix(t *testing.T) {
 			func(f *fixture) {
 				f.lock("qbittorrent")
 				f.write("/home/alice/.config/qBittorrent/qBittorrent.conf", "[Preferences]\nWebUI\\Port=8081\nDownloads\\SavePath=/home/alice/torrents/qbittorrent\n")
+				f.mkdir("/home/alice/torrents/qbittorrent")
 			},
 			[]string{"different filesystems", "/home/alice/torrents"},
 		},

@@ -12,6 +12,7 @@ import (
 	"path"
 	"sort"
 
+	"github.com/swizzin/s5n/internal/homeguard"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 )
 
@@ -61,6 +62,9 @@ type SeedLayout struct {
 	DataRoot, ConfigRoot string
 	// Reason is the chooser's one-line reason for the chosen filesystem.
 	Reason string
+	// Users are the passwd accounts the source read, so discovery can tell a
+	// login home from an ordinary directory when it checks stored paths.
+	Users []homeguard.User
 }
 
 // HostFacts is what the source says about the host it ran on.
@@ -94,6 +98,9 @@ type App struct {
 	Paths []PathMap
 	// Home and HomeHost are the app-visible and host home directories.
 	Home, HomeHost string
+	// StoredPaths are host data paths the source's own metadata named outside
+	// the app's config tree, such as a swizdb library path.
+	StoredPaths []string
 	// Ports are the ports the app listened on.
 	Ports []int
 	// Routes are the source's address rules for the app.

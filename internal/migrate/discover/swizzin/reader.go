@@ -77,7 +77,11 @@ func NewWith(opts Options) *Reader {
 	if root == "" {
 		root = "/"
 	}
-	return &Reader{root: filepath.Clean(root), opts: opts}
+	root = filepath.Clean(root)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	return &Reader{root: root, opts: opts}
 }
 
 // Kind is the platform name a plan records.
@@ -113,20 +117,86 @@ func forbid(logical string) error {
 	if logical == "/root" || strings.HasPrefix(logical, "/root/") {
 		return errors.New("swizzin credential files under /root are never read")
 	}
-	if logical == "/etc/htpasswd" || strings.HasPrefix(logical, "/etc/htpasswd.") || strings.HasPrefix(logical, "/etc/htpasswd/") {
+	if strings.HasPrefix(logical, "/etc/htpasswd") {
 		return errors.New("swizzin htpasswd files are never read")
 	}
 	return nil
 }
 
+// logicalOf maps a resolved path under the root seam back to its logical host
+// path, refusing anything outside the root.
+func (r *Reader) logicalOf(resolved string) (string, error) {
+	if r.root == "/" {
+		return path.Clean("/" + strings.TrimPrefix(filepath.ToSlash(resolved), "/")), nil
+	}
+	rel, err := filepath.Rel(r.root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s resolves outside the source root %s", resolved, r.root)
+	}
+	return path.Clean("/" + filepath.ToSlash(rel)), nil
+}
+
+// resolve checks a logical path against the root seam and credential guard,
+// following links through the deepest existing ancestor and returning the
+// confined relative path under r.root.
+func (r *Reader) resolve(logical string) (string, error) {
+	logical = path.Clean("/" + strings.TrimPrefix(logical, "/"))
+	if err := forbid(logical); err != nil {
+		return "", err
+	}
+	full := r.full(logical)
+	cur := full
+	var tail []string
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			resolvedLogical, lerr := r.logicalOf(resolved)
+			if lerr != nil {
+				return "", lerr
+			}
+			if ferr := forbid(resolvedLogical); ferr != nil {
+				return "", ferr
+			}
+			r.record(resolvedLogical)
+			return strings.TrimPrefix(resolvedLogical, "/"), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+// openRoot opens the source host root for confined reads.
+func (r *Reader) openRoot() (*os.Root, error) {
+	return os.OpenRoot(r.root)
+}
+
 // readFile reads a whitelisted logical file; ok is false when it does not exist.
 func (r *Reader) readFile(logical string) ([]byte, bool, error) {
 	logical = path.Clean(logical)
-	r.record(logical)
 	if err := forbid(logical); err != nil {
 		return nil, false, err
 	}
-	data, err := os.ReadFile(r.full(logical))
+	r.record(logical)
+	rel, err := r.resolve(logical)
+	if err != nil {
+		return nil, false, err
+	}
+	root, err := r.openRoot()
+	if err != nil {
+		return nil, false, err
+	}
+	defer root.Close()
+	data, err := root.ReadFile(rel)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return nil, false, nil
@@ -139,15 +209,29 @@ func (r *Reader) readFile(logical string) ([]byte, bool, error) {
 // readDir lists a whitelisted logical directory; ok is false when it is absent.
 func (r *Reader) readDir(logical string) ([]os.DirEntry, bool, error) {
 	logical = path.Clean(logical)
-	r.record(logical)
 	if err := forbid(logical); err != nil {
 		return nil, false, err
 	}
-	entries, err := os.ReadDir(r.full(logical))
+	r.record(logical)
+	rel, err := r.resolve(logical)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, err
+	}
+	root, err := r.openRoot()
+	if err != nil {
+		return nil, false, err
+	}
+	defer root.Close()
+	f, err := root.Open(rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return nil, false, nil
 		}
+		return nil, false, err
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
+	if err != nil {
 		return nil, false, err
 	}
 	return entries, true, nil
@@ -156,15 +240,24 @@ func (r *Reader) readDir(logical string) ([]os.DirEntry, bool, error) {
 // exists reports whether a logical path exists without opening it for reading.
 func (r *Reader) exists(logical string) (bool, error) {
 	logical = path.Clean(logical)
-	r.record(logical)
 	if err := forbid(logical); err != nil {
 		return false, err
 	}
-	_, err := os.Lstat(r.full(logical))
+	r.record(logical)
+	rel, err := r.resolve(logical)
+	if err != nil {
+		return false, err
+	}
+	root, err := r.openRoot()
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	_, err = root.Lstat(rel)
 	if err == nil {
 		return true, nil
 	}
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return false, nil
 	}
 	return false, err
@@ -173,13 +266,22 @@ func (r *Reader) exists(logical string) (bool, error) {
 // isDir reports whether a logical path is a directory.
 func (r *Reader) isDir(logical string) (bool, error) {
 	logical = path.Clean(logical)
-	r.record(logical)
 	if err := forbid(logical); err != nil {
 		return false, err
 	}
-	info, err := os.Stat(r.full(logical))
+	r.record(logical)
+	rel, err := r.resolve(logical)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	root, err := r.openRoot()
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	info, err := root.Stat(rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return false, nil
 		}
 		return false, err
@@ -190,11 +292,20 @@ func (r *Reader) isDir(logical string) (bool, error) {
 // lstat returns an entry's info without following a link.
 func (r *Reader) lstat(logical string) (fs.FileInfo, error) {
 	logical = path.Clean(logical)
-	r.record(logical)
 	if err := forbid(logical); err != nil {
 		return nil, err
 	}
-	return os.Lstat(r.full(logical))
+	r.record(logical)
+	rel, err := r.resolve(logical)
+	if err != nil {
+		return nil, err
+	}
+	root, err := r.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Lstat(rel)
 }
 
 // Detect reports whether the host root has swizzin evidence: at least one lock
@@ -215,16 +326,14 @@ func Detect(root string) bool {
 
 // ReadPasswd parses the fixture or host passwd file through the shared reader.
 func (r *Reader) ReadPasswd() ([]homeguard.User, error) {
-	logical := "/etc/passwd"
-	r.record(logical)
-	if err := forbid(logical); err != nil {
-		return nil, err
-	}
-	users, err := homeguard.ReadPasswd(r.full(logical))
+	data, ok, err := r.readFile("/etc/passwd")
 	if err != nil {
-		return nil, fmt.Errorf("read %s under %s: %w", logical, r.root, err)
+		return nil, fmt.Errorf("read /etc/passwd under %s: %w", r.root, err)
 	}
-	return users, nil
+	if !ok {
+		return nil, fmt.Errorf("read /etc/passwd under %s: no such file", r.root)
+	}
+	return homeguard.ParsePasswd(data), nil
 }
 
 // Observe reads the swizzin host once.
@@ -308,8 +417,8 @@ func (r *Reader) readLocks() (installed, locks []string, err error) {
 			continue
 		}
 		lock := strings.TrimSuffix(strings.TrimPrefix(name, "."), ".lock")
-		if lock == "" || lock == "nginx" || lock == "rutorrent" || lock == "delugeweb" {
-			if lock == "nginx" || lock == "rutorrent" || lock == "delugeweb" {
+		if lock == "" || lock == "nginx" || lock == rutorrentLock || lock == "delugeweb" {
+			if lock == "nginx" || lock == rutorrentLock || lock == "delugeweb" {
 				locks = append(locks, name)
 			}
 			continue
@@ -586,13 +695,36 @@ type parsedNginx struct {
 	port     int
 }
 
-// parseNginx reads the location prefix and proxy/upstream port from one config.
+// nginxBlock is one location block as far as route selection needs it.
+type nginxBlock struct {
+	path     string
+	port     int
+	proxy    bool
+	redirect bool
+	static   bool
+}
+
+// parseNginx reads the location that serves the app and its proxy/upstream port
+// from one config. Swizzin's configs put redirects and API aliases before the
+// proxied app block, so the first location is not the app's route.
 //
-//nolint:gocognit // one line walk over nginx directives: upstreams, proxy_pass and location.
+//nolint:gocognit // one line walk over nginx blocks: upstreams, locations and directives.
 func parseNginx(body string) parsedNginx {
-	var out parsedNginx
 	upstreams := map[string]int{}
-	currentUpstream := ""
+	type frame struct {
+		upstream string
+		block    *nginxBlock
+	}
+	var stack []frame
+	var blocks []*nginxBlock
+	current := func() *nginxBlock {
+		for i := len(stack) - 1; i >= 0; i-- {
+			if stack[i].block != nil {
+				return stack[i].block
+			}
+		}
+		return nil
+	}
 	for _, raw := range strings.Split(body, "\n") {
 		line := strings.TrimSpace(raw)
 		if i := strings.IndexByte(line, '#'); i >= 0 {
@@ -601,42 +733,77 @@ func parseNginx(body string) parsedNginx {
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "upstream ") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				currentUpstream = strings.TrimSpace(strings.TrimSuffix(fields[1], "{"))
+		if strings.HasPrefix(line, "location ") && strings.Contains(line, "{") {
+			loc := nginxLocation(line)
+			if loc != "" {
+				b := &nginxBlock{path: loc}
+				blocks = append(blocks, b)
+				stack = append(stack, frame{block: b})
+			} else {
+				stack = append(stack, frame{})
 			}
+			continue
+		}
+		if strings.HasPrefix(line, "upstream ") && strings.Contains(line, "{") {
+			fields := strings.Fields(line)
+			name := ""
+			if len(fields) >= 2 {
+				name = strings.TrimSpace(strings.TrimSuffix(fields[1], "{"))
+			}
+			stack = append(stack, frame{upstream: name})
 			continue
 		}
 		if strings.HasPrefix(line, "}") {
-			currentUpstream = ""
-			continue
-		}
-		if strings.HasPrefix(line, "server ") && currentUpstream != "" {
-			if port := hostPort(fieldAfter(line, "server")); port > 0 {
-				upstreams[currentUpstream] = port
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "proxy_pass ") {
+		if strings.HasSuffix(line, "{") {
+			stack = append(stack, frame{})
+			continue
+		}
+		if len(stack) > 0 && stack[len(stack)-1].upstream != "" {
+			if strings.HasPrefix(line, "server ") {
+				if port := hostPort(fieldAfter(line, "server")); port > 0 {
+					upstreams[stack[len(stack)-1].upstream] = port
+				}
+			}
+			continue
+		}
+		b := current()
+		if b == nil {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "proxy_pass "):
+			b.proxy = true
 			target := strings.TrimSuffix(fieldAfter(line, "proxy_pass"), ";")
 			target = strings.TrimPrefix(target, "http://")
 			target = strings.TrimPrefix(target, "https://")
 			target = strings.SplitN(target, "/", 2)[0]
 			if port := hostPort(target); port > 0 {
-				if out.port == 0 {
-					out.port = port
-				}
-			} else if p := upstreams[target]; p > 0 && out.port == 0 {
-				out.port = p
+				b.port = port
+			} else if p := upstreams[target]; p > 0 {
+				b.port = p
 			}
-			continue
+		case strings.HasPrefix(line, "return "):
+			b.redirect = true
+		case strings.HasPrefix(line, "alias "), strings.HasPrefix(line, "try_files "):
+			b.static = true
 		}
-		if strings.HasPrefix(line, "location ") {
-			if out.location == "" {
-				if loc := nginxLocation(line); loc != "" {
-					out.location = loc
-				}
+	}
+	out := parsedNginx{}
+	chosen := chooseNginxLocation(blocks)
+	if chosen != nil {
+		out.location = normalizeBase(chosen.path)
+		out.port = chosen.port
+	}
+	if out.port == 0 {
+		for _, b := range blocks {
+			if b.port > 0 {
+				out.port = b.port
+				break
 			}
 		}
 	}
@@ -648,6 +815,48 @@ func parseNginx(body string) parsedNginx {
 	return out
 }
 
+// chooseNginxLocation picks the app's own route: a proxied non-API location,
+// then a static non-API location, then a plain non-API location, skipping
+// redirects and API-only blocks where possible.
+func chooseNginxLocation(blocks []*nginxBlock) *nginxBlock {
+	type pick func(*nginxBlock) bool
+	isAPI := func(p string) bool {
+		p = strings.TrimSuffix(path.Clean("/"+strings.TrimPrefix(p, "/")), "/")
+		return p == "/api" || strings.HasSuffix(p, "/api") || strings.Contains(p, "/api/")
+	}
+	choose := func(pick pick) *nginxBlock {
+		var best *nginxBlock
+		for _, b := range blocks {
+			if b.path == "" || b.redirect || isAPI(b.path) || !pick(b) {
+				continue
+			}
+			if best == nil || len(b.path) < len(best.path) || (len(b.path) == len(best.path) && b.path < best.path) {
+				best = b
+			}
+		}
+		return best
+	}
+	if b := choose(func(b *nginxBlock) bool { return b.proxy }); b != nil {
+		return b
+	}
+	if b := choose(func(b *nginxBlock) bool { return b.static }); b != nil {
+		return b
+	}
+	if b := choose(func(*nginxBlock) bool { return true }); b != nil {
+		return b
+	}
+	// Last resort: any proxied block, even one whose path carries /api.
+	for _, b := range blocks {
+		if b.proxy {
+			return b
+		}
+	}
+	if len(blocks) > 0 {
+		return blocks[0]
+	}
+	return nil
+}
+
 func fieldAfter(line, directive string) string {
 	rest := strings.TrimSpace(strings.TrimPrefix(line, directive))
 	return strings.TrimSpace(rest)
@@ -657,6 +866,9 @@ func fieldAfter(line, directive string) string {
 func hostPort(addr string) int {
 	addr = strings.TrimSpace(strings.TrimSuffix(addr, ";"))
 	addr = strings.Trim(addr, `"'`)
+	if fields := strings.Fields(addr); len(fields) > 0 {
+		addr = fields[0]
+	}
 	i := strings.LastIndexByte(addr, ':')
 	if i < 0 {
 		return 0

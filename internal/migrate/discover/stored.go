@@ -29,6 +29,8 @@ const (
 	keySessionDefaultPath = `Session\DefaultSavePath`
 	appPlex               = "plex"
 	appSyncthing          = "syncthing"
+	appJackett            = "jackett"
+	appCalibreWeb         = "calibre-web"
 	bitTorrentSection     = "BitTorrent"
 	keySavePathJSON       = "save_path"
 	keyDownloadPathJSON   = "download_path"
@@ -59,9 +61,18 @@ func (d *discovery) storedPaths(ctx context.Context, placed []placed) ([]storedP
 		if err != nil {
 			return nil, err
 		}
+		paths = append(append([]string(nil), in.storedPaths...), paths...)
 		for _, stored := range paths {
 			stored = strings.TrimSpace(stored)
-			if stored == "" || !path.IsAbs(stored) {
+			if stored == "" {
+				continue
+			}
+			if expanded, ok := plan.ExpandHome(in.home, stored); ok {
+				stored = expanded
+			} else {
+				continue
+			}
+			if !path.IsAbs(stored) {
 				continue
 			}
 			stored = path.Clean(stored)
@@ -114,8 +125,77 @@ func (d *discovery) appStoredPaths(ctx context.Context, in *instance) ([]string,
 		if in.musicFolder != "" {
 			return []string{in.musicFolder}, nil
 		}
+	case appJackett:
+		return d.jackettStoredPaths(in)
+	case appCalibreWeb:
+		return d.calibreWebStoredPaths(ctx, in)
 	}
 	return nil, nil
+}
+
+// jackettStoredPaths reads BlackholeDir from Jackett's ServerConfig.json, the
+// one directory the operator stored outside the config tree.
+func (d *discovery) jackettStoredPaths(in *instance) ([]string, error) {
+	raw, ok, err := d.configFile(in, "Jackett/ServerConfig.json")
+	if err != nil || !ok {
+		return nil, err
+	}
+	var cfg struct {
+		BlackholeDir string `json:"BlackholeDir"`
+	}
+	if json.Unmarshal(raw, &cfg) != nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(cfg.BlackholeDir) == "" {
+		return nil, nil
+	}
+	return []string{strings.TrimSpace(cfg.BlackholeDir)}, nil
+}
+
+// calibreWebStoredPaths reads the library columns Calibre-Web stores in its
+// app.db settings row.
+func (d *discovery) calibreWebStoredPaths(ctx context.Context, in *instance) ([]string, error) {
+	return d.sqliteStoredPaths(ctx, in, "app.db", func(ctx context.Context, db *sql.DB) ([]string, error) {
+		cols, err := sqlitedb.Columns(ctx, db, "settings")
+		if err != nil {
+			return nil, err
+		}
+		var wanted []string
+		for _, c := range []string{"config_calibre_dir", "config_calibre_split_dir"} {
+			if cols[c] {
+				wanted = append(wanted, c)
+			}
+		}
+		if len(wanted) == 0 {
+			return nil, nil
+		}
+		rows, err := db.QueryContext(ctx, "SELECT "+strings.Join(wanted, ", ")+" FROM settings LIMIT 1")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			return nil, rows.Err()
+		}
+		values := make([]sql.NullString, len(wanted))
+		dest := make([]any, len(wanted))
+		for i := range values {
+			dest[i] = &values[i]
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, v := range values {
+			if v.Valid && strings.TrimSpace(v.String) != "" {
+				out = append(out, strings.TrimSpace(v.String))
+			}
+		}
+		return out, nil
+	})
 }
 
 // configFile reads one file of an app's config through its handle.

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/swizzin/s5n/internal/homeguard"
 	"github.com/swizzin/s5n/internal/migrate/plan"
@@ -48,13 +49,16 @@ func (d *discovery) findSwizzinData(ctx context.Context) ([]plan.Data, error) {
 
 	tops := map[string]*swizzinTop{}
 	var outside []storedPath
+	d.swizzinInside = nil
 	for _, sp := range stored {
-		if err := swizzinCrossOwner(sp, layout); err != nil {
+		host := path.Clean(sp.host)
+		if err := swizzinOwnerCheck(sp, host, layout); err != nil {
 			return nil, err
 		}
-		host := path.Clean(sp.host)
 		if _, ok := trimDir(host, dataRoot); ok {
-			// Already under the chosen data root: no move or extra root needed.
+			// Already under the chosen data root: no move or extra root needed,
+			// but a rule still maps its stored path into the contract.
+			d.swizzinInside = append(d.swizzinInside, host)
 			continue
 		}
 		top, ok := topUnderHome(host, home)
@@ -122,7 +126,7 @@ func (d *discovery) findSwizzinData(ctx context.Context) ([]plan.Data, error) {
 	// Failsafes for each home move: same filesystem as the chosen data root,
 	// target absent, source checked against the home guard's rule.
 	for _, m := range moves {
-		if err := d.checkSwizzinMove(m, dataRoot); err != nil {
+		if err := d.checkSwizzinMove(m, dataRoot, layout); err != nil {
 			return nil, err
 		}
 	}
@@ -135,7 +139,7 @@ func (d *discovery) findSwizzinData(ctx context.Context) ([]plan.Data, error) {
 
 	// Outside-home stored paths stay where they are and become extra roots.
 	if len(outside) > 0 {
-		extra, err := d.swizzinExtraRoots(outside, dataRoot)
+		extra, err := d.swizzinExtraRoots(outside, dataRoot, layout)
 		if err != nil {
 			return nil, err
 		}
@@ -146,6 +150,50 @@ func (d *discovery) findSwizzinData(ctx context.Context) ([]plan.Data, error) {
 	}
 	d.homeMoves = moves
 	return entries, nil
+}
+
+// swizzinOwnerCheck refuses a stored path under another login user's home (the
+// box is multi-user) or under a non-login account's home (cross-owner).
+func swizzinOwnerCheck(sp storedPath, host string, layout *SeedLayout) error {
+	host = path.Clean(host)
+	users := layout.Users
+	owners := map[string]bool{layout.User: true}
+	var crossUser, crossHome string
+	for _, u := range users {
+		name := strings.TrimSpace(u.Name)
+		if name == "" || name == layout.User {
+			continue
+		}
+		home := strings.TrimSpace(u.Home)
+		if home == "" || !path.IsAbs(home) {
+			continue
+		}
+		home = path.Clean(home)
+		if host != home && !strings.HasPrefix(host, home+"/") {
+			continue
+		}
+		if u.IsLogin() {
+			owners[name] = true
+			continue
+		}
+		if crossUser == "" || name < crossUser {
+			crossUser, crossHome = name, home
+		}
+	}
+	if len(owners) > 1 {
+		names := make([]string, 0, len(owners))
+		for name := range owners {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		return fmt.Errorf("this box has %d swizzin users: box migrates a single-user box today; multi-user migration comes with `box adduser` (users: %s)",
+			len(names), strings.Join(names, ", "))
+	}
+	if crossUser != "" {
+		return fmt.Errorf("%s stored %s under %s's home %s, not the single swizzin owner %s's: cross-owner paths are not migrated, so move it under %s or run discover on a single-user box",
+			sp.app, sp.host, crossUser, crossHome, layout.User, layout.Home)
+	}
+	return nil
 }
 
 // catalogOf is the catalog app behind a box instance name.
@@ -167,21 +215,6 @@ func isDownloadClientApp(app string) bool {
 		}
 	}
 	return false
-}
-
-// swizzinCrossOwner refuses a stored path under another login user's home.
-func swizzinCrossOwner(sp storedPath, layout *SeedLayout) error {
-	host := path.Clean(sp.host)
-	rest, ok := strings.CutPrefix(host, "/home/")
-	if !ok {
-		return nil
-	}
-	user, _, ok := strings.Cut(rest, "/")
-	if !ok || user == "" || user == layout.User || user == "s5n" {
-		return nil
-	}
-	return fmt.Errorf("%s stored %s under %s's home, not the single swizzin owner %s's: cross-owner paths are not migrated, so move it under %s or run discover on a single-user box",
-		sp.app, sp.host, user, layout.User, layout.Home)
 }
 
 // topUnderHome is the first directory of p below home, or false when p is the
@@ -229,10 +262,26 @@ func swizzinLabel(top string, taken map[string]bool) string {
 }
 
 // checkSwizzinMove refuses a home move across filesystems, onto an existing
-// target, or into an unsafe target.
-func (d *discovery) checkSwizzinMove(m plan.HomeMove, dataRoot string) error {
-	if problem := homeguard.Problem(m.To); problem != "" {
+// target, from a symlink or non-directory, or into an unsafe target.
+func (d *discovery) checkSwizzinMove(m plan.HomeMove, dataRoot string, layout *SeedLayout) error {
+	root := d.inv.Host.Root
+	if problem := swizzinHomeProblem(m.To, layout.Users, root); problem != "" {
 		return fmt.Errorf("home move target %s %s", m.To, problem)
+	}
+	info, err := d.swizzinLstat(m.From)
+	switch {
+	case err == nil:
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("home move source %s is a symlink: a home move renames a real directory, never a link that leads out of the home", m.From)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("home move source %s is not a directory: a home move renames one directory tree", m.From)
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		// A stored path the app would create (a watch folder or category) may
+		// not exist yet; apply's preflight refuses a missing move source.
+	default:
+		return fmt.Errorf("check home move source %s: %w", m.From, err)
 	}
 	fromDev, err := d.device(m.From)
 	if err != nil {
@@ -253,24 +302,93 @@ func (d *discovery) checkSwizzinMove(m plan.HomeMove, dataRoot string) error {
 	return nil
 }
 
+// swizzinHomeProblem is the shared home guard's refusal for a logical path
+// under the source root: passwd homes, marker directories and markers held in
+// the directory itself, all read through the root seam rather than the host.
+func swizzinHomeProblem(logical string, users []homeguard.User, root string) string {
+	logical = path.Clean("/" + strings.TrimPrefix(logical, "/"))
+	if logical == "/" {
+		return "is the filesystem root"
+	}
+	var parts []string
+	for _, marker := range []string{".ssh", ".kube", ".config/box"} {
+		ms := "/" + marker
+		if logical == ms || strings.HasPrefix(logical, ms+"/") || strings.Contains(logical, ms+"/") {
+			parts = append(parts, "is the "+marker+" directory")
+		}
+	}
+	var same, above []string
+	for _, u := range users {
+		home := strings.TrimSpace(u.Home)
+		if home == "" || !path.IsAbs(home) {
+			continue
+		}
+		home = path.Clean(home)
+		switch {
+		case home == logical:
+			same = append(same, u.Name)
+		case strings.HasPrefix(home, logical+"/"):
+			above = append(above, fmt.Sprintf("%s (%s)", u.Name, home))
+		}
+	}
+	if len(same) > 0 {
+		sort.Strings(same)
+		parts = append(parts, "is the login home of "+strings.Join(same, ", "))
+	}
+	if len(above) > 0 {
+		sort.Strings(above)
+		parts = append(parts, "contains the login homes of "+strings.Join(above, ", "))
+	}
+	var held []string
+	for _, marker := range []string{".ssh", ".kube", ".config/box"} {
+		_, err := swizzinLstatAt(root, path.Join(logical, marker))
+		switch {
+		case err == nil:
+			held = append(held, marker)
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		default:
+			return fmt.Sprintf("cannot be checked for %s: %v", marker, err)
+		}
+	}
+	if len(held) > 0 {
+		sort.Strings(held)
+		parts = append(parts, "holds "+strings.Join(held, ", "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, " and ")
+}
+
 // swizzinLstat stats a logical source path under the source host root.
 func (d *discovery) swizzinLstat(logical string) (fs.FileInfo, error) {
-	root := d.inv.Host.Root
+	return swizzinLstatAt(d.inv.Host.Root, logical)
+}
+
+// swizzinLstatAt stats a logical path under root through an os.Root handle, so
+// a link cannot escape the fixture or host root.
+func swizzinLstatAt(root, logical string) (fs.FileInfo, error) {
 	if root == "" {
 		root = "/"
+	}
+	root = filepath.Clean(root)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
 	}
 	logical = path.Clean(logical)
 	if !path.IsAbs(logical) {
 		return nil, fmt.Errorf("%q is not an absolute host path", logical)
 	}
-	full := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(logical, "/")))
-	if root != "/" {
-		rel, err := filepath.Rel(root, full)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			return nil, fmt.Errorf("%s resolves outside the source root %s", logical, root)
-		}
+	rel := strings.TrimPrefix(logical, "/")
+	if rel == "" {
+		rel = "."
 	}
-	return os.Lstat(full)
+	handle, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	return handle.Lstat(filepath.FromSlash(rel))
 }
 
 // movedPlaces maps each library root folder through its home move, so the
@@ -292,7 +410,7 @@ func movedPlaces(list []placed, moves []plan.HomeMove) []placed {
 
 // swizzinExtraRoots groups outside-home stored paths by filesystem and returns
 // one extra plan.Data per common directory.
-func (d *discovery) swizzinExtraRoots(outside []storedPath, dataRoot string) ([]plan.Data, error) {
+func (d *discovery) swizzinExtraRoots(outside []storedPath, dataRoot string, layout *SeedLayout) ([]plan.Data, error) {
 	byDev := map[uint64][]storedPath{}
 	for _, sp := range outside {
 		host := path.Clean(sp.host)
@@ -305,46 +423,75 @@ func (d *discovery) swizzinExtraRoots(outside []storedPath, dataRoot string) ([]
 		}
 		byDev[dev] = append(byDev[dev], sp)
 	}
+	devs := make([]uint64, 0, len(byDev))
+	for dev := range byDev {
+		devs = append(devs, dev)
+	}
+	sort.Slice(devs, func(i, j int) bool { return devs[i] < devs[j] })
 	taken := map[string]bool{}
 	seenRoot := map[string]bool{}
 	var entries []plan.Data
-	var roots []string
-	for _, list := range byDev {
+	root := d.inv.Host.Root
+	for _, dev := range devs {
+		list := byDev[dev]
 		paths := make([]string, len(list))
 		apps := map[string]bool{}
 		for i, s := range list {
 			paths[i] = path.Clean(s.host)
 			apps[s.app] = true
 		}
-		root := commonDir(paths)
+		rootDir := commonDir(paths)
 		if d.opt.RootDir != nil {
-			root = d.opt.RootDir(root)
+			rootDir = d.opt.RootDir(rootDir)
 		} else {
-			root = existingDirRoot(root)
+			rootDir = existingDirRoot(rootDir)
 		}
-		if seenRoot[root] {
+		if seenRoot[rootDir] {
 			continue
 		}
-		seenRoot[root] = true
-		if problem := plan.RootProblem(root); problem != "" {
+		seenRoot[rootDir] = true
+		if problem := plan.RootProblem(rootDir); problem != "" {
 			return nil, fmt.Errorf("data root: %s", problem)
 		}
-		if problem := homeguard.Problem(root); problem != "" {
-			return nil, fmt.Errorf("data root: %s %s", root, problem)
+		if problem := swizzinHomeProblem(rootDir, layout.Users, root); problem != "" {
+			return nil, fmt.Errorf("data root: %s %s", rootDir, problem)
 		}
-		roots = append(roots, root)
-		name := deriveMountName(root, taken)
+		name := deriveMountName(rootDir, taken)
 		taken[name] = true
-		entries = append(entries, plan.Data{Root: root, Mount: name})
-		d.note("%s is outside the swizzin user's home, served at /data/%s (%s stored paths there)", root, name, strings.Join(sortedKeysOf(apps), ", "))
+		entries = append(entries, plan.Data{Root: rootDir, Mount: name})
+		d.note("%s is outside the swizzin user's home, served at /data/%s (%s stored paths there)", rootDir, name, strings.Join(sortedKeysOf(apps), ", "))
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Root < entries[j].Root })
-	_ = roots
 	return entries, nil
 }
 
+// swizzinMoveRuleTo maps a home move's target into the container contract,
+// applying category folder renames only when the target lies under the media
+// directory.
+func swizzinMoveRuleTo(target, root string, data *plan.Data) string {
+	base := imageDataRoot + strings.TrimPrefix(target, root)
+	if data == nil || data.Media == "" {
+		return base
+	}
+	mediaTarget := path.Join(root, data.Media)
+	rel, ok := trimDir(target, mediaTarget)
+	if !ok || rel == "" {
+		return base
+	}
+	for _, f := range data.Folders {
+		if rel == f.From {
+			return path.Join(imageDataRoot, data.Media, f.To)
+		}
+		if tail, ok := strings.CutPrefix(rel, f.From+"/"); ok {
+			return path.Join(imageDataRoot, data.Media, f.To, tail)
+		}
+	}
+	return base
+}
+
 // swizzinRules is the per-app path table for a swizzin source: the home moves,
-// category folder renames inside media, and outside-home extra roots.
+// category folder renames inside media, stored paths under the chosen data
+// root, and outside-home extra roots.
 //
 //nolint:gocognit // one pass over moves, media folder renames and extra roots.
 func (d *discovery) swizzinRules(data []plan.Data) []plan.PathRule {
@@ -358,30 +505,44 @@ func (d *discovery) swizzinRules(data []plan.Data) []plan.PathRule {
 	var out []plan.PathRule
 	if primary != nil && primary.Root != "" {
 		root := path.Clean(primary.Root)
-		mediaTarget := ""
-		if primary.Media != "" {
-			mediaTarget = path.Join(root, primary.Media)
-		}
 		for _, m := range d.homeMoves {
 			if !strings.HasPrefix(m.To, root+"/") {
 				continue
 			}
-			out = append(out, plan.PathRule{From: m.From, To: "/data" + strings.TrimPrefix(m.To, root)})
-			if mediaTarget != "" && (m.To == mediaTarget || strings.HasPrefix(m.To, mediaTarget+"/")) {
-				rest := strings.TrimPrefix(m.To, mediaTarget)
-				rest = strings.TrimPrefix(rest, "/")
+			out = append(out, plan.PathRule{From: m.From, To: swizzinMoveRuleTo(m.To, root, primary)})
+		}
+		if primary.Media != "" {
+			mediaTarget := path.Join(root, primary.Media)
+			for _, m := range d.homeMoves {
+				if m.To != mediaTarget && !strings.HasPrefix(m.To, mediaTarget+"/") {
+					continue
+				}
 				for _, f := range primary.Folders {
-					from := path.Join(m.From, f.From)
-					if rest != "" {
-						from = path.Join(m.From, rest, f.From)
+					folderTarget := path.Join(mediaTarget, f.From)
+					rest, ok := trimDir(folderTarget, m.To)
+					if !ok {
+						continue
 					}
-					toBase := path.Join("/data", plan.MediaDir)
-					if rest != "" {
-						toBase = path.Join(toBase, rest)
+					from := path.Join(m.From, rest)
+					if from == m.From {
+						// The move's own rule already lands on the renamed folder.
+						continue
 					}
-					out = append(out, plan.PathRule{From: from, To: path.Join(toBase, f.To)})
+					out = append(out, plan.PathRule{From: from, To: path.Join(imageDataRoot, plan.MediaDir, f.To)})
 				}
 			}
+		}
+		for _, host := range d.swizzinInside {
+			host = path.Clean(host)
+			rel, ok := trimDir(host, root)
+			if !ok {
+				continue
+			}
+			to := imageDataRoot
+			if rel != "" {
+				to = contractPath(rel, primary)
+			}
+			out = append(out, plan.PathRule{From: host, To: to})
 		}
 	}
 	for _, dta := range data {

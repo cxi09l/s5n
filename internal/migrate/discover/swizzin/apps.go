@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -44,11 +43,14 @@ type spec struct {
 	defaultBase string
 }
 
+// rutorrentLock is swizzin's companion lock and nginx config name for rtorrent.
+const rutorrentLock = "rutorrent"
+
 //nolint:goconst // the map keys and catalog names are swizzin's own words and the catalog's own names.
 var specs = map[string]spec{
 	"qbittorrent":  {catalog: "qbittorrent", own: perUserOwned, homeDirs: []string{".config/qBittorrent"}, defaultBase: "/qbittorrent"},
 	"transmission": {catalog: "transmission", own: perUserOwned, homeDirs: []string{".config/transmission-daemon"}, defaultPort: 9091, defaultBase: "/transmission"}, //nolint:goconst // swizzin lock name
-	"rtorrent":     {catalog: "rtorrent", own: perUserOwned, homeDirs: []string{".rtorrent.rc", ".sessions"}, defaultBase: "/rtorrent"},
+	"rtorrent":     {catalog: "rtorrent", own: perUserOwned, homeDirs: []string{".rtorrent.rc", ".sessions"}, defaultBase: "/rutorrent"},
 	"deluge":       {catalog: "deluge", own: perUserOwned, homeDirs: []string{".config/deluge"}, defaultPort: 8112, defaultBase: "/deluge"},
 	"sabnzbd":      {catalog: "sabnzbd", own: singleOwned, homeDirs: []string{".config/sabnzbd"}, defaultPort: 65080, defaultBase: "/sabnzbd"},
 	"nzbget":       {catalog: "nzbget", own: perUserOwned, homeDirs: []string{"nzbget"}, defaultPort: 6789, defaultBase: "/nzbget"},
@@ -213,15 +215,12 @@ func (r *Reader) buildSnapshot(ctx context.Context, s *snapshot, byName map[stri
 		if len(users) == 0 {
 			return fmt.Errorf("%s has no owner: swizdb %s/owner is absent and no unit or config directory names one (swizzin's /root/*.info is never read)", lock, lock)
 		}
-		if len(users) > 1 {
-			names := make([]string, len(users))
-			for i, u := range users {
-				names[i] = u.Name
-			}
-			return fmt.Errorf("%s has ambiguous owners: %s; swizzin's /root/*.info is never read to settle it", lock, strings.Join(names, " and "))
+		for _, u := range users {
+			addUser(u)
 		}
-		chosen[lock] = users[0]
-		addUser(users[0])
+		if len(users) == 1 {
+			chosen[lock] = users[0]
+		}
 	}
 	// Also count homes that hold swizzin config/data for installed per-user apps
 	// even without an app owner (a second user's trees still make the box multi-user).
@@ -229,31 +228,19 @@ func (r *Reader) buildSnapshot(ctx context.Context, s *snapshot, byName map[stri
 		addUser(u)
 	}
 	if len(userSet) > 1 {
-		names := make([]string, 0, len(userSet))
-		for name := range userSet {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		return fmt.Errorf("this box has %d swizzin users: box migrates a single-user box today; multi-user migration comes with `box adduser` (users: %s)",
-			len(userSet), strings.Join(names, ", "))
+		return multiUserRefusal(userSet)
 	}
-	owner := chosen[supported[0]]
-	// Every supported app must agree with the one owner.
+	if len(userSet) == 0 {
+		return fmt.Errorf("no swizzin owner found: no installed app names a login user (swizzin's /root/*.info is never read)")
+	}
+	var owner homeguard.User
+	for _, u := range userSet {
+		owner = u
+	}
 	for _, lock := range supported {
-		u := chosen[lock]
-		if u.UID != owner.UID || u.GID != owner.GID {
-			addUser(u)
+		if _, ok := chosen[lock]; !ok {
+			chosen[lock] = owner
 		}
-	}
-	if len(userSet) != 1 {
-		// A second owner picked by an app is the same multi-user refusal.
-		names := make([]string, 0, len(userSet))
-		for name := range userSet {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		return fmt.Errorf("this box has %d swizzin users: box migrates a single-user box today; multi-user migration comes with `box adduser` (users: %s)",
-			len(userSet), strings.Join(names, ", "))
 	}
 
 	// Choose the seedbox tree for the single owner's passwd home.
@@ -297,6 +284,17 @@ func (r *Reader) buildSnapshot(ctx context.Context, s *snapshot, byName map[stri
 	}
 	sort.Slice(s.skipped, func(i, j int) bool { return s.skipped[i].Workload < s.skipped[j].Workload })
 	return nil
+}
+
+// multiUserRefusal is the decided single-user refusal line naming the users.
+func multiUserRefusal(users map[string]homeguard.User) error {
+	names := make([]string, 0, len(users))
+	for name := range users {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return fmt.Errorf("this box has %d swizzin users: box migrates a single-user box today; multi-user migration comes with `box adduser` (users: %s)",
+		len(users), strings.Join(names, ", "))
 }
 
 // ownerCandidates collects every plausible owner for one supported app.
@@ -387,6 +385,23 @@ func (r *Reader) ownerCandidates(lock string, sp spec, s *snapshot, byName map[s
 				homes = append(homes, v)
 			}
 		}
+		for _, u := range s.units {
+			if u.App != lock {
+				continue
+			}
+			if u.Instance != "" {
+				homes = append(homes, u.Instance)
+			} else if u.User != "" {
+				if owner, ok := byName[u.User]; ok && !isSystemUser(owner) {
+					homes = append(homes, u.User)
+				}
+			}
+		}
+		if len(homes) == 0 {
+			for _, u := range r.swizzinEvidenceUsers(s, byName) {
+				homes = append(homes, u.Name)
+			}
+		}
 	}
 	for _, name := range homes {
 		name = strings.TrimSpace(name)
@@ -415,6 +430,54 @@ func (r *Reader) ownerCandidates(lock string, sp spec, s *snapshot, byName map[s
 
 func isSystemUser(u homeguard.User) bool {
 	return u.UID >= 0 && u.UID < 1000
+}
+
+// swizzinEvidenceUsers is every login user the installed apps or their configs
+// name, the master-user fallback for an app that records no owner of its own.
+func (r *Reader) swizzinEvidenceUsers(s *snapshot, byName map[string]homeguard.User) []homeguard.User {
+	found := map[string]homeguard.User{}
+	addName := func(name string) {
+		name = strings.TrimSpace(name)
+		if u, ok := byName[name]; ok && u.IsLogin() {
+			found[u.Name] = u
+		}
+	}
+	for key, value := range s.swizdb {
+		if strings.HasSuffix(key, "/owner") {
+			addName(value)
+		}
+	}
+	for _, u := range s.units {
+		addName(u.Instance)
+		addName(u.User)
+		addName(u.Home)
+	}
+	for user := range s.nginx.perUser {
+		addName(user)
+	}
+	for _, lock := range s.installed {
+		sp, ok := specs[lock]
+		if !ok || sp.own != perUserOwned {
+			continue
+		}
+		for _, u := range s.users {
+			if !u.IsLogin() || u.Home == "" {
+				continue
+			}
+			for _, rel := range sp.homeDirs {
+				if ok, err := r.exists(path.Join(u.Home, rel)); err == nil && ok {
+					found[u.Name] = u
+					break
+				}
+			}
+		}
+	}
+	out := make([]homeguard.User, 0, len(found))
+	for _, u := range found {
+		out = append(out, u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // scanHomeUsers finds login users whose homes hold swizzin config/data for an
@@ -450,19 +513,11 @@ type chooserHost struct {
 
 func (h chooserHost) Resolve(p string) (string, error) {
 	p = path.Clean(p)
-	full := h.r.full(p)
-	resolved, err := filepath.EvalSymlinks(full)
+	rel, err := h.r.resolve(p)
 	if err != nil {
-		return p, nil
+		return "", err
 	}
-	if h.r.root == "/" {
-		return filepath.ToSlash(resolved), nil
-	}
-	rel, err := filepath.Rel(h.r.root, resolved)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return "", fmt.Errorf("%s resolves outside the source root %s", p, h.r.root)
-	}
-	return "/" + filepath.ToSlash(rel), nil
+	return "/" + rel, nil
 }
 
 func (h chooserHost) HomeProblem(dir string) string {
@@ -535,6 +590,7 @@ func (r *Reader) chooseLayout(s *snapshot, owner homeguard.User) error {
 	s.layout = &discover.SeedLayout{
 		User: owner.Name, Home: owner.Home,
 		DataRoot: choice.Data(), ConfigRoot: choice.Config(), Reason: choice.Reason,
+		Users: append([]homeguard.User(nil), s.users...),
 	}
 	s.notes = append(s.notes, fmt.Sprintf("the seedbox tree is %s: data %s, config %s (%s)",
 		choice.Root, choice.Data(), choice.Config(), choice.Reason))
@@ -548,6 +604,8 @@ func (r *Reader) chooseLayout(s *snapshot, owner homeguard.User) error {
 }
 
 // buildApp builds one supported app's observation.
+//
+//nolint:gocognit // builds one app's tree, port, URL base, owner and stored paths in one read.
 func (r *Reader) buildApp(lock string, sp spec, owner homeguard.User, s *snapshot, ports map[int]string) (discover.App, *discover.Endpoint, error) {
 	tree, err := r.buildTree(lock, sp, owner)
 	if err != nil {
@@ -566,15 +624,26 @@ func (r *Reader) buildApp(lock string, sp spec, owner homeguard.User, s *snapsho
 	}
 	nginxPort := 0
 	var nginxLoc string
-	if na, ok := s.nginx.perUser[owner.Name][lock]; ok {
-		nginxPort, nginxLoc = na.Port, na.Location
+	nginxKeys := []string{lock}
+	if lock == "rtorrent" {
+		nginxKeys = []string{rutorrentLock, "rtorrent"}
 	}
-	if appN, ok := s.nginx.apps[lock]; ok {
-		if nginxPort == 0 {
-			nginxPort = appN.Port
+	for _, key := range nginxKeys {
+		if na, ok := s.nginx.perUser[owner.Name][key]; ok {
+			if nginxPort == 0 {
+				nginxPort = na.Port
+			}
+			if nginxLoc == "" {
+				nginxLoc = na.Location
+			}
 		}
-		if nginxLoc == "" {
-			nginxLoc = appN.Location
+		if appN, ok := s.nginx.apps[key]; ok {
+			if nginxPort == 0 {
+				nginxPort = appN.Port
+			}
+			if nginxLoc == "" {
+				nginxLoc = appN.Location
+			}
 		}
 	}
 	switch {
@@ -609,11 +678,24 @@ func (r *Reader) buildApp(lock string, sp spec, owner homeguard.User, s *snapsho
 		Name: sp.catalog, Catalog: sp.catalog, Source: lock, Kind: plan.Swizzin,
 		Owner: ownerDis, Config: tree,
 		Paths: []discover.PathMap{{Visible: "/", Host: "/"}},
+		Home:  owner.Home, HomeHost: owner.Home,
 		Ports: []int{port},
 	}
-	if lock == "syncthing" {
-		app.Home = owner.Home
-		app.HomeHost = owner.Home
+	if lock == "calibreweb" {
+		libUser := strings.TrimSpace(s.swizdb["calibre/library_user"])
+		libPath := strings.TrimSpace(s.swizdb["calibre/library_path"])
+		home := ""
+		if h, ok := homeguard.HomeOf(s.users, libUser); ok {
+			home = h
+		}
+		switch {
+		case libPath != "":
+			if expanded, ok := plan.ExpandHome(home, libPath); ok && expanded != "" {
+				app.StoredPaths = append(app.StoredPaths, expanded)
+			}
+		case home != "":
+			app.StoredPaths = append(app.StoredPaths, path.Join(home, "Calibre Library"))
+		}
 	}
 	var ep *discover.Endpoint
 	if base != "" {
@@ -697,7 +779,7 @@ func (r *Reader) buildTree(lock string, sp spec, owner homeguard.User) (discover
 		if err := addDir(&entries, path.Join(home, ".sessions"), ".sessions", false); err != nil {
 			return fail(err)
 		}
-		if err := addDir(&entries, path.Join(home, ".config/rutorrent"), "rutorrent", false); err != nil {
+		if err := addDir(&entries, path.Join(home, ".config/rutorrent"), rutorrentLock, false); err != nil {
 			return fail(err)
 		}
 	case "deluge":
@@ -839,6 +921,9 @@ func (r *Reader) buildTree(lock string, sp spec, owner homeguard.User) (discover
 		if err := addDir(&entries, "/var/lib/jellyfin/data", "data", true); err != nil {
 			return fail(err)
 		}
+		if err := addDir(&entries, "/var/lib/jellyfin/root", "root", false); err != nil {
+			return fail(err)
+		}
 	case "emby":
 		if err := addDir(&entries, "/etc/emby", "config", true); err != nil {
 			return fail(err)
@@ -916,12 +1001,14 @@ func (r *Reader) installedUnits(s *snapshot) []string {
 	}
 	companions := map[string]string{
 		"deluge-web":      "deluge",
+		"deluged":         "deluge",
 		"plexmediaserver": "plex",
 		"tautulli":        "tautulli",
 		"jfago":           "jfago",
 		"calibreweb":      "calibreweb",
 		"jellyfin":        "jellyfin",
 		"emby":            "emby",
+		"emby-server":     "emby",
 	}
 	seen := map[string]bool{}
 	var out []string
@@ -939,10 +1026,10 @@ func (r *Reader) installedUnits(s *snapshot) []string {
 			}
 			continue
 		}
+		if u.Instance == "" && strings.Contains(u.Name, "@.") {
+			continue
+		}
 		if installed[u.App] {
-			if u.Instance == "" && strings.Contains(u.Name, "@.") {
-				continue
-			}
 			add(u.Name)
 			continue
 		}
