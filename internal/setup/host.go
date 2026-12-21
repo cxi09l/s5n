@@ -1,20 +1,19 @@
 package setup
 
 import (
-	"bufio"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
 
 	"github.com/swizzin/s5n/internal/homeguard"
 	"github.com/swizzin/s5n/internal/safefs"
+	"github.com/swizzin/s5n/internal/seedpath"
 	"github.com/swizzin/s5n/internal/settingsdirs"
 	"golang.org/x/sys/unix"
 )
@@ -252,81 +251,7 @@ func checkAccess(fd int) Access {
 
 var _ PathHost = LinuxPathHost{}
 
-// parseMountInfo reads /proc/self/mountinfo:
-//
-//	36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue
-//
-// Only the device, mount point, filesystem type and source are kept. Everything
-// before the "-" separator is fixed, and the type and source follow it, so the
-// optional fields need no parsing.
+// parseMountInfo reads /proc/self/mountinfo through the shared parser.
 func parseMountInfo(r io.Reader) ([]Mount, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	var out []Mount
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 7 {
-			continue
-		}
-		sep := -1
-		for i, f := range fields {
-			if f == "-" {
-				sep = i
-				break
-			}
-		}
-		if sep < 6 || sep+2 >= len(fields) {
-			continue
-		}
-		major, minor, ok := splitDevice(fields[2])
-		if !ok {
-			continue
-		}
-		out = append(out, Mount{
-			Major:  major,
-			Minor:  minor,
-			Point:  unescapeMount(fields[4]),
-			FSType: fields[sep+1],
-			Source: unescapeMount(fields[sep+2]),
-		})
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func splitDevice(s string) (int, int, bool) {
-	maj, min, ok := strings.Cut(s, ":")
-	if !ok {
-		return 0, 0, false
-	}
-	major, err := strconv.Atoi(maj)
-	if err != nil {
-		return 0, 0, false
-	}
-	minor, err := strconv.Atoi(min)
-	if err != nil {
-		return 0, 0, false
-	}
-	return major, minor, true
-}
-
-// unescapeMount decodes mountinfo's octal escapes (\040 is a space).
-func unescapeMount(s string) string {
-	if !strings.Contains(s, `\`) {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+3 < len(s) {
-			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
-				b.WriteByte(byte(n))
-				i += 3
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
+	return seedpath.ParseMountInfo(r)
 }

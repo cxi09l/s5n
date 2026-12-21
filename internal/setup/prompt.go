@@ -2,10 +2,10 @@ package setup
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 
 	"github.com/swizzin/s5n/internal/homeguard"
+	"github.com/swizzin/s5n/internal/seedpath"
 	"github.com/swizzin/s5n/internal/settingsdirs"
 )
 
@@ -188,21 +188,8 @@ type FSInfo struct {
 }
 
 // Mount is one entry of /proc/self/mountinfo, reduced to what the report says.
-type Mount struct {
-	Major, Minor int
-	Point        string
-	FSType       string
-	Source       string
-}
-
-// MajorMinor is the device in the one column a path row has for it: the kernel's
-// own major:minor, since a device node's name is not in the table.
-func (m Mount) MajorMinor() string {
-	if m.Point == "" {
-		return "-"
-	}
-	return fmt.Sprintf("%d:%d", m.Major, m.Minor)
-}
+// It is the shared seedpath.Mount.
+type Mount = seedpath.Mount
 
 // DirEntry is one name in a directory, with the size a file adds to the summary.
 type DirEntry struct {

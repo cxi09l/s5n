@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/swizzin/s5n/internal/homeguard"
+	"github.com/swizzin/s5n/internal/seedpath"
 )
 
 func layoutFor(t *testing.T, h *fakeHost, opts Options) DefaultLayout {
@@ -652,5 +653,41 @@ func TestDefaultPathAcceptsAMountThatOnlyContainsLoginHomes(t *testing.T) {
 	got := layoutFor(t, h, Options{PUID: 1000, DefaultLogin: "alice"})
 	if got.Root != "/home/s5n/alice" {
 		t.Fatalf("root = %q, want /home/s5n/alice", got.Root)
+	}
+}
+
+// The shared #451 chooser that migrate calls selects the same root as
+// configure's default path for a passwd account.
+func TestDefaultPathMatchesTheSharedChooser(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		users  []homeguard.User
+		mounts []Mount
+	}{
+		{"home mount", []homeguard.User{{Name: "alice", UID: 1000, GID: 1000, Home: "/home/alice", Shell: "/bin/bash"}}, []Mount{
+			{Major: 8, Minor: 1, Point: "/", FSType: "ext4"},
+			{Major: 8, Minor: 2, Point: "/home", FSType: "ext4"},
+		}},
+		{"home on root", []homeguard.User{{Name: "alice", UID: 1000, GID: 1000, Home: "/home/alice", Shell: "/bin/bash"}}, []Mount{
+			{Major: 8, Minor: 1, Point: "/", FSType: "ext4"},
+		}},
+		{"mount is home", []homeguard.User{{Name: "alice", UID: 1000, GID: 1000, Home: "/home/alice", Shell: "/bin/bash"}}, []Mount{
+			{Major: 8, Minor: 1, Point: "/", FSType: "ext4"},
+			{Major: 8, Minor: 2, Point: "/home/alice", FSType: "ext4"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newFakeHost()
+			h.users = tc.users
+			h.mounts = tc.mounts
+			got := layoutFor(t, h, Options{PUID: 1000, DefaultLogin: "alice"})
+			choice, err := seedpath.ChooseHome(h, h.users, h.mounts, "alice", tc.users[0].Home)
+			if err != nil {
+				t.Fatalf("ChooseHome: %v", err)
+			}
+			if got.Root != choice.Root {
+				t.Fatalf("setup root %q != shared chooser root %q", got.Root, choice.Root)
+			}
+		})
 	}
 }
