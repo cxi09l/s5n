@@ -1600,6 +1600,11 @@ func rollbackUnits(opened *bundle.Opened) []string {
 			if len(fields) == 0 || !strings.HasSuffix(fields[0], ".service") {
 				continue
 			}
+			// A template unit has no instance to start; the enabled instance
+			// beside it is the unit the source ran.
+			if strings.Contains(fields[0], "@.") {
+				continue
+			}
 			out = append(out, fields[0])
 		}
 		if len(out) > 0 {

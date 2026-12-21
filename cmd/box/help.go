@@ -471,6 +471,7 @@ var (
 			{"sudo box migrate discover", "read the cluster and plan the move"},
 			{"sudo box migrate discover --data-path /srv/library", "name the data root of a source that runs no download client"},
 			{"sudo box migrate discover --from-dir ./manifests", "plan from saved manifests"},
+			{"sudo box migrate discover --source swizzin", "plan a move from a classic swizzin host"},
 			{"sudo box migrate discover --rehearsal", "plan a rehearsal on a throwaway host"},
 		},
 		hidden: []string{"plex-minimal"},
@@ -540,7 +541,7 @@ Root only:
   disallow    take an app or a group back, turning it off
 
 Moving in:
-  migrate     move a seedbox you run on Kubernetes onto s5n
+  migrate     migrate a seedbox from Kubernetes or swizzin to s5n
 
 Other:
   help        print help for a command: box help <command>
@@ -549,7 +550,7 @@ Other:
 Docs: ` + docsSite + "\n"
 
 // migrateUsage is `box migrate` and a bad migrate command.
-const migrateUsage = `Move a seedbox you run on Kubernetes onto s5n.
+const migrateUsage = `Migrate a seedbox from Kubernetes or swizzin to s5n.
 
 Usage:
   box migrate <command> [flags]

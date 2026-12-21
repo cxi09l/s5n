@@ -25,7 +25,7 @@ Root only:
   disallow    take an app or a group back, turning it off
 
 Moving in:
-  migrate     move a seedbox you run on Kubernetes onto s5n
+  migrate     migrate a seedbox from Kubernetes or swizzin to s5n
 
 Other:
   help        print help for a command: box help <command>

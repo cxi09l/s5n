@@ -1,4 +1,4 @@
-Move a seedbox you run on Kubernetes onto s5n.
+Migrate a seedbox from Kubernetes or swizzin to s5n.
 
 Usage:
   box migrate <command> [flags]

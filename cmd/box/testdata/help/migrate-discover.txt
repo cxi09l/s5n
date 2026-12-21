@@ -45,6 +45,9 @@ Examples:
   # plan from saved manifests
   sudo box migrate discover --from-dir ./manifests
 
+  # plan a move from a classic swizzin host
+  sudo box migrate discover --source swizzin
+
   # plan a rehearsal on a throwaway host
   sudo box migrate discover --rehearsal
 

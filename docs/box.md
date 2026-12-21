@@ -1749,15 +1749,15 @@ data. Everything it will change is written down before it changes anything.
 - **swizzin classic is a second source.** `box migrate discover --source swizzin` reads one
   swizzin host under `--root`; with `--source auto` (the default) box detects every source
   it knows, uses the one it finds, and refuses when more than one is present, naming what
-  it found and the flags that pick one. It migrates
-  single-user boxes only: a box with more than one swizzin user is refused and names the
-  users. The reader never reads `/root/*.info` or `/etc/htpasswd*`. Data trees under the
-  owner's home are planned as `homeMoves` into the chosen `<root>/data`; data outside the
-  home stays where it is as an extra root. `box migrate cutover` proves nginx and the app
-  units are stopped before it writes the final snapshot. `box migrate apply` moves the
-  trees by same-filesystem rename and creates the `~/data` link; it refuses a target that
-  exists and a move across filesystems. `--replace-cluster` is for a Kubernetes source: a
-  swizzin host has no cluster to replace, so cutover refuses the flag.
+  it found and the flags that pick one. It migrates single-user boxes only: a box with
+  more than one swizzin user is refused and names the users. The reader never reads
+  `/root/*.info` or `/etc/htpasswd*`. Data trees under the owner's home are planned as
+  `homeMoves` into the chosen `<root>/data`; data outside the home stays where it is as an
+  extra root. `box migrate cutover` proves nginx and the app units are stopped before it
+  writes the final snapshot. `box migrate apply` moves the trees by same-filesystem rename
+  and creates the `~/data` link; it refuses a target that exists and a move across
+  filesystems. `--replace-cluster` is for a Kubernetes source: a swizzin host has no cluster
+  to replace, so cutover refuses the flag.
 - **Nothing unsettled reaches the install (decided).** discover and cutover run every
   rewriter's check pass, which writes nothing, against the draft plan. An address or a
   path that cannot be settled becomes a plan entry with a default and a one-line reason
