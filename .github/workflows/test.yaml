@@ -534,17 +534,57 @@ jobs:
   # Beside the jobs above, not after them: each e2e builds its own box and its
   # own cluster on its own runner, so a green compile is not a precondition for
   # a cluster to boot -- `needs: [go, chart]` only made every run hold an e2e
-  # runner idle for the 7.4 minutes go takes. They wait for `changes` alone,
-  # which is seconds -- as do the cheap jobs above, for the answer whether they
-  # are needed. A failure in either job still fails the run, so no assertion is
-  # let through.
+  # runner idle for the 7.4 minutes go takes. They wait for `changes` and the
+  # image cache seed, and otherwise for the cheap jobs above only for the answer
+  # whether they are needed. A failure in either job still fails the run, so no
+  # assertion is let through.
   #
+  # The image cache is one entry for every amd64 e2e job: a local pull-through
+  # registry per upstream host, keyed by the pinned image list. The seed job
+  # checks for the entry without downloading it; on a miss it fetches every
+  # pinned image once and saves the compressed blobs. Each e2e job restores that
+  # entry, verifies each blob's sha256 against its digest, starts its own local
+  # registries from the cache and points the cluster's containerd at them. A
+  # corrupt cache is cleared and fetched again, and a miss pulls with retries
+  # and is saved for the next run. arm64 has only the k0s job, so it warms its
+  # own smaller entry in place. Host Docker pulls (kind's node, the build bases,
+  # registry:3) stay on the daemon mirror.
+  #
+  images:
+    needs: [changes]
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # registry:3 runs on the host's Docker, so the same mirror lets the daemon
+      # pull it before the helper starts the local registries.
+      - name: Docker Hub through mirror.gcr.io
+        run: |
+          set -eu
+          conf=/etc/docker/daemon.json
+          if sudo test -s "$conf"; then cur=$(sudo cat "$conf"); else cur='{}'; fi
+          jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$cur" | sudo tee "$conf" >/dev/null
+          sudo systemctl restart docker
+          for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          docker info --format '{{.RegistryConfig.Mirrors}}'
+      - uses: ./.github/actions/image-cache
+        with:
+          scope: all
+          seed: true
+
   # e2e-kind is the all-apps smoke -- the port band, the resource pressure, the
   # NetworkPolicy across everything -- so it runs for every change the e2e runs
   # for, scoped or not. The platform scenarios below it do not: they prove box,
   # and a change that names only apps cannot reach them.
   e2e-kind:
-    needs: [changes]
+    needs: [changes, images]
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -579,6 +619,10 @@ jobs:
           sudo systemctl restart docker
           for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
+      - name: image cache
+        uses: ./.github/actions/image-cache
+        with:
+          scope: all
       - name: install kind
         uses: ./.github/actions/install-tool
         with:
@@ -621,7 +665,7 @@ jobs:
   # e2e-box word, and the rule that named one has said what the change needs, which is no
   # host install. `scenarios` is empty unless a rule named one, and that is the condition.
   e2e-k0s:
-    needs: [changes]
+    needs: [changes, images]
     if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true' && needs.changes.outputs.scenarios == ''
     name: e2e-k0s (${{ matrix.arch }})
     strategy:
@@ -631,9 +675,13 @@ jobs:
           - arch: amd64
             runner: ubuntu-latest
             timeout: 15
+            # amd64 shares the full cache with the other e2e jobs.
+            scope: all
           - arch: arm64
             runner: ubuntu-24.04-arm
             timeout: 15
+            # arm64 has only this job; it warms the subset k0s pulls.
+            scope: k0s
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     steps:
@@ -669,11 +717,15 @@ jobs:
           sudo systemctl restart docker
           for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
+      - name: image cache
+        uses: ./.github/actions/image-cache
+        with:
+          scope: ${{ matrix.scope }}
       - name: nft is on the runner
         run: command -v nft >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables; }
       # box runs as root and builds itself first; the caches are the runner user's, so root
       # is given them instead of compiling client-go and the Helm SDK from zero.
-      - run: sudo env GITHUB_ACTIONS=true PATH="$PATH" GOCACHE="$HOME/.cache/go-build" GOMODCACHE="$HOME/go/pkg/mod" hack/e2e-k0s.sh
+      - run: sudo env GITHUB_ACTIONS=true PATH="$PATH" GOCACHE="$HOME/.cache/go-build" GOMODCACHE="$HOME/go/pkg/mod" S5N_E2E_IMAGE_MIRROR_STATE="${S5N_E2E_IMAGE_MIRROR_STATE:-}" hack/e2e-k0s.sh
 
   # The release-safety leg: a fresh host installed by published box-v0.6.0 and chart
   # 0.6.0, then moved by this tree's box through the published 0.8.32 stepping stone to
@@ -683,7 +735,7 @@ jobs:
   # the update and stone code, the floor hook, the chart's annotations and the leg's own
   # files, plus every push to main. The timeout starts at 25 minutes.
   e2e-k0s-old-box:
-    needs: [changes]
+    needs: [changes, images]
     if: needs.changes.outputs.oldbox == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -716,9 +768,13 @@ jobs:
           sudo systemctl restart docker
           for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{.RegistryConfig.Mirrors}}'
+      - name: image cache
+        uses: ./.github/actions/image-cache
+        with:
+          scope: all
       - name: nft is on the runner
         run: command -v nft >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables; }
-      - run: sudo env GITHUB_ACTIONS=true PATH="$PATH" GOCACHE="$HOME/.cache/go-build" GOMODCACHE="$HOME/go/pkg/mod" hack/e2e-k0s.sh old-box
+      - run: sudo env GITHUB_ACTIONS=true PATH="$PATH" GOCACHE="$HOME/.cache/go-build" GOMODCACHE="$HOME/go/pkg/mod" S5N_E2E_IMAGE_MIRROR_STATE="${S5N_E2E_IMAGE_MIRROR_STATE:-}" hack/e2e-k0s.sh old-box
 
   # The other half of the acceptance test: the same install done through
   # `box bootstrap` instead of Helm, on four kind clusters -- fresh (box
@@ -815,7 +871,7 @@ jobs:
           python3 -c 'import json; s=json.load(open("scenarios.json"))["include"]; print(len(s), "scenarios:", "; ".join(e["scenario"] for e in s))'
 
   e2e-box:
-    needs: [changes, e2e-scenarios]
+    needs: [changes, e2e-scenarios, images]
     if: needs.changes.outputs.e2e == 'true' && needs.changes.outputs.platform == 'true'
     name: e2e-box (${{ matrix.scenario }})
     strategy:
@@ -870,6 +926,10 @@ jobs:
           tool: kubectl
           version: ${{ env.KUBECTL_VERSION }}
           sha256: ${{ env.KUBECTL_SHA256 }}
+      - name: image cache
+        uses: ./.github/actions/image-cache
+        with:
+          scope: all
       # kind's node containerd cannot see AppArmor, so it starts every pod unconfined, and an
       # unconfined process is taken by any profile that attaches to its binary's path. The
       # runner's distro profile for /usr/bin/transmission-daemon then denies the daemon /config
@@ -948,7 +1008,7 @@ jobs:
   # times, never under a one-app cell's. A shard's own log ends with `wall time (shard
   # <apps>)`, and every cell's with `wall time (cell <app>)`.
   e2e-shard:
-    needs: [changes, e2e-cells]
+    needs: [changes, e2e-cells, images]
     if: needs.changes.outputs.e2e == 'true'
     name: e2e-shard (${{ matrix.name }})
     strategy:
@@ -1005,6 +1065,10 @@ jobs:
           tool: kubectl
           version: ${{ env.KUBECTL_VERSION }}
           sha256: ${{ env.KUBECTL_SHA256 }}
+      - name: image cache
+        uses: ./.github/actions/image-cache
+        with:
+          scope: all
       # The same runner's AppArmor profile e2e-box unloads: the transmission cell's
       # daemon is the one /usr/bin/transmission-daemon profile denies.
       - name: unload the runner's own transmission-daemon AppArmor profile
@@ -1069,7 +1133,7 @@ jobs:
   # The row named `none` is a selection that runs no group (hack/e2egroups): it names
   # nothing, and only the scenario step is skipped, because a matrix cannot be empty.
   e2e-group:
-    needs: [changes, e2e-groups]
+    needs: [changes, e2e-groups, images]
     if: needs.changes.outputs.e2e == 'true'
     name: e2e-group (${{ matrix.group }})
     strategy:
@@ -1127,6 +1191,10 @@ jobs:
           tool: kubectl
           version: ${{ env.KUBECTL_VERSION }}
           sha256: ${{ env.KUBECTL_SHA256 }}
+      - name: image cache
+        uses: ./.github/actions/image-cache
+        with:
+          scope: all
       # The same runner's AppArmor profile e2e-box unloads: the torrent group runs the
       # daemon, and /usr/bin/transmission-daemon's profile denies it /config.
       - name: unload the runner's own transmission-daemon AppArmor profile

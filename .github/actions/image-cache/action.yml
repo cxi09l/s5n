@@ -1,0 +1,90 @@
+name: image-cache
+description: Restore the e2e image cache, or seed it, and expose the local pull-through registries to containerd.
+
+inputs:
+  scope:
+    description: "all or k0s: the image set the cache holds"
+    required: false
+    default: all
+  seed:
+    description: "true on the seed job: check the cache without downloading, warm it on a miss, then save it"
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: build the image cache helper
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$HOME/.local/bin"
+        CGO_ENABLED=0 go build -o "$HOME/.local/bin/e2e-images" ./hack/e2eimages
+        grep -qxF "$HOME/.local/bin" "$GITHUB_PATH" 2>/dev/null ||
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: key the image set
+      id: key
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.scope }}
+      run: |
+        set -euo pipefail
+        echo "key=$(e2e-images key "$SCOPE")" >> "$GITHUB_OUTPUT"
+
+    # The seed job only asks whether the entry exists: a miss downloads every
+    # image once, saves the cache, and the e2e jobs then restore it.
+    - name: look up the seed cache
+      id: probe
+      if: inputs.seed == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/s5n-ci-images
+        key: s5n-ci-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
+        lookup-only: true
+
+    - name: restore the image cache
+      if: inputs.seed != 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/s5n-ci-images
+        key: s5n-ci-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}
+
+    - name: verify cached blobs against their digests
+      if: inputs.seed != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        e2e-images verify
+
+    - name: warm and expose the registry mirrors
+      if: inputs.seed != 'true'
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.scope }}
+      run: |
+        set -euo pipefail
+        state="${RUNNER_TEMP}/s5n-ci-images/state.json"
+        mkdir -p "$(dirname "$state")"
+        S5N_E2E_IMAGE_MIRROR_STATE="$state" e2e-images start "$SCOPE"
+        echo "S5N_E2E_IMAGE_MIRROR_STATE=${state}" >> "$GITHUB_ENV"
+
+    - name: warm the seed cache on a miss
+      if: inputs.seed == 'true' && steps.probe.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.scope }}
+      run: |
+        set -euo pipefail
+        state="${RUNNER_TEMP}/s5n-ci-images/seed-state.json"
+        mkdir -p "$(dirname "$state")"
+        S5N_E2E_IMAGE_MIRROR_STATE="$state" e2e-images start "$SCOPE"
+        S5N_E2E_IMAGE_MIRROR_STATE="$state" e2e-images stop
+        e2e-images verify
+
+    - name: save the seed cache
+      if: inputs.seed == 'true' && steps.probe.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/s5n-ci-images
+        key: s5n-ci-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ steps.key.outputs.key }}

@@ -396,6 +396,15 @@ log "the data and config roots, owned by the box's user"
 mkdir -p "$DATA_PATH" "$CONFIG_PATH"
 chown -R 1000:1000 "$DATA_PATH" "$CONFIG_PATH"
 
+# A CI job whose image cache was restored points containerd at the local
+# pull-through registries. The drop-in sits beside the k0s config box writes, so
+# it is in force before k0s starts and stays through an update.
+if [ -n "${S5N_E2E_IMAGE_MIRROR_STATE:-}" ] && [ -f "$S5N_E2E_IMAGE_MIRROR_STATE" ]; then
+  log "containerd registry mirrors for the cached images"
+  e2e-images k0s-config /etc/k0s/containerd.d ||
+    fatal "could not write the containerd mirror config"
+fi
+
 # There is no containerd until box's k0s install has started it, and box applies the
 # release straight after the node is Ready. So the import retries until k0s's containerd
 # answers, and it lands long before the platform layer is done. A pod that starts first

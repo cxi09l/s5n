@@ -168,6 +168,15 @@ mkdir -p "$(dirname "$KUBECONFIG")"
 chmod 600 "$KUBECONFIG"
 log "kubeconfig: ${KUBECONFIG} (~/.kube/config is not used)"
 
+KIND_CONFIG=hack/kind.yaml
+if [ -n "${S5N_E2E_IMAGE_MIRROR_STATE:-}" ] && [ -f "$S5N_E2E_IMAGE_MIRROR_STATE" ]; then
+  KIND_CONFIG="$WORK/kind.yaml"
+  if ! e2e-images kind-config hack/kind.yaml "$KIND_CONFIG"; then
+    echo "could not add the cached image mirrors to the kind config" >&2
+    exit 1
+  fi
+fi
+
 if kind_clusters=$($KIND get clusters 2>/dev/null) && grep -qx "$CLUSTER" <<<"$kind_clusters"; then
   # A kept cluster can outlive its kubeconfig (a cleared cache): export it again
   # rather than fail on a missing kind-<cluster> context.
@@ -181,7 +190,7 @@ else
   # --name as well as the config's own name: the id this run adds to CLUSTER has
   # to be the cluster kind creates, or every later --name "$CLUSTER" (load,
   # export, delete) looks for a cluster that does not exist.
-  $KIND create cluster --name "$CLUSTER" --config hack/kind.yaml --wait 120s
+  $KIND create cluster --name "$CLUSTER" --config "$KIND_CONFIG" --wait 120s
 fi
 
 if [ -n "${S5N_E2E_PREBUILT:-}" ]; then

@@ -422,6 +422,14 @@ if [ "$SCENARIO" = update ] || [ "$SCENARIO" = upgrade ] || [ "$SCENARIO" = migr
     exit 1
   }
 fi
+if [ -n "${S5N_E2E_IMAGE_MIRROR_STATE:-}" ] && [ -f "$S5N_E2E_IMAGE_MIRROR_STATE" ]; then
+  mirror_config="$WORK/kind-mirror.yaml"
+  if ! e2e-images kind-config "$KIND_CONFIG" "$mirror_config"; then
+    echo "could not add the cached image mirrors to ${KIND_CONFIG}" >&2
+    exit 1
+  fi
+  KIND_CONFIG="$mirror_config"
+fi
 # The registry is a container on this host: it must not outlive the run.
 # shellcheck disable=SC2317,SC2329 # the EXIT trap runs it, after the script's own last line
 cleanup() {
