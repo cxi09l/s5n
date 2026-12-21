@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/swizzin/s5n/internal/homeguard"
+	"github.com/swizzin/s5n/internal/seedpath"
 	"github.com/swizzin/s5n/internal/settingsdirs"
 )
 
@@ -329,33 +330,14 @@ func nearestExisting(h PathHost, path string) string {
 }
 
 // mountFor picks the longest mount point that is a prefix of the path, by element,
-// so /srv/s5n is not taken to be under /srv/s5.
+// through the shared seedpath rule.
 func mountFor(mounts []Mount, path string) (Mount, bool) {
-	best := Mount{}
-	found := false
-	for _, m := range mounts {
-		if m.Point == "" {
-			continue
-		}
-		if !under(path, m.Point) {
-			continue
-		}
-		if !found || len(m.Point) > len(best.Point) {
-			best, found = m, true
-		}
-	}
-	return best, found
+	return seedpath.MountFor(mounts, path)
 }
 
 // under reports whether path is the mount point itself or below it.
 func under(path, point string) bool {
-	if point == string(filepath.Separator) {
-		return strings.HasPrefix(path, string(filepath.Separator))
-	}
-	if path == point {
-		return true
-	}
-	return strings.HasPrefix(path, strings.TrimSuffix(point, "/")+"/")
+	return seedpath.Under(path, point)
 }
 
 // makeDirs makes the roots configure was told to create, through the one rule for a

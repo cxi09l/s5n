@@ -217,7 +217,7 @@ func ChooseHome(host Host, users []homeguard.User, mounts []Mount, name, home st
 	fallback := func(reason string) (Choice, error) {
 		root := SeedboxRoot("/srv", name)
 		if clause := host.HomeProblem("/srv"); clause != "" {
-			return Choice{}, fmt.Errorf("/srv %s; box cannot use %s for the default path: pass --data-path and --config-path", clause, root)
+			return Choice{}, fmt.Errorf("/srv %s; box cannot use %s as the seedbox path until /srv is safe to hold it", clause, root)
 		}
 		return Choice{Layout: Layout{Root: root, Reason: reason}, Fallback: true}, nil
 	}
