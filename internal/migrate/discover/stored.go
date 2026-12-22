@@ -593,11 +593,32 @@ func (d *discovery) rtorrentRCPaths(in *instance) ([]string, error) {
 				if value = strings.TrimSpace(value); path.IsAbs(value) {
 					out = append(out, value)
 				}
+			case "schedule", "schedule2":
+				if dir, ok := rtorrentWatchDir(value); ok {
+					out = append(out, dir)
+				}
 			}
 		}
 		return out, nil
 	}
 	return nil, nil
+}
+
+func rtorrentWatchDir(schedule string) (string, bool) {
+	for _, command := range []string{"load.start", "load.normal", "load.verbose", "load.start_verbose", "load_start"} {
+		_, value, ok := strings.Cut(schedule, command+"=")
+		if !ok {
+			continue
+		}
+		pattern, _, _ := strings.Cut(strings.Trim(strings.TrimSpace(value), `"'`), ",")
+		if glob := strings.IndexAny(pattern, "*?["); glob >= 0 {
+			pattern = pattern[:glob+1]
+			if dir := path.Dir(pattern); path.IsAbs(dir) && dir != "/" {
+				return dir, true
+			}
+		}
+	}
+	return "", false
 }
 
 func (d *discovery) rtorrentSessionPaths(in *instance) []string {

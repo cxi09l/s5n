@@ -811,3 +811,56 @@ func TestRtorrentCustomSessionPathIsInConfigTreeAndPlan(t *testing.T) {
 		t.Fatalf("Rewrite(/home/alice/.session) = %q (%v), want /config/sessions", got, ok)
 	}
 }
+
+// https://github.com/swizzin/swizzin/blob/master/scripts/install/rtorrent.sh, _rconf and _makedirs.
+const swizzinRtorrentRC = `# -- START HERE --
+directory.default.set = /home/alice/torrents/rtorrent
+encoding.add = UTF-8
+encryption = allow_incoming,try_outgoing,enable_retry
+execute.nothrow = chmod,777,/home/alice/.config/rpc.socket
+execute.nothrow = chmod,777,/home/alice/.sessions
+network.port_random.set = yes
+network.port_range.set = 50100-51600
+network.scgi.open_local = /var/run/alice/.rtorrent.sock
+schedule2 = chmod_scgi_socket, 0, 0, "execute2=chmod,\"g+w,o=\",/var/run/alice/.rtorrent.sock"
+network.tos.set = throughput
+pieces.hash.on_completion.set = no
+schedule = watch_directory,5,5,load.start=/home/alice/rwatch/*.torrent
+session.path.set = /home/alice/.sessions/
+schedule2 = session_save, 1200, 3600, ((session.save))
+method.set_key = event.download.inserted, 2_save_session, ((d.save_full_session))
+execute = {sh,-c,/usr/bin/php /srv/rutorrent/php/initplugins.php alice &}
+# -- END HERE --
+`
+
+func TestStockSwizzinRtorrentMakesAPlan(t *testing.T) {
+	f := newFixture(t)
+	f.lock("rtorrent")
+	f.write("/home/alice/.rtorrent.rc", swizzinRtorrentRC)
+	f.mkdir("/home/alice/torrents/rtorrent")
+	f.mkdir("/home/alice/.sessions")
+	f.mkdir("/home/alice/rwatch")
+	f.unit("rtorrent@alice.service", "[Service]\nUser=%i\n")
+	f.write("/etc/nginx/apps/rutorrent.conf", "location /rutorrent {\n  auth_basic \"What's the password?\";\n}\n")
+	res, err := readFixture(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil)
+	if err != nil {
+		t.Fatalf("discover.Read: %v", err)
+	}
+	raw, err := yaml.Marshal(res.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := plan.Parse(raw)
+	if err != nil {
+		t.Fatalf("the plan does not read back: %v\n%s", err, raw)
+	}
+	for from, to := range map[string]string{
+		"/home/alice/rwatch/*.torrent":  "/data/downloads/rwatch/*.torrent",
+		"/home/alice/torrents/rtorrent": "/data/downloads/torrents/rtorrent",
+		"/home/alice/.sessions":         "/config/sessions",
+	} {
+		if got, ok := p.Rewrite("rtorrent", from); !ok || got != to {
+			t.Errorf("Rewrite(%s) = %q (%v), want %s", from, got, ok, to)
+		}
+	}
+}
