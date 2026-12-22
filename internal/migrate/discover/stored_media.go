@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
@@ -16,12 +18,14 @@ import (
 const (
 	appJellyfin = "jellyfin"
 	appEmby     = "emby"
+
+	libraryRootRel = "root/default"
 )
 
 // jellyfinStoredPaths reads the library roots and item paths Jellyfin stored in
 // data/jellyfin.db: BaseItems.Path and the PathInfos inside BaseItems.Data.
 func (d *discovery) jellyfinStoredPaths(ctx context.Context, in *instance) ([]string, error) {
-	return d.sqliteStoredPaths(ctx, in, "data/jellyfin.db", func(ctx context.Context, db *sql.DB) ([]string, error) {
+	return d.withLibraryRoots(ctx, in, "data/jellyfin.db", func(ctx context.Context, db *sql.DB) ([]string, error) {
 		if ok, err := sqlitedb.HasTable(ctx, db, "BaseItems"); err != nil || !ok {
 			return nil, err
 		}
@@ -51,7 +55,7 @@ func (d *discovery) jellyfinStoredPaths(ctx context.Context, in *instance) ([]st
 // data/library.db: MediaItems.Path and the LibraryOptions PathInfos in
 // ItemExtradata.Value.
 func (d *discovery) embyStoredPaths(ctx context.Context, in *instance) ([]string, error) {
-	return d.sqliteStoredPaths(ctx, in, "data/library.db", func(ctx context.Context, db *sql.DB) ([]string, error) {
+	return d.withLibraryRoots(ctx, in, "data/library.db", func(ctx context.Context, db *sql.DB) ([]string, error) {
 		var out []string
 		if ok, err := sqlitedb.HasTable(ctx, db, "MediaItems"); err != nil {
 			return nil, err
@@ -99,6 +103,46 @@ func (d *discovery) embyStoredPaths(ctx context.Context, in *instance) ([]string
 		}
 		return out, rows.Err()
 	})
+}
+
+// withLibraryRoots adds the folders in root/default to what the database holds:
+// a Jellyfin before 10.11 keeps its items in another table.
+// https://github.com/jellyfin/jellyfin/blob/v10.10.0/MediaBrowser.Controller/Entities/CollectionFolder.cs GetLibraryOptionsPath
+func (d *discovery) withLibraryRoots(ctx context.Context, in *instance, rel string, read func(context.Context, *sql.DB) ([]string, error)) ([]string, error) {
+	out, err := d.sqliteStoredPaths(ctx, in, rel, read)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := in.config.Open(d.opt.Config)
+	if err != nil {
+		return out, nil
+	}
+	defer tree.Close()
+	libraries, err := tree.ReadDir(libraryRootRel)
+	if err != nil {
+		return out, nil
+	}
+	for _, lib := range libraries {
+		if !lib.IsDir() {
+			continue
+		}
+		raw, ok, err := d.configFile(in, path.Join(libraryRootRel, lib.Name(), "options.xml"))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		var options struct {
+			Paths []string `xml:"PathInfos>MediaPathInfo>Path"`
+		}
+		if err := xml.Unmarshal(raw, &options); err != nil {
+			d.note("%s's library file %s/%s/options.xml can't be read (%v), so box can't tell which folders it uses", in.name, libraryRootRel, lib.Name(), err)
+			continue
+		}
+		out = append(out, options.Paths...)
+	}
+	return out, nil
 }
 
 // sqliteStoredPaths copies one app's database and reads paths from the copy: a

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/swizzin/s5n/internal/homeguard"
+	"github.com/swizzin/s5n/internal/linktree"
 	"github.com/swizzin/s5n/internal/migrate/discover"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rtorrent"
@@ -68,7 +69,7 @@ var specs = map[string]spec{
 	"plex":         {catalog: "plex", own: systemOwned, systemDirs: []string{"/var/lib/plexmediaserver/Library/Application Support/Plex Media Server"}, defaultPort: 32400},
 	"tautulli":     {catalog: "tautulli", own: systemOwned, systemDirs: []string{"/opt/tautulli"}, defaultPort: 8181, defaultBase: "/tautulli"},
 	"navidrome":    {catalog: "navidrome", own: singleOwned, homeDirs: []string{".config/navidrome"}, defaultPort: 4533, defaultBase: "/navidrome"},
-	"syncthing":    {catalog: "syncthing", own: perUserOwned, homeDirs: []string{".config/syncthing"}, defaultPort: 8384, defaultBase: "/syncthing"},
+	"syncthing":    {catalog: "syncthing", own: perUserOwned, homeDirs: []string{".config/syncthing", ".local/state/syncthing"}, defaultPort: 8384, defaultBase: "/syncthing"},
 	"jfago":        {catalog: "jfa-go", own: systemOwned, systemDirs: []string{"/opt/jfago/config"}, defaultPort: 8056, defaultBase: "/jfa-go"},
 	"calibreweb":   {catalog: "calibre-web", own: systemOwned, systemDirs: []string{"/opt/calibreweb"}, defaultPort: 8083, defaultBase: "/calibreweb"}, //nolint:goconst // swizzin lock name
 	"bazarr":       {catalog: "bazarr", own: systemOwned, systemDirs: []string{"/opt/bazarr/data"}, defaultPort: 6767, defaultBase: "/bazarr"},
@@ -387,6 +388,17 @@ func (r *Reader) ownerCandidates(lock string, sp spec, s *snapshot, byName map[s
 				homes = append(homes, u.Name)
 			}
 		}
+		if len(homes) == 0 {
+			for _, u := range s.users {
+				if u.IsLogin() && u.Home != "" {
+					homes = append(homes, u.Name)
+				}
+			}
+			if len(homes) > 1 {
+				sort.Strings(homes)
+				return nil, fmt.Errorf("box can't tell which user %s belongs to: this server has %s. Run `swizdb set %s/owner <user>`, then run discover again", lock, strings.Join(homes, ", "), lock)
+			}
+		}
 	}
 	for _, name := range homes {
 		name = strings.TrimSpace(name)
@@ -690,6 +702,86 @@ func (r *Reader) buildApp(lock string, sp spec, owner homeguard.User, s *snapsho
 	return app, ep, nil
 }
 
+func (r *Reader) deadLink(dir, name string) (bool, error) {
+	rel, err := r.resolve(dir)
+	if err != nil {
+		return false, err
+	}
+	root, err := r.openRoot()
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	link := path.Join(rel, name)
+	target, err := root.Readlink(link)
+	if err != nil {
+		return false, err
+	}
+	if res, err := linktree.Resolve(dir, name, target); err == nil && res.Skip {
+		return true, nil
+	}
+	_, err = root.Stat(link)
+	return errors.Is(err, fs.ErrNotExist), nil
+}
+
+func (r *Reader) holdersOf(dirs []string) (map[string][]string, error) {
+	holders := map[string][]string{}
+	for _, dir := range dirs {
+		list, _, err := r.readDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range list {
+			if e.Type()&(fs.ModeSocket|fs.ModeNamedPipe) != 0 {
+				continue
+			}
+			if e.Type()&fs.ModeSymlink != 0 {
+				if dead, err := r.deadLink(dir, e.Name()); err != nil {
+					return nil, err
+				} else if dead {
+					continue
+				}
+			}
+			holders[e.Name()] = append(holders[e.Name()], path.Join(dir, e.Name()))
+		}
+	}
+	return holders, nil
+}
+
+func (r *Reader) mergeDirs(entries *[]discover.ConfigEntry, dirs []string, to string) error {
+	holders, err := r.holdersOf(dirs)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(holders))
+	for name := range holders {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		from := holders[name]
+		var trees []string
+		for _, p := range from {
+			ok, err := r.isDir(p)
+			if err != nil {
+				return err
+			}
+			if ok {
+				trees = append(trees, p)
+			}
+		}
+		target := path.Join(to, name)
+		if len(trees) > 1 {
+			if err := r.mergeDirs(entries, trees, target); err != nil {
+				return err
+			}
+			continue
+		}
+		*entries = append(*entries, discover.ConfigEntry{From: from[0], To: target, Dir: len(trees) == 1 && trees[0] == from[0]})
+	}
+	return nil
+}
+
 // buildTree maps one swizzin app's config files onto the chart's config root.
 //
 //nolint:gocognit // one case per supported app mapping its swizzin layout onto the chart config root.
@@ -742,8 +834,9 @@ func (r *Reader) buildTree(lock string, sp spec, owner homeguard.User) (discover
 	fail := func(err error) (discover.ConfigTree, error) { return discover.ConfigTree{}, err }
 	switch lock {
 	case "qbittorrent":
+		// https://github.com/qbittorrent/qBittorrent/blob/release-5.3.0/src/base/profile_p.cpp#L77-L105
 		dir := path.Join(home, ".config/qBittorrent")
-		if err := addDir(&entries, dir, "qBittorrent", true); err != nil {
+		if err := r.mergeDirs(&entries, []string{dir, path.Join(home, ".local/share/qBittorrent")}, "qBittorrent"); err != nil {
 			return fail(err)
 		}
 		if err := requireFile(dir, "qBittorrent.conf"); err != nil {
@@ -795,7 +888,8 @@ func (r *Reader) buildTree(lock string, sp spec, owner homeguard.User) (discover
 				return fail(err)
 			}
 		}
-		if err := addDir(&entries, path.Join(home, ".config/rutorrent"), rutorrentLock, false); err != nil {
+		profile := path.Join("share/users", owner.Name)
+		if err := addDir(&entries, path.Join("/srv/rutorrent", profile), path.Join(rutorrentLock, profile), false); err != nil {
 			return fail(err)
 		}
 	case "deluge":
@@ -901,7 +995,13 @@ func (r *Reader) buildTree(lock string, sp spec, owner homeguard.User) (discover
 			return fail(err)
 		}
 	case "syncthing":
+		// https://github.com/syncthing/syncthing/blob/v2.0.0/lib/locations/locations.go unixConfigDir
 		dir := path.Join(home, ".config/syncthing")
+		if ok, err := r.exists(path.Join(dir, "config.xml")); err != nil {
+			return fail(err)
+		} else if !ok {
+			dir = path.Join(home, ".local/state/syncthing")
+		}
 		if err := addDir(&entries, dir, ".", true); err != nil {
 			return fail(err)
 		}

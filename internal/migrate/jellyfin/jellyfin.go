@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -262,6 +263,8 @@ func (a *analysis) libraries(in rewrite.Input) error {
 
 const networkFile = "config/network.xml"
 
+var certificatePath = regexp.MustCompile(`<CertificatePath>[^<]+</CertificatePath>`)
+
 func (a *analysis) network(in rewrite.Input) error {
 	raw, err := os.ReadFile(filepath.Join(in.Dir, filepath.FromSlash(networkFile)))
 	if os.IsNotExist(err) {
@@ -274,6 +277,7 @@ func (a *analysis) network(in rewrite.Input) error {
 	for _, setting := range []string{"RequireHttps", "EnableHttps"} {
 		rewrote = strings.ReplaceAll(rewrote, "<"+setting+">true</"+setting+">", "<"+setting+">false</"+setting+">")
 	}
+	rewrote = certificatePath.ReplaceAllString(rewrote, "<CertificatePath />")
 	if rewrote != string(raw) {
 		a.libraryEdits = append(a.libraryEdits, fileEdit{file: networkFile, stored: string(raw), rewrote: rewrote})
 		a.notes = append(a.notes, "jellyfin: its own HTTPS is turned off, because box serves it over HTTPS")

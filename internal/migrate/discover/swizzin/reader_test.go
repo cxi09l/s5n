@@ -276,7 +276,7 @@ func TestSingleUserFixtureGoldenPlan(t *testing.T) {
 	if qbit.Owner.Name != "alice" || !qbit.Owner.Known || qbit.Owner.UID != 1000 || qbit.Owner.GID != 1000 {
 		t.Errorf("qbittorrent owner = %+v", qbit.Owner)
 	}
-	if got := qbit.Config.Entries; len(got) != 1 || got[0] != (discover.ConfigEntry{From: "/home/alice/.config/qBittorrent", To: "qBittorrent", Dir: true}) {
+	if got := qbit.Config.Entries; len(got) != 1 || got[0] != (discover.ConfigEntry{From: "/home/alice/.config/qBittorrent/qBittorrent.conf", To: "qBittorrent/qBittorrent.conf"}) {
 		t.Errorf("qbittorrent ConfigTree = %+v", got)
 	}
 	if len(qbit.Routes) != 1 || qbit.Routes[0].Path != "/qbittorrent" || qbit.Routes[0].Port != 8081 {

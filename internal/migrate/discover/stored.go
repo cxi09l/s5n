@@ -17,6 +17,7 @@ import (
 
 	"github.com/swizzin/s5n/internal/migrate/bencode"
 	"github.com/swizzin/s5n/internal/migrate/carry"
+	"github.com/swizzin/s5n/internal/migrate/phpser"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rtorrent"
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
@@ -566,7 +567,43 @@ func (d *discovery) rtorrentStoredPaths(in *instance) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	out = append(out, d.rutorrentFolders(in)...)
 	return append(out, d.rtorrentSessionPaths(in)...), nil
+}
+
+func (d *discovery) rutorrentFolders(in *instance) []string {
+	if in.kind != plan.Swizzin || d.inv.Layout == nil {
+		return nil
+	}
+	settings := path.Join("rutorrent/share/users", d.inv.Layout.User, "settings")
+	tree, err := in.config.Open(d.opt.Config)
+	if err != nil {
+		return nil
+	}
+	defer tree.Close()
+	files, err := tree.ReadDir(settings)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name(), ".dat") {
+			continue
+		}
+		raw, ok, err := d.configFile(in, path.Join(settings, f.Name()))
+		if err != nil || !ok {
+			continue
+		}
+		_, _, _ = phpser.Walk(raw, func(s string) (string, bool) {
+			if strings.HasPrefix(s, path.Clean(d.inv.Layout.Home)+"/") {
+				if info, err := d.swizzinLstat(s); err == nil && info.IsDir() {
+					out = append(out, s)
+				}
+			}
+			return s, false
+		})
+	}
+	return out
 }
 
 func (d *discovery) rtorrentRCPaths(in *instance) ([]string, error) {
@@ -908,14 +945,14 @@ func (d *discovery) nzbgetHostPath(in *instance, f *nzbconf.File, value string) 
 
 func (d *discovery) plexStoredPaths(ctx context.Context, in *instance) ([]string, error) {
 	var out []string
-	home := ""
+	home, found := "", false
 	for _, candidate := range carry.PlexHomeDirs {
 		if d.configHas(in, path.Join(candidate, carry.PlexPrefsName)) || d.configHas(in, path.Join(candidate, carry.PlexDBRel)) {
-			home = candidate
+			home, found = candidate, true
 			break
 		}
 	}
-	if home == "" {
+	if !found {
 		return nil, nil
 	}
 	if raw, ok, err := d.configFile(in, path.Join(home, carry.PlexPrefsName)); err != nil {
