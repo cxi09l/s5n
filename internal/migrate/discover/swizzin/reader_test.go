@@ -491,10 +491,9 @@ func TestRefusalMatrix(t *testing.T) {
 			"split emby without matching db",
 			func(f *fixture) {
 				f.lock("emby")
-				f.mkdir("/etc/emby")
 				f.mkdir("/var/lib/emby")
 			},
-			[]string{"/etc/emby", "/var/lib/emby", "data/library.db"},
+			[]string{"/var/lib/emby/data/library.db"},
 		},
 		{
 			"catalog lock with missing config",

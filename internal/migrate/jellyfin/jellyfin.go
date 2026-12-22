@@ -95,6 +95,9 @@ func analyse(ctx context.Context, in rewrite.Input, db *sql.DB) (sqlitedb.Analys
 	if err := a.libraries(in); err != nil {
 		return nil, err
 	}
+	if err := a.network(in); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
@@ -253,6 +256,27 @@ func (a *analysis) libraries(in rewrite.Input) error {
 		// else, and a newline this package added would be read as part of it.
 		a.libraryEdits = append(a.libraryEdits, fileEdit{file: link, stored: string(raw), rewrote: strings.Replace(string(raw), stored, moved, 1)})
 		a.fileChanges = append(a.fileChanges, fileChange{file: link, where: stateKey, count: 1})
+	}
+	return nil
+}
+
+const networkFile = "config/network.xml"
+
+func (a *analysis) network(in rewrite.Input) error {
+	raw, err := os.ReadFile(filepath.Join(in.Dir, filepath.FromSlash(networkFile)))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("jellyfin: %s: %w", networkFile, err)
+	}
+	rewrote := string(raw)
+	for _, setting := range []string{"RequireHttps", "EnableHttps"} {
+		rewrote = strings.ReplaceAll(rewrote, "<"+setting+">true</"+setting+">", "<"+setting+">false</"+setting+">")
+	}
+	if rewrote != string(raw) {
+		a.libraryEdits = append(a.libraryEdits, fileEdit{file: networkFile, stored: string(raw), rewrote: rewrote})
+		a.notes = append(a.notes, "jellyfin: its own HTTPS is turned off, because box serves it over HTTPS")
 	}
 	return nil
 }

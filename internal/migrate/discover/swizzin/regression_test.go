@@ -249,7 +249,7 @@ func TestStopProofIncludesDelugedAndEmbyServer(t *testing.T) {
 			setup: func(f *fixture) {
 				f.lock("emby")
 				f.owner("emby", "alice")
-				f.mkdir("/etc/emby")
+				f.mkdir("/var/lib/emby/config")
 				f.mkdir("/var/lib/emby/data")
 				f.write("/var/lib/emby/data/library.db", "x")
 				f.unit("emby-server.service", "[Service]\nUser=emby\n")
@@ -317,7 +317,7 @@ func TestSystemOwnedAppsUseTheBoxOwner(t *testing.T) {
 		}},
 		{"emby", func(f *fixture) {
 			f.lock("emby")
-			f.mkdir("/etc/emby")
+			f.mkdir("/var/lib/emby/config")
 			f.mkdir("/var/lib/emby/data")
 			f.write("/var/lib/emby/data/library.db", "x")
 			f.unit("emby-server.service", "[Service]\nUser=emby\n")

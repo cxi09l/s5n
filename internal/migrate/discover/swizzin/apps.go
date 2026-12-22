@@ -73,7 +73,7 @@ var specs = map[string]spec{
 	"calibreweb":   {catalog: "calibre-web", own: systemOwned, systemDirs: []string{"/opt/calibreweb"}, defaultPort: 8083, defaultBase: "/calibreweb"}, //nolint:goconst // swizzin lock name
 	"bazarr":       {catalog: "bazarr", own: systemOwned, systemDirs: []string{"/opt/bazarr/data"}, defaultPort: 6767, defaultBase: "/bazarr"},
 	"jellyfin":     {catalog: "jellyfin", own: systemOwned, systemDirs: []string{"/etc/jellyfin"}, defaultPort: 8096, defaultBase: "/jellyfin"},
-	"emby":         {catalog: "emby", own: systemOwned, systemDirs: []string{"/etc/emby"}, defaultPort: 8096, defaultBase: "/emby"},
+	"emby":         {catalog: "emby", own: systemOwned, systemDirs: []string{"/var/lib/emby"}, defaultPort: 8096, defaultBase: "/emby"},
 }
 
 // absentFromSwizzin are catalog apps swizzin 1bb1321 never installs.
@@ -117,8 +117,10 @@ func (r *Reader) layoutRefusal(lock string) error {
 		}
 	case "emby":
 		db := "/var/lib/emby/data/library.db"
-		if err := requireSplitDB(r, lock, "/etc/emby", db, "data/library.db"); err != nil {
+		if ok, err := r.exists(db); err != nil {
 			return err
+		} else if !ok {
+			return fmt.Errorf("emby has no library database at %s. Open Emby in swizzin once, then run discover again", db)
 		}
 	}
 	return nil
@@ -935,15 +937,21 @@ func (r *Reader) buildTree(lock string, sp spec, owner homeguard.User) (discover
 		if err := addDir(&entries, "/var/lib/jellyfin/data", "data", true); err != nil {
 			return fail(err)
 		}
-		if err := addDir(&entries, "/var/lib/jellyfin/root", "root", false); err != nil {
-			return fail(err)
+		for _, dir := range []string{"root", "plugins", "metadata"} {
+			if err := addDir(&entries, path.Join("/var/lib/jellyfin", dir), dir, false); err != nil {
+				return fail(err)
+			}
 		}
 	case "emby":
-		if err := addDir(&entries, "/etc/emby", "config", true); err != nil {
-			return fail(err)
+		for _, dir := range []string{"config", "data"} {
+			if err := addDir(&entries, path.Join("/var/lib/emby", dir), dir, true); err != nil {
+				return fail(err)
+			}
 		}
-		if err := addDir(&entries, "/var/lib/emby/data", "data", true); err != nil {
-			return fail(err)
+		for _, dir := range []string{"root", "plugins", "metadata"} {
+			if err := addDir(&entries, path.Join("/var/lib/emby", dir), dir, false); err != nil {
+				return fail(err)
+			}
 		}
 	default:
 		return fail(fmt.Errorf("%s is not a supported swizzin app", lock))
