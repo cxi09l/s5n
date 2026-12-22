@@ -24,6 +24,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/carry"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
+	"github.com/swizzin/s5n/internal/safefs"
 )
 
 func init() { rewrite.Register("plex", rewriter{runPass}) }
@@ -138,13 +139,16 @@ func moveHome(dir, support string) error {
 	if support == supportDir {
 		return nil
 	}
-	from := filepath.Join(dir, filepath.FromSlash(support))
-	entries, err := os.ReadDir(from)
+	at, err := safefs.OpenAnchor(dir)
 	if err != nil {
 		return fmt.Errorf("plex: %w", err)
 	}
-	to := filepath.Join(dir, filepath.FromSlash(supportDir))
-	if err := os.MkdirAll(to, 0o755); err != nil {
+	defer at.Close()
+	entries, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(support)))
+	if err != nil {
+		return fmt.Errorf("plex: %w", err)
+	}
+	if err := at.Root().MkdirAll(supportDir, 0o755); err != nil {
 		return fmt.Errorf("plex: %w", err)
 	}
 	top, _, _ := strings.Cut(supportDir, "/")
@@ -152,12 +156,12 @@ func moveHome(dir, support string) error {
 		if support == "" && e.Name() == top {
 			continue
 		}
-		if err := os.Rename(filepath.Join(from, e.Name()), filepath.Join(to, e.Name())); err != nil {
+		if err := at.Root().Rename(path.Join(support, e.Name()), path.Join(supportDir, e.Name())); err != nil {
 			return fmt.Errorf("plex: move its home to %s: %w", supportDir, err)
 		}
 	}
 	if support != "" {
-		return os.Remove(from)
+		return at.Root().Remove(support)
 	}
 	return nil
 }

@@ -376,6 +376,9 @@ func migrateApply(ctx context.Context, file string, o *migrateApplyFlags, out sa
 			if !rehearsal {
 				reportSwizzinRestart(out, rollbackUnits(opened))
 			}
+			if err != nil {
+				out.Rows([]say.Row{{Mark: say.MarkNeeds, Facts: []string{"your apps and folders have moved, but s5n didn't finish starting", "see what is wrong, fix it, then run `sudo box apply`"}, Command: "sudo box status"}})
+			}
 			return err
 		},
 	}
