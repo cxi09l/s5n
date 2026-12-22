@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swizzin/s5n/internal/migrate/rewrite"
 	"github.com/swizzin/s5n/internal/wiring"
 )
 
@@ -518,5 +519,22 @@ func TestRehearsalRenamesNothingAndStopsTheTorrents(t *testing.T) {
 		if !strings.Contains(conf, want) {
 			t.Errorf("the rehearsal conf has no %q:\n%s", want, conf)
 		}
+	}
+}
+
+func TestEachDownloadClientHasItsOwnPlace(t *testing.T) {
+	apps := map[string]string{"radarr": "radarr", "qbittorrent": "qbittorrent", "sabnzbd": "sabnzbd"}
+	client := func(id int, target string) rewrite.Owned {
+		return rewrite.Owned{Kind: kindDownloadClient, ID: id, Name: target, Target: target}
+	}
+	rec, seeded, err := seedOwned(nil, []rewrite.Report{{App: "radarr", Owned: []rewrite.Owned{
+		client(1, "qbittorrent"), client(2, "sabnzbd"), client(3, "qbittorrent"),
+	}}}, apps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.ArrDownloadClientID("radarr") != 1 || rec.ArrSabnzbdClientID("radarr") != 2 || len(seeded) != 2 {
+		t.Fatalf("qBittorrent %d, SABnzbd %d, seeded %d; want 1, 2 and a second qBittorrent left alone",
+			rec.ArrDownloadClientID("radarr"), rec.ArrSabnzbdClientID("radarr"), len(seeded))
 	}
 }

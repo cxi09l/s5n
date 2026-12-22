@@ -141,6 +141,9 @@ func (p *Plan) checkHomeMoveRules(users []homeguard.User, root string) []string 
 	for _, name := range p.appNames() {
 		app := p.Apps[name]
 		for i, r := range app.Paths {
+			if r.Default && r.From == r.To {
+				continue
+			}
 			at := fmt.Sprintf("apps.%s paths[%d]", name, i)
 			if ruleEntersHome(r.To, users) {
 				problems = append(problems, fmt.Sprintf("%s: to %s maps into a login home, which box cannot mount into apps; map it under the data root", at, r.To))

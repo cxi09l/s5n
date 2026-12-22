@@ -33,13 +33,19 @@ func seedOwned(data []byte, reports []rewrite.Report, apps map[string]string) (*
 		return nil, nil, err
 	}
 	var seeded []rewrite.Owned
+	adopted := map[string]bool{}
 	for _, rep := range reports {
 		for _, o := range rep.Owned {
 			// Holder is the app storing the connection; Target is what it now points
 			// at.
+			slot := rep.App + "/" + apps[o.Target]
+			if o.Kind == kindDownloadClient && adopted[slot] {
+				continue
+			}
 			if err := place(rec, rep.App, o, apps); err != nil {
 				return nil, nil, err
 			}
+			adopted[slot] = true
 			seeded = append(seeded, o)
 		}
 	}
@@ -52,18 +58,38 @@ func seedOwned(data []byte, reports []rewrite.Report, apps map[string]string) (*
 	return rec, seeded, nil
 }
 
+const kindDownloadClient = "downloadclient"
+
+type arrClientSlot struct {
+	get func(*wiring.OwnedRecord, string) int
+	set func(*wiring.OwnedRecord, string, int)
+}
+
+var arrClientSlots = map[string]arrClientSlot{
+	appQBittorrent:  {(*wiring.OwnedRecord).ArrDownloadClientID, (*wiring.OwnedRecord).SetArrDownloadClientID},
+	appSabnzbd:      {(*wiring.OwnedRecord).ArrSabnzbdClientID, (*wiring.OwnedRecord).SetArrSabnzbdClientID},
+	appNzbget:       {(*wiring.OwnedRecord).ArrNzbgetClientID, (*wiring.OwnedRecord).SetArrNzbgetClientID},
+	appTransmission: {(*wiring.OwnedRecord).ArrTransmissionClientID, (*wiring.OwnedRecord).SetArrTransmissionClientID},
+	appRtorrent:     {(*wiring.OwnedRecord).ArrRtorrentClientID, (*wiring.OwnedRecord).SetArrRtorrentClientID},
+	appDeluge:       {(*wiring.OwnedRecord).ArrDelugeClientID, (*wiring.OwnedRecord).SetArrDelugeClientID},
+}
+
 // place files one connection under wiring's key: the storing instance, or PBH's
 func place(rec *wiring.OwnedRecord, holder string, o rewrite.Owned, apps map[string]string) error {
 	app := apps[holder]
 	switch o.Kind {
-	case "downloadclient":
+	case kindDownloadClient:
 		if app != appSonarr && app != appRadarr && app != appLidarr {
 			return fmt.Errorf("%s (%s): this box has no place in owned.json for a %s on %s", holder, app, o.Kind, app)
 		}
-		if prev := rec.ArrDownloadClientID(holder); prev != 0 && prev != o.ID {
+		slot, ok := arrClientSlots[apps[o.Target]]
+		if !ok {
+			return fmt.Errorf("%s: the download client %q now points at %q, and owned.json has no place for one", holder, o.Name, o.Target)
+		}
+		if prev := slot.get(rec, holder); prev != 0 && prev != o.ID {
 			return ownedConflict(holder, "download client", prev, o.ID)
 		}
-		rec.SetArrDownloadClientID(holder, o.ID)
+		slot.set(rec, holder, o.ID)
 		return nil
 	case "application":
 		if app != appProwlarr {

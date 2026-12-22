@@ -1039,3 +1039,42 @@ func TestAFolderThatAppearsAfterTheMoves(t *testing.T) {
 		})
 	}
 }
+
+func movedLibraryFixture(t *testing.T) *moveFixture {
+	t.Helper()
+	f := newMoveFixture(t)
+	f.target1 = filepath.Join(f.dataRoot, "media", "media")
+	f.p.HomeMoves[0].To = f.target1
+	f.p.Data[0].Media = "media"
+	f.p.Data[0].Folders = []plan.MediaFolder{{From: "media/TV", To: "tv"}}
+	if _, err := Run(t.Context(), f.p, f.raw, f.env(&fakeValues{fail: os.ErrPermission}, yes(t, &Summary{}))); err == nil {
+		t.Fatal("Run succeeded although the values editor refused")
+	}
+	if !exists(filepath.Join(f.dataRoot, "media", "tv", "show.mkv")) || exists(f.target1) {
+		t.Fatal("want the show in media/tv and the emptied media/media removed")
+	}
+	return f
+}
+
+func TestRollbackAfterTheWholeLibraryMovedOutOfItsFolder(t *testing.T) {
+	f := movedLibraryFixture(t)
+	if _, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	for _, p := range []string{"Media/TV/show.mkv", "torrents/qbittorrent/a.mkv"} {
+		if !exists(filepath.Join(f.home, p)) {
+			t.Errorf("rollback did not put %s back", p)
+		}
+	}
+}
+
+func TestApplyResumesAfterTheWholeLibraryMovedOutOfItsFolder(t *testing.T) {
+	f := movedLibraryFixture(t)
+	values := &fakeValues{}
+	if _, err := Run(t.Context(), f.p, f.raw, f.env(values, yes(t, &Summary{}))); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if len(values.enabled()) != 2 || !exists(filepath.Join(f.dataRoot, "media", "tv", "show.mkv")) {
+		t.Fatalf("enabled %v; want both apps on and the show in place", values.enabled())
+	}
+}

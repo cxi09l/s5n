@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -179,4 +180,8 @@ func saveJournal(config *safefs.Anchor, name string, j *Journal) error {
 // journalEntryLabel names an entry the way a refusal or report reads it.
 func journalEntryLabel(e JournalEntry) string {
 	return e.From + " -> " + e.To
+}
+
+func (j *Journal) removed(e JournalEntry) bool {
+	return e.Phase == journalDone && slices.Contains(j.RemovedDirs, e.To)
 }

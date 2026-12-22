@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -418,6 +419,7 @@ func preflightJournal(j *Journal, jpath string, expected *Journal, env Env, data
 				continue
 			}
 			items = append(items, fmt.Sprintf("the migration journal %s has a conflicting entry %s: both %s and %s exist, so apply will not guess which is which", jpath, journalEntryLabel(e), e.From, e.To))
+		case !fromExists && !toExists && j.removed(e):
 		case !fromExists && !toExists:
 			if !waitingOnPending(e.From) {
 				items = append(items, fmt.Sprintf("the migration journal %s has a conflicting entry %s: neither %s nor %s exists, so apply cannot infer what happened", jpath, journalEntryLabel(e), e.From, e.To))
@@ -585,7 +587,10 @@ func preflightHomeMoves(p *plan.Plan, env Env, data *safefs.Anchor, j *Journal) 
 			continue
 		}
 		if j != nil && known && state == "done" {
-			if info, exists, lerr := lstatAt(env, data, expectedMoveTarget(p, env, m)); lerr != nil || !exists {
+			target := expectedMoveTarget(p, env, m)
+			if info, exists, lerr := lstatAt(env, data, target); lerr == nil && !exists && slices.Contains(j.RemovedDirs, target) {
+				continue
+			} else if lerr != nil || !exists {
 				items = append(items, fmt.Sprintf("homeMoves: target %s is missing, and the migration journal records it done: %v", to, lerr))
 			} else if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
 				items = append(items, fmt.Sprintf("homeMoves: target %s is not a directory, and the migration journal records it done", to))
@@ -674,7 +679,7 @@ func journalHomeMoveState(j *Journal, index int, from string) (string, bool) {
 				return "pending", true
 			}
 			pending = true
-		case !fromExists && toExists:
+		case !fromExists && (toExists || j.removed(e)):
 			if i == index && path.Clean(e.From) == from {
 				return "done", true
 			}
@@ -1109,6 +1114,11 @@ func (m *migration) runJournalEntries() error {
 				return err
 			}
 			continue
+		case !fromExists && !toExists && m.journal.removed(*e):
+			if err := m.recordMoveKey(e.Key); err != nil {
+				return err
+			}
+			continue
 		case !fromExists && !toExists:
 			return fmt.Errorf("moves: journal entry %s has neither %s nor %s: apply stops rather than guess what happened (journal %s)", journalEntryLabel(*e), e.From, e.To, m.journalPath)
 		case fromExists && toExists && !emptyTarget:
@@ -1202,12 +1212,11 @@ func (m *migration) runJournalEntries() error {
 						return derr
 					}
 					if empty, eerr := rootEmptyDir(da.Root(), parent); eerr == nil && empty {
-						if rerr := da.Root().Remove(parent); rerr == nil {
-							m.journal.RemovedDirs = append(m.journal.RemovedDirs, da.Path(parent))
-							if err := m.saveMoveJournal(); err != nil {
-								return err
-							}
+						m.journal.RemovedDirs = append(m.journal.RemovedDirs, da.Path(parent))
+						if err := m.saveMoveJournal(); err != nil {
+							return err
 						}
+						_ = da.Root().Remove(parent)
 					}
 				}
 			}

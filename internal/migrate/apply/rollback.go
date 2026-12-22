@@ -262,6 +262,9 @@ func validateRollbackEntries(env Env, data *safefs.Anchor, j *Journal, jpath str
 		if fromExists && toExists {
 			return fmt.Errorf("the migration journal %s has a conflicting entry %s: both %s and %s exist, so rollback will not guess", jpath, journalEntryLabel(e), e.From, e.To)
 		}
+		if !fromExists && !toExists && j.removed(e) {
+			continue
+		}
 		if !fromExists && !toExists {
 			return fmt.Errorf("the migration journal %s has a conflicting entry %s: neither %s nor %s exists, so rollback cannot infer what happened", jpath, journalEntryLabel(e), e.From, e.To)
 		}
