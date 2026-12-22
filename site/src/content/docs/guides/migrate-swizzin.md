@@ -15,13 +15,20 @@ be down for the whole move.
 
 You need:
 
-- One swizzin user. A server with more than one is refused.
+- A single swizzin user. box can't migrate a server with several users yet.
 - A domain name pointing at the server, and a wildcard for the names under it
   (`example.com` and `*.example.com`).
 - Room for a second copy of your apps' settings. Plex and Jellyfin metadata is usually the
   biggest part.
 - Nothing else that needs nginx. s5n takes over ports 80 and 443, so any other site on the
   server will go offline.
+
+The migration will have the best chance of success if you are well organized. Before you
+start, we recommend:
+
+- keeping downloads in one folder and media in another
+- pointing your apps at real folders, not symlinks
+- removing library folders and torrents whose files are gone
 
 :::note[Two commands called box]
 swizzin has its own `box` command. Once you install s5n's, `sudo box` runs s5n's. swizzin's
@@ -70,10 +77,12 @@ so, and the app will build it again.
   that use Navidrome need a new password, which box prints once at the end. Keep it.
 - **NZBGet's queue.** Its settings, scripts and finished downloads move. Let the queue finish
   first.
-- **jfa-go without Jellyfin.** s5n's jfa-go only works with Jellyfin. If yours uses Emby, remove it in
-  swizzin first.
+- **jfa-go with Emby.** s5n can only set up jfa-go with Jellyfin for now. If yours uses Emby,
+  remove it in swizzin first.
 - **Your home folder and SSH access.** Both stay as they are.
-- **Folders outside your home.** Apps keep using them from where they are.
+- **Folders outside your home, such as a second disk.** The files stay where they are. box adds
+  the folder as an [extra mount](/guides/configure/#extra-mounts), and your apps will see it at
+  `/data/<name>`. The report shows each one.
 
 ## 1. See what will happen
 
@@ -96,7 +105,7 @@ box will stop here if it finds something it can't move safely. The usual reasons
 | One folder in your home holds both downloads and media | Move one of them to its own folder, and update the app that uses it. |
 | Downloads or media in a hidden folder, such as `~/.downloads` | Move them to a normal folder, and update the app that uses it. |
 | A downloads or media folder that is a link | Point the app at the real folder instead. If that's outside your home, it will stay where it is. |
-| A second disk mounted inside your home, such as `~/disk2` | Mount it somewhere else, such as `/mnt/disk2`, and update the apps that use it. Its files will stay on that disk. |
+| A second disk mounted inside your home, such as `~/disk2` | Mount it somewhere else, such as `/mnt/disk2`, and update the apps that use it. box will add it as an [extra mount](/guides/configure/#extra-mounts), and its files will stay on that disk. |
 | An app that uses your whole home as a folder | Point it at a folder inside your home. |
 | More than one login on the server, and an app box can't match to one | Run the `swizdb set` command box prints, with your swizzin user. |
 | Your folders and the new ones are on different disks | Move the folder onto the disk box named. box won't copy it, because that would break your hardlinks. |
