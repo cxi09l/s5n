@@ -14,6 +14,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/discover"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
+	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 	"github.com/swizzin/s5n/internal/safefs"
 	"github.com/swizzin/s5n/internal/seedpath"
 )
@@ -80,12 +81,43 @@ func arrXML(port int, base, branch string) string {
 	return fmt.Sprintf("<Config>\n<LogLevel>info</LogLevel>\n<UpdateMechanism>BuiltIn</UpdateMechanism>\n<BindAddress>127.0.0.1</BindAddress>\n<Port>%d</Port>\n<SslPort>9898</SslPort>\n<EnableSsl>False</EnableSsl>\n<LaunchBrowser>False</LaunchBrowser>\n<ApiKey>0123456789abcdef</ApiKey>\n<AuthenticationMethod>None</AuthenticationMethod>\n<UrlBase>%s</UrlBase>\n<Branch>%s</Branch>\n</Config>\n", port, base, branch)
 }
 
+var arrTables = []string{
+	`CREATE TABLE Applications (Id INTEGER PRIMARY KEY, Name TEXT, SyncLevel INTEGER, Implementation TEXT, Settings TEXT)`,
+	`CREATE TABLE Series (Id INTEGER PRIMARY KEY, Path TEXT)`,
+	`CREATE TABLE Movies (Id INTEGER PRIMARY KEY, Path TEXT)`,
+	`CREATE TABLE Collections (Id INTEGER PRIMARY KEY, RootFolderPath TEXT)`,
+	`CREATE TABLE Artists (Id INTEGER PRIMARY KEY, Path TEXT)`,
+	`CREATE TABLE Albums (Id INTEGER PRIMARY KEY, Title TEXT)`,
+	`CREATE TABLE TrackFiles (Id INTEGER PRIMARY KEY, Path TEXT, AlbumId INTEGER)`,
+	`CREATE TABLE ImportLists (Id INTEGER PRIMARY KEY, Name TEXT, EnableAutomaticAdd INTEGER, Implementation TEXT, Settings TEXT, RootFolderPath TEXT)`,
+	`CREATE TABLE RemotePathMappings (Id INTEGER PRIMARY KEY, Host TEXT, RemotePath TEXT, LocalPath TEXT)`,
+	`CREATE TABLE DownloadClients (Id INTEGER PRIMARY KEY, Name TEXT, Enable INTEGER, Implementation TEXT, Settings TEXT)`,
+	`CREATE TABLE Notifications (Id INTEGER PRIMARY KEY, Name TEXT, Implementation TEXT, Settings TEXT)`,
+	`CREATE TABLE Config (Id INTEGER PRIMARY KEY, Key TEXT, Value TEXT)`,
+	`CREATE TABLE Commands (Id INTEGER PRIMARY KEY, Name TEXT, Status INTEGER, Body TEXT)`,
+	`CREATE TABLE History (Id INTEGER PRIMARY KEY, SourceTitle TEXT, Data TEXT)`,
+	`CREATE TABLE DownloadHistory (Id INTEGER PRIMARY KEY, SourceTitle TEXT, Data TEXT)`,
+}
+
+func (f *fixture) realDB(from, logical string, stmts ...string) {
+	f.t.Helper()
+	raw, err := os.ReadFile(from)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.write(logical, string(raw))
+	f.sqlite(logical, stmts...)
+}
+
 func (f *fixture) arr(lock, app string, port int, branch, root string) {
 	f.lock(lock)
 	f.home(".config/"+app+"/config.xml", arrXML(port, lock, branch))
 	f.sqlite(stockHome+"/.config/"+app+"/"+lock+".db",
 		`CREATE TABLE "RootFolders" ("Id" INTEGER PRIMARY KEY, "Path" TEXT NOT NULL)`,
 		`INSERT INTO "RootFolders" ("Path") VALUES ('`+stockHome+"/"+root+`')`)
+	f.sqlite(stockHome+"/.config/"+app+"/"+lock+".db", arrTables...)
+	table := map[string]string{"sonarr": "Series", "radarr": "Movies", "lidarr": "Artists"}[lock]
+	f.sqlite(stockHome+"/.config/"+app+"/"+lock+".db", `INSERT INTO `+table+` (Path) VALUES ('`+stockHome+"/"+root+`/Title')`)
 	f.dirs(root)
 	f.enabled(lock+".service", "", "[Service]\nUser=alice\nGroup=alice\nType=simple\nExecStart=/opt/"+app+"/"+app+" -nobrowser -data="+stockHome+"/.config/"+app+"\n")
 	f.proxy(lock, "/"+lock, fmt.Sprintf("http://127.0.0.1:%d", port))
@@ -265,7 +297,7 @@ var stockApps = []stockApp{
 			f.lock("prowlarr")
 			f.swizdb("prowlarr/owner", "alice")
 			f.home(".config/Prowlarr/config.xml", arrXML(9696, "prowlarr", "develop"))
-			f.sqlite(stockHome+"/.config/Prowlarr/prowlarr.db", `CREATE TABLE "Indexers" ("Id" INTEGER PRIMARY KEY)`)
+			f.sqlite(stockHome+"/.config/Prowlarr/prowlarr.db", arrTables...)
 			f.enabled("prowlarr.service", "", "[Service]\nUser=alice\nExecStart=/opt/Prowlarr/Prowlarr -nobrowser -data=/home/alice/.config/Prowlarr\n")
 			f.proxy("prowlarr", "/prowlarr", "http://127.0.0.1:9696")
 		},
@@ -413,7 +445,8 @@ var stockApps = []stockApp{
 			f.systemUser("jellyfin", 995, "/var/lib/jellyfin")
 			f.write("/etc/jellyfin/network.xml", "<NetworkConfiguration>\n<RequireHttps>true</RequireHttps>\n<CertificatePath>/home/alice/.ssl/alice-self-signed.pfx</CertificatePath>\n<BaseUrl>/jellyfin</BaseUrl>\n<HttpServerPortNumber>8096</HttpServerPortNumber>\n<HttpsPortNumber>8920</HttpsPortNumber>\n<EnableHttps>true</EnableHttps>\n</NetworkConfiguration>\n")
 			f.home(".ssl/alice-self-signed.pfx", "pfx")
-			f.sqlite("/var/lib/jellyfin/data/jellyfin.db", `CREATE TABLE Users (Id TEXT)`)
+			f.realDB("../../jellyfin/testdata/jellyfin-12.4.db", "/var/lib/jellyfin/data/jellyfin.db",
+				`UPDATE BaseItems SET Path = replace(Path, '/config', '/var/lib/jellyfin') WHERE Path LIKE '/config%'`)
 			f.write("/var/lib/jellyfin/root/default/Movies/movies.mblink", "/home/alice/media/Movies")
 			f.write("/var/lib/jellyfin/root/default/Movies/options.xml", "<LibraryOptions><PathInfos><MediaPathInfo><Path>/home/alice/media/Movies</Path></MediaPathInfo></PathInfos></LibraryOptions>\n")
 			f.dirs("media/Movies")
@@ -429,7 +462,7 @@ var stockApps = []stockApp{
 			f.lock("emby")
 			f.systemUser("emby", 994, "/var/lib/emby")
 			f.write("/var/lib/emby/config/system.xml", "<ServerConfiguration><HttpServerPortNumber>8096</HttpServerPortNumber></ServerConfiguration>\n")
-			f.sqlite("/var/lib/emby/data/library.db", `CREATE TABLE MediaItems (Path TEXT)`)
+			f.realDB("../../emby/testdata/emby-4.10.3.0.db", "/var/lib/emby/data/library.db")
 			f.write("/var/lib/emby/root/default/Movies/movies.mblink", "/home/alice/media/Movies")
 			f.write("/var/lib/emby/root/default/Movies/options.xml", "<LibraryOptions><PathInfos><MediaPathInfo><Path>/home/alice/media/Movies</Path></MediaPathInfo></PathInfos></LibraryOptions>\n")
 			f.write("/etc/emby-server.conf", "EMBY_USER=alice\nEMBY_GROUP=alice\n")
@@ -445,18 +478,15 @@ var settingsUnchecked = map[string]string{
 	"plex":      "needs Plex's own image",
 	"autobrr":   "stub database",
 	"bazarr":    "stub database",
-	"emby":      "stub database",
-	"jellyfin":  "stub database",
-	"lidarr":    "stub database",
 	"navidrome": "stub database",
 	"nzbhydra2": "stub settings",
-	"prowlarr":  "stub database",
-	"radarr":    "stub database",
-	"sonarr":    "stub database",
 }
 
+var rutorrentLeft string
+
 func inert(rel, line string) bool {
-	return rel == "rtorrent/.rtorrent.rc" ||
+	return rutorrentLeft != "" && strings.HasSuffix(rel, "autotools.dat") && strings.Contains(line, rutorrentLeft) ||
+		rel == "rtorrent/.rtorrent.rc" ||
 		rel == "nzbget/nzbget.conf" && (strings.HasPrefix(line, "SecureCert=") || strings.HasPrefix(line, "SecureKey="))
 }
 
@@ -511,6 +541,17 @@ func checkAppSettings(t *testing.T, f *fixture, at *safefs.Anchor, in rewrite.In
 	err = filepath.WalkDir(in.Dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
+		}
+		if strings.HasSuffix(p, ".db") {
+			db, err := sqlitedb.OpenReadWrite(t.Context(), p)
+			if err != nil {
+				return err
+			}
+			_, err = db.Exec("VACUUM")
+			db.Close()
+			if err != nil {
+				return fmt.Errorf("vacuum %s: %w", p, err)
+			}
 		}
 		raw, err := os.ReadFile(p)
 		if err != nil {
@@ -672,7 +713,7 @@ func TestStockSwizzinCommonChanges(t *testing.T) {
 		if err := os.Symlink("../../mnt/storage/media", f.path(stockHome+"/media")); err != nil {
 			t.Fatal(err)
 		}
-		refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "/home/alice/media is a symlink", "the folder it leads to")
+		refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "sonarr uses /home/alice/media/TV", "/home/alice/media is a link to ../../mnt/storage/media")
 	})
 	t.Run("sonarr root folder is the home", func(t *testing.T) {
 		apps := stockByLock("qbittorrent", "sonarr")
@@ -737,6 +778,123 @@ func TestRutorrentCarriesTheUsersSettingsOnly(t *testing.T) {
 	}
 }
 
+func TestALinkInsideTheLibraryIsRefused(t *testing.T) {
+	f := stockFixture(t, stockByLock("qbittorrent", "sonarr")...)
+	if err := os.RemoveAll(f.path(stockHome + "/media/TV")); err != nil {
+		t.Fatal(err)
+	}
+	f.dirs("torrents/tvlib")
+	if err := os.Symlink("../torrents/tvlib", f.path(stockHome+"/media/TV")); err != nil {
+		t.Fatal(err)
+	}
+	refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "sonarr uses /home/alice/media/TV", "is a link to ../torrents/tvlib")
+}
+
+func TestQbittorrentsLinkedFolderIsRefusedInWords(t *testing.T) {
+	for _, target := range []string{"/home/alice/bt", "../../../bt"} {
+		f := stockFixture(t, stockByLock("qbittorrent")...)
+		link := f.path(stockHome + "/.local/share/qBittorrent/BT_backup")
+		if err := os.RemoveAll(link); err != nil {
+			t.Fatal(err)
+		}
+		f.home("bt/a.fastresume", "x")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "BT_backup is a link to "+target, "Replace it with the real")
+	}
+}
+
+func TestALinkBelowALibraryIsRefused(t *testing.T) {
+	f := stockFixture(t, stockByLock("jellyfin")...)
+	f.write("/var/lib/jellyfin/root/default/Movies/options.xml", "<LibraryOptions><PathInfos><MediaPathInfo><Path>/home/alice/media</Path></MediaPathInfo><MediaPathInfo><Path>/home/alice/media/4k</Path></MediaPathInfo></PathInfos></LibraryOptions>")
+	f.write("/mnt/big/4k/film.mkv", "x")
+	if err := os.Symlink("/mnt/big/4k", f.path(stockHome+"/media/4k")); err != nil {
+		t.Fatal(err)
+	}
+	refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "/home/alice/media/4k is a link to /mnt/big/4k")
+}
+
+func TestAFolderInsideAnAppsOwnDirectoryIsNeverLeftBehind(t *testing.T) {
+	f := stockFixture(t, stockByLock("jellyfin")...)
+	f.write("/var/lib/jellyfin/media/Movies/film.mkv", "x")
+	f.write("/var/lib/jellyfin/root/default/Movies/options.xml", "<LibraryOptions><PathInfos><MediaPathInfo><Path>/var/lib/jellyfin/media/Movies</Path></MediaPathInfo></PathInfos></LibraryOptions>")
+	refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "/var/lib/jellyfin/media/Movies")
+
+	q := stockFixture(t, stockByLock("qbittorrent")...)
+	q.home(".config/qBittorrent/qBittorrent.conf", "[Preferences]\nDownloads\\SavePath=/home/alice/.local/share/qBittorrent/downloads\nWebUI\\Port=10512\n")
+	q.dirs(".local/share/qBittorrent/downloads")
+	refusedWith(t, q, NewWith(Options{Root: q.root, Mounts: fixtureMounts()}), nil, "qbittorrent stored /home/alice/.local/share/qBittorrent/downloads")
+
+	r := stockFixture(t, stockByLock("rtorrent")...)
+	r.home(".rtorrent.rc", "directory.default.set = /home/alice/torrents/rtorrent\nsession.path.set = /home/alice/torrents/\n")
+	r.dirs("torrents/rtorrent")
+	if res, err := readFixture(t, r, NewWith(Options{Root: r.root, Mounts: fixtureMounts()}), nil); err == nil {
+		moved := false
+		for _, m := range res.Plan.HomeMoves {
+			moved = moved || under("/home/alice/torrents/rtorrent", m.From)
+		}
+		if !moved {
+			t.Errorf("rTorrent's downloads are left behind: %+v", res.Plan.HomeMoves)
+		}
+	}
+}
+
+func TestALinkThatMovesWithItsFolderIsFine(t *testing.T) {
+	apps := stockByLock("jellyfin")
+	f := stockFixture(t, apps...)
+	f.write("/var/lib/jellyfin/root/default/Movies/options.xml", "<LibraryOptions><PathInfos><MediaPathInfo><Path>/home/alice/media/latest</Path></MediaPathInfo></PathInfos></LibraryOptions>")
+	if err := os.Symlink("Movies", f.path(stockHome+"/media/latest")); err != nil {
+		t.Fatal(err)
+	}
+	checkStock(t, f, apps)
+}
+
+func TestALibraryOnlyItsLinkNamesStillMoves(t *testing.T) {
+	for _, lock := range []string{"jellyfin", "emby"} {
+		apps := stockByLock(lock)
+		f := stockFixture(t, apps...)
+		f.write("/var/lib/"+lock+"/root/default/Extra/films.mblink", "/home/alice/films")
+		f.dirs("films")
+		apps[0].stored = append(append([]string(nil), apps[0].stored...), "films")
+		checkStock(t, f, apps)
+	}
+}
+
+func TestAnAmpersandInALibraryName(t *testing.T) {
+	for _, lock := range []string{"jellyfin", "emby"} {
+		apps := stockByLock(lock)
+		f := stockFixture(t, apps...)
+		f.write("/var/lib/"+lock+"/root/default/Both/options.xml", "<LibraryOptions><PathInfos><MediaPathInfo><Path>/home/alice/Movies &amp; TV</Path></MediaPathInfo></PathInfos></LibraryOptions>")
+		f.dirs("Movies & TV")
+		apps[0].stored = append(append([]string(nil), apps[0].stored...), "Movies & TV")
+		checkStock(t, f, apps)
+	}
+}
+
+func TestDownloadsInsideAHiddenSettingsFolderAreRefused(t *testing.T) {
+	f := stockFixture(t, stockByLock("transmission")...)
+	f.home(".config/transmission-daemon/settings.json", `{"download-dir":"/home/alice/.config/transmission-daemon/Downloads","rpc-port":9091,"rpc-url":"/transmission/"}`)
+	f.dirs(".config/transmission-daemon/Downloads")
+	refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "transmission stored /home/alice/.config/transmission-daemon/Downloads")
+}
+
+func TestAHomeThatIsALinkIsNotTakenForALinkedFolder(t *testing.T) {
+	f := stockFixture(t, stockByLock("transmission")...)
+	if err := os.MkdirAll(f.path("/srv/homes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(f.path(stockHome), f.path("/srv/homes/alice")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../srv/homes/alice", f.path(stockHome)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFixture(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil); err != nil && strings.Contains(err.Error(), "is a link to") {
+		t.Errorf("refused: %v", err)
+	}
+}
+
 func TestSyncthingPrefersItsOlderFolder(t *testing.T) {
 	f := stockFixture(t, stockByLock("syncthing")...)
 	f.home(".config/syncthing/config.xml", "<configuration version=\"51\"></configuration>\n")
@@ -768,19 +926,25 @@ func TestALibraryFolderThatIsGoneIsNotRenamed(t *testing.T) {
 	}
 }
 
-func TestRutorrentsFinishedFolderMoves(t *testing.T) {
-	apps := stockByLock("rtorrent")
-	f := stockFixture(t, apps...)
-	f.write("/srv/rutorrent/share/users/alice/settings/autotools.dat", `O:10:"rAutoTools":3:{s:4:"hash";s:13:"autotools.dat";s:16:"path_to_finished";s:21:"/home/alice/completed";s:4:"gone";s:14:"/mnt/old/stuff";}`)
-	f.dirs("completed")
-	apps[0].stored = append(apps[0].stored, "completed")
-	checkStock(t, f, apps)
+func TestRutorrentsFoldersNeverStopTheMove(t *testing.T) {
+	for _, dir := range []string{"/home/alice/completed", "/home/alice/", "/home/alice/.config/", "/home/alice/media/done", "/mnt/old/stuff"} {
+		apps := stockByLock("rtorrent", "sonarr")
+		f := stockFixture(t, apps...)
+		f.write("/srv/rutorrent/share/users/alice/settings/autotools.dat",
+			fmt.Sprintf(`O:10:"rAutoTools":2:{s:4:"hash";s:13:"autotools.dat";s:16:"path_to_finished";s:%d:"%s";}`, len(dir), dir))
+		f.dirs("completed", "media/done")
+		unchecked := rutorrentLeft
+		rutorrentLeft = dir
+		checkStock(t, f, apps)
+		rutorrentLeft = unchecked
+	}
 }
 
 func TestAnUnreadableLibraryFileIsANote(t *testing.T) {
 	apps := stockByLock("jellyfin")
 	f := stockFixture(t, apps...)
 	f.write("/var/lib/jellyfin/root/default/Old/options.xml", "")
+	f.mkdir("/var/lib/jellyfin/root/default/Empty")
 	checkStock(t, f, apps)
 }
 
@@ -801,4 +965,20 @@ func TestALibraryOnAMissingDiskSaysSo(t *testing.T) {
 	f := stockFixture(t, stockByLock("jellyfin")...)
 	f.write("/var/lib/jellyfin/root/default/Movies/options.xml", "<LibraryOptions><PathInfos><MediaPathInfo><Path>/mnt/gone/films</Path></MediaPathInfo></PathInfos></LibraryOptions>")
 	refusedWith(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil, "jellyfin uses /mnt/gone/films, which doesn't exist")
+}
+
+func TestAnAppBoxDoesNotMoveKeepsItsService(t *testing.T) {
+	f := stockFixture(t, stockByLock("qbittorrent")...)
+	f.lock("vsftpd")
+	f.lock("medusa")
+	f.enabled("medusa.service", "", "[Service]\nUser=alice\nExecStart=/opt/medusa/start.py\n")
+	f.enabled("vsftpd.service", "", "[Service]\nExecStart=/usr/sbin/vsftpd\n")
+	r := NewWith(Options{Root: f.root, Mounts: fixtureMounts()})
+	if _, err := readFixture(t, f, r, nil); err != nil {
+		t.Fatal(err)
+	}
+	state := string(r.raw["unit-state"])
+	if strings.Contains(state, "vsftpd") || !strings.Contains(state, "qbittorrent@alice.service") || !strings.Contains(state, "medusa.service") {
+		t.Errorf("box would turn off: %s", state)
+	}
 }

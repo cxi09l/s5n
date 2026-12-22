@@ -11,7 +11,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
+	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
 )
 
@@ -126,6 +128,9 @@ func (d *discovery) withLibraryRoots(ctx context.Context, in *instance, rel stri
 		if !lib.IsDir() {
 			continue
 		}
+		if in.kind == plan.Swizzin {
+			out = append(out, d.linkedFolders(in, tree, path.Join(libraryRootRel, lib.Name()))...)
+		}
 		raw, ok, err := d.configFile(in, path.Join(libraryRootRel, lib.Name(), "options.xml"))
 		if err != nil {
 			return nil, err
@@ -143,6 +148,31 @@ func (d *discovery) withLibraryRoots(ctx context.Context, in *instance, rel stri
 		out = append(out, options.Paths...)
 	}
 	return out, nil
+}
+
+func (d *discovery) linkedFolders(in *instance, tree ConfigReader, library string) []string {
+	files, err := tree.ReadDir(library)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name(), ".mblink") {
+			continue
+		}
+		raw, ok, err := d.configFile(in, path.Join(library, f.Name()))
+		if err != nil || !ok {
+			continue
+		}
+		folder := strings.TrimSpace(string(raw))
+		if !path.IsAbs(folder) {
+			continue
+		}
+		if _, err := d.swizzinLstat(folder); err == nil {
+			out = append(out, folder)
+		}
+	}
+	return out
 }
 
 // sqliteStoredPaths copies one app's database and reads paths from the copy: a

@@ -712,16 +712,28 @@ func (r *Reader) deadLink(dir, name string) (bool, error) {
 		return false, err
 	}
 	defer root.Close()
-	link := path.Join(rel, name)
-	target, err := root.Readlink(link)
+	target, err := root.Readlink(path.Join(rel, name))
 	if err != nil {
 		return false, err
 	}
 	if res, err := linktree.Resolve(dir, name, target); err == nil && res.Skip {
 		return true, nil
 	}
-	_, err = root.Stat(link)
-	return errors.Is(err, fs.ErrNotExist), nil
+	leads := target
+	if !path.IsAbs(leads) {
+		leads = path.Join(dir, target)
+	}
+	if ok, err := r.exists(leads); err != nil || !ok {
+		return err == nil, err
+	}
+	folder, err := r.isDir(leads)
+	if err != nil {
+		return false, err
+	}
+	if folder || path.IsAbs(target) {
+		return false, fmt.Errorf("%s is a link to %s, and box can't copy settings through a link. Replace it with the real file or folder, then run discover again", path.Join(dir, name), target)
+	}
+	return false, nil
 }
 
 func (r *Reader) holdersOf(dirs []string) (map[string][]string, error) {
@@ -1114,12 +1126,19 @@ func normalizeBase(base string) string {
 	return strings.TrimSuffix(base, "/")
 }
 
+var writesToMovedFolders = map[string]bool{
+	"btsync": true, "calibrecs": true, "filebrowser": true, "medusa": true,
+	"mylar": true, "rapidleech": true, "sickchill": true, "sickgear": true,
+}
+
 // installedUnits lists the unit names the stop recipe covers: shared nginx and
-// every installed app's unit instances and companions.
+// the unit instances and companions of every app box moves or whose folders it moves.
 func (r *Reader) installedUnits(s *snapshot) []string {
 	installed := map[string]bool{}
 	for _, lock := range s.installed {
-		installed[lock] = true
+		if _, moves := specs[lock]; moves || writesToMovedFolders[lock] {
+			installed[lock] = true
+		}
 	}
 	companions := map[string]string{
 		"deluge-web":      "deluge",
@@ -1131,6 +1150,7 @@ func (r *Reader) installedUnits(s *snapshot) []string {
 		"jellyfin":        "jellyfin",
 		"emby":            "emby",
 		"emby-server":     "emby",
+		"resilio-sync":    "btsync",
 	}
 	seen := map[string]bool{}
 	var out []string

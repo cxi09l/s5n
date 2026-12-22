@@ -50,6 +50,7 @@ func (d *discovery) findSwizzinData(ctx context.Context) ([]plan.Data, error) {
 	tops := map[string]*swizzinTop{}
 	var outside []storedPath
 	d.swizzinInside = nil
+	real := map[string]bool{home: true}
 	for _, sp := range stored {
 		host := path.Clean(sp.host)
 		if err := swizzinOwnerCheck(sp, host, layout); err != nil {
@@ -72,9 +73,14 @@ func (d *discovery) findSwizzinData(ctx context.Context) ([]plan.Data, error) {
 		if top, ok = d.belowSettings(top, host); !ok {
 			return nil, fmt.Errorf("%s stored %s in a folder that also holds an app's settings. Move the downloads or media to a folder of its own, update %s, then run discover again", sp.app, sp.host, sp.app)
 		}
-		if strings.HasPrefix(path.Base(top), ".") {
+		if strings.Contains(strings.TrimPrefix(top, home), "/.") {
 			return nil, fmt.Errorf("%s stored %s under %s, a dotfile directory: a home move never moves dotfiles or credential directories, so move the data into a plain directory under the home and run discover again",
 				sp.app, sp.host, top)
+		}
+		if link, target, err := d.linkOnTheWay(top, home, host, real); err != nil {
+			return nil, err
+		} else if link != "" {
+			return nil, fmt.Errorf("%s uses %s, and %s is a link to %s. The link will break when your folders move. Point %s at the real one, or replace the link with it, then run discover again", sp.app, host, link, target, sp.app)
 		}
 		ti := tops[top]
 		if ti == nil {
@@ -423,6 +429,38 @@ func swizzinLstatAt(root, logical string) (fs.FileInfo, error) {
 	}
 	defer handle.Close()
 	return handle.Lstat(filepath.FromSlash(rel))
+}
+
+func (d *discovery) linkOnTheWay(top, home, host string, real map[string]bool) (string, string, error) {
+	rel, _ := trimDir(host, home)
+	for at := home; ; {
+		if !real[at] {
+			info, err := d.swizzinLstat(at)
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return "", "", nil
+			}
+			if err != nil {
+				return "", "", fmt.Errorf("check %s: %w", at, err)
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				target, err := os.Readlink(HostPath(HostConfig{Root: d.inv.Host.Root}, at))
+				if err != nil {
+					return "", "", fmt.Errorf("read the link %s: %w", at, err)
+				}
+				inside, ok := trimDir(path.Join(path.Dir(at), target), top)
+				if path.IsAbs(target) || !ok || inside == "" || at == top {
+					return at, target, nil
+				}
+			}
+			real[at] = true
+		}
+		if rel == "" {
+			return "", "", nil
+		}
+		var next string
+		next, rel, _ = strings.Cut(rel, "/")
+		at = path.Join(at, next)
+	}
 }
 
 func (d *discovery) existingPlaces(list []placed) []placed {

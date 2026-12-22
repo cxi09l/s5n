@@ -17,7 +17,6 @@ import (
 
 	"github.com/swizzin/s5n/internal/migrate/bencode"
 	"github.com/swizzin/s5n/internal/migrate/carry"
-	"github.com/swizzin/s5n/internal/migrate/phpser"
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/migrate/rtorrent"
 	"github.com/swizzin/s5n/internal/migrate/sqlitedb"
@@ -79,6 +78,10 @@ func (d *discovery) storedPaths(ctx context.Context, placed []placed) ([]storedP
 			}
 			stored = path.Clean(stored)
 			if in.onConfig(stored) {
+				continue
+			}
+			if in.kind == plan.Swizzin && in.ownsPath(stored) {
+				in.storesOwnPaths = true
 				continue
 			}
 			host, ok := in.hostDirOf(stored)
@@ -567,43 +570,7 @@ func (d *discovery) rtorrentStoredPaths(in *instance) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, d.rutorrentFolders(in)...)
 	return append(out, d.rtorrentSessionPaths(in)...), nil
-}
-
-func (d *discovery) rutorrentFolders(in *instance) []string {
-	if in.kind != plan.Swizzin || d.inv.Layout == nil {
-		return nil
-	}
-	settings := path.Join("rutorrent/share/users", d.inv.Layout.User, "settings")
-	tree, err := in.config.Open(d.opt.Config)
-	if err != nil {
-		return nil
-	}
-	defer tree.Close()
-	files, err := tree.ReadDir(settings)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".dat") {
-			continue
-		}
-		raw, ok, err := d.configFile(in, path.Join(settings, f.Name()))
-		if err != nil || !ok {
-			continue
-		}
-		_, _, _ = phpser.Walk(raw, func(s string) (string, bool) {
-			if strings.HasPrefix(s, path.Clean(d.inv.Layout.Home)+"/") {
-				if info, err := d.swizzinLstat(s); err == nil && info.IsDir() {
-					out = append(out, s)
-				}
-			}
-			return s, false
-		})
-	}
-	return out
 }
 
 func (d *discovery) rtorrentRCPaths(in *instance) ([]string, error) {

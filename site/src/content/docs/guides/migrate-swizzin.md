@@ -59,7 +59,10 @@ so, and the app will build it again.
 
 ## What doesn't move
 
-- **Any other swizzin app.** The report lists each one, and box leaves its files alone.
+- **Any other swizzin app.** The report lists each one, and box doesn't change it. FTP will keep
+  working, but anything you open through swizzin's web page won't, because nginx will be off.
+  box will ask you to stop the ones that write to your downloads or library, such as Medusa,
+  because those folders will have moved.
 - **FileBrowser.** swizzin's version stores its settings in a way s5n's can't read. You can
   turn on s5n's FileBrowser afterwards.
 - **Your swizzin password.** box asks for a new login, and it covers your apps. Plex,
@@ -100,6 +103,12 @@ box will stop here if it finds something it can't move safely. The usual reasons
 | Bazarr's old `config.ini` | Update Bazarr in swizzin and open it once. |
 
 Run `discover` again after each change.
+
+:::caution
+box only checks the files and folders your apps have stored, not every file you have. A symlink
+to a full path, such as `/home/alice/torrents/…`, will stop working after the move. If your
+library is made of symlinks, replace them with hardlinks first.
+:::
 
 ## 2. Stop swizzin
 

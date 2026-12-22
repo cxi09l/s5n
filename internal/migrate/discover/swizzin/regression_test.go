@@ -546,7 +546,7 @@ func TestSymlinkHomeTreeIsRefused(t *testing.T) {
 	}
 	reader := NewWith(Options{Root: f.root, Mounts: fixtureMounts()})
 	_, err := readFixture(t, f, reader, nil)
-	if err == nil || !strings.Contains(err.Error(), "symlink") {
+	if err == nil || !strings.Contains(err.Error(), "is a link to") {
 		t.Fatalf("discover.Read = %v, want the symlink home-move refusal", err)
 	}
 }
