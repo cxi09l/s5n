@@ -393,7 +393,7 @@ func noE2E(c change) (string, bool) {
 	case isBoxHelpChange(c):
 		return c.path + " -> box's help text: the go job", true
 	case isSelector(c.path) && (c.old == "" || isSelector(c.old)):
-		return c.path + " -> the selection itself: its tests prove it", true
+		return c.path + " -> a check on the tests: the go job", true
 	case c.path == chartCheck && (c.old == "" || c.old == chartCheck):
 		return c.path + " -> the chart's validation: the chart job runs it", true
 	}

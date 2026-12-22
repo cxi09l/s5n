@@ -228,6 +228,7 @@ func TestTheSelectionRule(t *testing.T) {
 		{"the one pod spec", "charts/s5n/templates/workloads.yaml", nil, true},
 		{"the platform", "internal/platform/envoy.go", nil, true},
 		{"this command", "hack/changes/select.go", nil, false},
+		{"the proof map", "hack/proof/proof.yaml", nil, false},
 		{"an app's own file outside the allowlist", "internal/migrate/plan/plan.go", nil, true},
 		{"a doc", "docs/box.md", nil, false},
 		{"the website", "site/src/pages/index.astro", nil, false},
