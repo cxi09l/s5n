@@ -364,7 +364,11 @@ func migrateApply(ctx context.Context, file string, o *migrateApplyFlags, out sa
 			return apply.Run(ctx, p, raw, env)
 		},
 		handover: func(ctx context.Context, in adoptRun) error {
-			return migrateHandOver(ctx, o, chart, in.kubeconfig, out)
+			err := migrateHandOver(ctx, o, chart, in.kubeconfig, out)
+			if !rehearsal {
+				reportSwizzinRestart(out, rollbackUnits(opened))
+			}
+			return err
 		},
 	}
 	if rehearsal {
@@ -1591,7 +1595,7 @@ func rollbackID(sb *seedbox.Seedbox, key string) (int, error) {
 // for the restart suggestion. Empty leaves apply to derive them from the plan.
 func rollbackUnits(opened *bundle.Opened) []string {
 	for name, raw := range opened.Source {
-		if !strings.HasSuffix(name, "systemd/units") {
+		if !strings.HasSuffix(name, "unit-state") {
 			continue
 		}
 		var out []string
@@ -1612,6 +1616,18 @@ func rollbackUnits(opened *bundle.Opened) []string {
 		}
 	}
 	return nil
+}
+
+func reportSwizzinRestart(out say.Reporter, units []string) {
+	if len(units) == 0 {
+		return
+	}
+	out.Rows([]say.Row{{
+		Mark:  say.MarkNeeds,
+		Name:  "swizzin",
+		Facts: []string{"its services will start again at the next reboot", "turn them off for good"},
+	}})
+	commandLines(out, "sudo systemctl disable "+strings.Join(units, " "))
 }
 
 // attachRollbackRunning wires the live check on an installed box: if any

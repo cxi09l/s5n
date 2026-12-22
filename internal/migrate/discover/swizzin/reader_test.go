@@ -141,7 +141,7 @@ func singleUserFixture(t *testing.T) *fixture {
 	f.lock("qbittorrent")
 	f.lock("transmission")
 	f.lock("sonarr")
-	for _, lock := range []string{"airsonic", "quassel", "wireguard"} {
+	for _, lock := range []string{"airsonic", "quassel", "wireguard", "filebrowser"} {
 		f.lock(lock)
 	}
 	f.write("/home/alice/.config/qBittorrent/qBittorrent.conf",
@@ -342,12 +342,12 @@ func TestSingleUserFixtureGoldenPlan(t *testing.T) {
 	for _, o := range p.Outside {
 		outside[o] = true
 	}
-	for _, want := range []string{"swizzin/airsonic", "swizzin/quassel", "swizzin/wireguard"} {
+	for _, want := range []string{"swizzin/airsonic", "swizzin/quassel", "swizzin/wireguard", "swizzin/filebrowser"} {
 		if !outside[want] {
 			t.Errorf("Outside = %v, want %s", p.Outside, want)
 		}
 	}
-	for _, name := range []string{"airsonic", "quassel", "wireguard"} {
+	for _, name := range []string{"airsonic", "quassel", "wireguard", "filebrowser"} {
 		if _, ok := p.Apps[name]; ok {
 			t.Errorf("non-catalog swizzin app %s was mapped into the plan", name)
 		}
@@ -477,14 +477,6 @@ func TestRefusalMatrix(t *testing.T) {
 				f.write("/opt/bazarr/data/config/config.ini", "[general]\n")
 			},
 			[]string{"/opt/bazarr/data/config/config.ini", "config/config.yaml", "db/bazarr.db"},
-		},
-		{
-			"legacy filebrowser",
-			func(f *fixture) {
-				f.lock("filebrowser")
-				f.write("/home/alice/.config/Filebrowser/filebrowser.db", "bolt")
-			},
-			[]string{"filebrowser", "Filebrowser/filebrowser.db", "database.sqlite", "home"},
 		},
 		{
 			"split jellyfin without matching db",

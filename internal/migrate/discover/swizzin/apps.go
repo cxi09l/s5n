@@ -110,31 +110,6 @@ func (r *Reader) layoutRefusal(lock string) error {
 		if !okYAML || !okDB {
 			return fmt.Errorf("bazarr's swizzin layout has neither %s nor %s (it has legacy %s or no matching DB): box's bazarr config is config/config.yaml with db/bazarr.db, so this layout is not migrated", path.Join(data, "config/config.yaml"), path.Join(data, "db/bazarr.db"), legacy)
 		}
-	case "filebrowser":
-		dir := "/home"
-		entries, ok, err := r.readDir(dir)
-		if err != nil {
-			return err
-		}
-		var found string
-		if ok {
-			for _, e := range entries {
-				if !e.IsDir() {
-					continue
-				}
-				dbPath := path.Join(dir, e.Name(), ".config/Filebrowser/filebrowser.db")
-				if present, err := r.exists(dbPath); err != nil {
-					return err
-				} else if present {
-					found = dbPath
-					break
-				}
-			}
-		}
-		if found == "" {
-			found = "/home/<master>/.config/Filebrowser/filebrowser.db"
-		}
-		return fmt.Errorf("filebrowser in swizzin is the legacy Bolt DB at %s with its working directory set to the owner's home, while box's filebrowser config is Filebrowser Quantum's database.sqlite/config.yaml under a source at /data: the version and layout differ and the home root would be exposed, so it is not migrated", found)
 	case "jellyfin":
 		db := "/var/lib/jellyfin/data/jellyfin.db"
 		if err := requireSplitDB(r, lock, "/etc/jellyfin", db, "data/jellyfin.db"); err != nil {
@@ -185,6 +160,13 @@ func (r *Reader) buildSnapshot(ctx context.Context, s *snapshot, byName map[stri
 
 	var supported []string
 	for _, lock := range s.installed {
+		if lock == "filebrowser" {
+			s.skipped = append(s.skipped, discover.Skipped{
+				Workload: "swizzin/" + lock,
+				Why:      "box can't read the settings of swizzin's FileBrowser. Turn on box's own after the migration",
+			})
+			continue
+		}
 		if err := r.layoutRefusal(lock); err != nil {
 			return err
 		}
