@@ -204,7 +204,7 @@ func available(ctx context.Context, o Options) (Available, error) {
 	return Available{
 		Current: o.Version,
 		Latest:  latest,
-		Newer:   newest.GreaterThan(own),
+		Newer:   newest.GreaterThan(own) && release.OffersTo(o.Version, newest),
 		Held:    o.Hold,
 	}, nil
 }
@@ -329,7 +329,10 @@ func latestVersion(ctx context.Context, o Options) (string, error) {
 
 var candidateNumber = regexp.MustCompile(`^rc\.(\d+)$`)
 
-const candidateGap = 3
+const (
+	candidateGap = 10
+	candidateMax = 100
+)
 
 func newerCandidate(ctx context.Context, o Options, own *semver.Version) (*semver.Version, error) {
 	m := candidateNumber.FindStringSubmatch(own.Prerelease())
@@ -340,8 +343,14 @@ func newerCandidate(ctx context.Context, o Options, own *semver.Version) (*semve
 	if err != nil {
 		return nil, fmt.Errorf("box's version %q has no candidate number: %w", o.Version, err)
 	}
+	finished := semver.New(own.Major(), own.Minor(), own.Patch(), "", "")
+	if done, err := isPublished(ctx, o, finished.String()); err != nil {
+		return nil, err
+	} else if done {
+		return semver.StrictNewVersion(finished.String())
+	}
 	var newest *semver.Version
-	for last := number; number < last+candidateGap; {
+	for first, last := number, number; number < last+candidateGap && number < first+candidateMax; {
 		number++
 		v, err := semver.NewVersion(fmt.Sprintf("%d.%d.%d-rc.%d", own.Major(), own.Minor(), own.Patch(), number))
 		if err != nil {
@@ -369,10 +378,10 @@ func isPublished(ctx context.Context, o Options, version string) (bool, error) {
 		return false, err
 	}
 	discard(resp.Body)
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
+	switch resp.StatusCode {
+	case http.StatusNotFound:
 		return false, nil
-	case resp.StatusCode >= 200 && resp.StatusCode < 400:
+	case http.StatusOK, http.StatusFound:
 		return true, nil
 	}
 	return false, fmt.Errorf("checking for box %s at %s: %s", version, page, resp.Status)
