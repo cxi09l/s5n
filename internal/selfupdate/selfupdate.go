@@ -9,7 +9,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -190,6 +192,15 @@ func available(ctx context.Context, o Options) (Available, error) {
 	if err != nil {
 		return Available{}, fmt.Errorf("box's version %q is not a version: %v", o.Version, err)
 	}
+	if !newest.GreaterThan(own) {
+		candidate, err := newerCandidate(ctx, o, own)
+		if err != nil {
+			return Available{}, err
+		}
+		if candidate != nil {
+			latest, newest = candidate.Original(), candidate
+		}
+	}
 	return Available{
 		Current: o.Version,
 		Latest:  latest,
@@ -314,6 +325,57 @@ func latestVersion(ctx context.Context, o Options) (string, error) {
 		return "", fmt.Errorf("the newest release is %s, not %s<version>: there is no box release to install", tag, tagPrefix)
 	}
 	return version, nil
+}
+
+var candidateNumber = regexp.MustCompile(`^rc\.(\d+)$`)
+
+const candidateGap = 3
+
+func newerCandidate(ctx context.Context, o Options, own *semver.Version) (*semver.Version, error) {
+	m := candidateNumber.FindStringSubmatch(own.Prerelease())
+	if m == nil {
+		return nil, nil
+	}
+	number, err := strconv.Atoi(m[1])
+	if err != nil {
+		return nil, fmt.Errorf("box's version %q has no candidate number: %w", o.Version, err)
+	}
+	var newest *semver.Version
+	for last := number; number < last+candidateGap; {
+		number++
+		v, err := semver.NewVersion(fmt.Sprintf("%d.%d.%d-rc.%d", own.Major(), own.Minor(), own.Patch(), number))
+		if err != nil {
+			return nil, err
+		}
+		published, err := isPublished(ctx, o, v.Original())
+		if err != nil {
+			return nil, err
+		}
+		if published {
+			newest, last = v, number
+		}
+	}
+	return newest, nil
+}
+
+func isPublished(ctx context.Context, o Options, version string) (bool, error) {
+	page := o.assetURL(version, sigAsset)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, page, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := redirectClient(o).Do(req)
+	if err != nil {
+		return false, err
+	}
+	discard(resp.Body)
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return false, nil
+	case resp.StatusCode >= 200 && resp.StatusCode < 400:
+		return true, nil
+	}
+	return false, fmt.Errorf("checking for box %s at %s: %s", version, page, resp.Status)
 }
 
 // assetURL is where one asset of a decided release lives, rather than under

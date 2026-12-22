@@ -760,3 +760,41 @@ func TestParsePublicKey(t *testing.T) {
 		t.Fatalf("ParsePublicKey on an empty key returned %v, want the missing-key refusal", err)
 	}
 }
+
+func TestACandidateBoxFindsNewerCandidatesUntilTheRelease(t *testing.T) {
+	for name, tc := range map[string]struct {
+		own, stable, want string
+		candidates        []string
+		newer             bool
+		asked             int
+	}{
+		"the next one":               {own: "0.9.0-rc.1", stable: "0.8.35", candidates: []string{"0.9.0-rc.2"}, want: "0.9.0-rc.2", newer: true, asked: 4},
+		"one that never published":   {own: "0.9.0-rc.1", stable: "0.8.35", candidates: []string{"0.9.0-rc.3"}, want: "0.9.0-rc.3", newer: true, asked: 5},
+		"none newer":                 {own: "0.9.0-rc.2", stable: "0.8.35", candidates: []string{"0.9.0-rc.1", "0.9.0-rc.2"}, want: "0.8.35", asked: 3},
+		"the release wins":           {own: "0.9.0-rc.1", stable: "0.9.0", candidates: []string{"0.9.0-rc.2"}, want: "0.9.0", newer: true},
+		"a stable box asks for none": {own: "0.8.35", stable: "0.8.35", candidates: []string{"0.9.0-rc.1"}, want: "0.8.35"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/releases/latest" {
+					http.Redirect(w, r, "/releases/tag/"+tagPrefix+tc.stable, http.StatusFound)
+					return
+				}
+				asked++
+				for _, version := range tc.candidates {
+					if r.URL.Path == "/releases/download/"+tagPrefix+version+"/"+sigAsset {
+						http.Redirect(w, r, "/elsewhere", http.StatusFound)
+						return
+					}
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			got, err := Check(context.Background(), Options{Version: tc.own, BaseURL: server.URL})
+			if err != nil || got.Latest != tc.want || got.Newer != tc.newer || asked != tc.asked {
+				t.Fatalf("Check = %+v, %v after %d questions; want %s, newer %v, %d", got, err, asked, tc.want, tc.newer, tc.asked)
+			}
+		})
+	}
+}
