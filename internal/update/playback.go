@@ -544,6 +544,23 @@ func playbackHolds(pb *playbackOutcome) []PlaybackHold {
 	return out
 }
 
+func DropAppliedHolds(store StateStore, version string) error {
+	state, err := store.Load()
+	if err != nil || len(state.Playback) == 0 {
+		return err
+	}
+	var waiting []PlaybackHold
+	for _, h := range state.Playback {
+		if cmp, err := compareVersions(h.Target, version); err == nil && cmp <= 0 {
+			continue
+		}
+		h.Image = snapshot.ImageRef{}
+		waiting = append(waiting, h)
+	}
+	state.Playback = waiting
+	return store.Save(state)
+}
+
 func withUnmovedHolds(next, before []PlaybackHold, nobodyPlaying map[string]bool) []PlaybackHold {
 	out := append([]PlaybackHold(nil), next...)
 	for _, old := range before {
