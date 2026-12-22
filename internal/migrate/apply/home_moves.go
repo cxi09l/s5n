@@ -247,6 +247,10 @@ func movesForPlan(p *plan.Plan, env Env) (*Journal, error) {
 	return j, nil
 }
 
+func journaled(p *plan.Plan) bool {
+	return p != nil && (len(p.HomeMoves) > 0 || fromSwizzin(p))
+}
+
 // moveConflict refuses duplicate or overlapping planned moves before any
 // rename: a home move may not share or contain another move's source or target.
 func moveConflict(entries []JournalEntry) string {
@@ -288,7 +292,7 @@ func movePathsOverlap(a, b string) bool {
 // home-move checks that have no journal entry behind them yet. A plan without
 // homeMoves keeps the older rename path and touches no journal.
 func preflightMoves(p *plan.Plan, planBytes []byte, env Env, data *safefs.Anchor, config *safefs.Anchor) ([]string, error) {
-	if env.Rehearsal || p == nil || len(p.HomeMoves) == 0 {
+	if env.Rehearsal || !journaled(p) {
 		return nil, nil
 	}
 	digest := PlanDigest(planBytes)
@@ -321,7 +325,9 @@ func preflightMoves(p *plan.Plan, planBytes []byte, env Env, data *safefs.Anchor
 		journalItems := preflightJournal(j, ref.path, expected, env, data)
 		items = append(items, journalItems...)
 	}
-	items = append(items, preflightHomeMoves(p, env, data, j)...)
+	if len(p.HomeMoves) > 0 {
+		items = append(items, preflightHomeMoves(p, env, data, j)...)
+	}
 	return items, nil
 }
 
@@ -905,7 +911,7 @@ func targetParentInfo(env Env, data *safefs.Anchor, target string) (fs.FileInfo,
 // phases resume. A plan without homeMoves keeps the older rename path and needs
 // no journal.
 func (m *migration) initJournal() error {
-	if m.env.Rehearsal || m.p == nil || len(m.p.HomeMoves) == 0 {
+	if m.env.Rehearsal || !journaled(m.p) {
 		return nil
 	}
 	ref := journalFor(m.root, m.env.ConfigRoot, m.id)
@@ -947,7 +953,7 @@ func (m *migration) executeMoves() error {
 	if m.env.Rehearsal || m.p == nil {
 		return nil
 	}
-	if len(m.p.HomeMoves) == 0 {
+	if !journaled(m.p) {
 		if err := m.renameData(); err != nil {
 			return err
 		}

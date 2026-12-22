@@ -542,3 +542,14 @@ func TestEachDownloadClientHasItsOwnPlace(t *testing.T) {
 			rec.ArrDownloadClientID("radarr"), rec.ArrSabnzbdClientID("radarr"), len(seeded))
 	}
 }
+
+func TestAStaleRecordGoesEvenWhenNothingIsAdopted(t *testing.T) {
+	rec, seeded, err := seedOwned([]byte(`{"version":1,"arr":{"sonarr":{"downloadClient":1},"radarr":{"downloadClient":7}},"autobrr":{"clients":{"sonarr":1}}}`),
+		[]rewrite.Report{{App: "sonarr"}, {App: "autobrr"}}, map[string]string{"sonarr": "sonarr", "autobrr": "autobrr"})
+	if err != nil || len(seeded) != 0 {
+		t.Fatalf("seeded %v, err %v", seeded, err)
+	}
+	if rec.ArrDownloadClientID("sonarr") != 0 || rec.ArrDownloadClientID("radarr") != 7 || rec.Autobrr != nil {
+		t.Fatalf("record %+v; want only radarr's left", rec)
+	}
+}

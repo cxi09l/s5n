@@ -923,6 +923,7 @@ func (a *Applier) Apply(ctx context.Context, opts Options) (Result, error) {
 
 	// Everything is checked, but a write can fail: remember what this run
 	// creates so a failure before the release can remove it.
+	defer say.Unbroken()()
 	var created []StorageObject
 
 	// Create the namespace only when it was missing: an existing one keeps

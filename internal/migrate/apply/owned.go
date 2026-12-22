@@ -42,6 +42,10 @@ func seedOwned(data []byte, reports []rewrite.Report, apps map[string]string) (*
 			rec.Prowlarr = wiring.ProwlarrOwned{}
 		case appPBH:
 			rec.Pbh = nil
+		case appAutobrr:
+			rec.Autobrr = nil
+		case appQui:
+			rec.Qui = nil
 		}
 		connections := slices.Clone(rep.Owned)
 		slices.SortStableFunc(connections, func(a, b rewrite.Owned) int {

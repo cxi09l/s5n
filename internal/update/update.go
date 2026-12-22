@@ -1234,6 +1234,7 @@ func (u *Updater) take(ctx context.Context, rel Release, cluster Cluster, snaps 
 		}
 	}
 
+	defer say.Unbroken()()
 	copied := step.Copied()
 	var taken Taken
 	if len(copied) > 0 {

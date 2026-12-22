@@ -13,6 +13,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -1081,3 +1082,16 @@ func Stopped(err error) error {
 	}
 	return errors.New("stopped: " + doing)
 }
+
+var unbroken atomic.Int32
+
+// Unbroken marks a step that Ctrl-C must not cut in half, until the function it returns is
+// called. Anywhere else the first Ctrl-C quits.
+func Unbroken() func() {
+	unbroken.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { unbroken.Add(-1) }) }
+}
+
+// Breakable says nothing that must finish is running.
+func Breakable() bool { return unbroken.Load() == 0 }

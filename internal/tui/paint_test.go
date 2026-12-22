@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/swizzin/s5n/internal/say"
 	"github.com/swizzin/s5n/internal/setup"
 )
 
@@ -128,6 +129,25 @@ func TestBackgroundResetsOnACancelledContext(t *testing.T) {
 	}
 }
 
+func TestAnInterruptQuitsWhenNothingHasToFinish(t *testing.T) {
+	var buf syncBuffer
+	r := NewReporter(ReporterOptions{Out: &buf, Width: 90})
+	codes := make(chan int, 1)
+	old := exit
+	exit = func(c int) { codes <- c }
+	t.Cleanup(func() { exit = old })
+	r.watchInterrupt()
+	r.sig <- os.Interrupt
+	select {
+	case c := <-codes:
+		if c != 130 {
+			t.Fatalf("exit code %d, want 130", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Ctrl-C did not quit")
+	}
+}
+
 func TestTheFirstInterruptLetsTheStepEnd(t *testing.T) {
 	var buf syncBuffer
 	r := NewReporter(ReporterOptions{Out: &buf, Width: 90})
@@ -135,6 +155,8 @@ func TestTheFirstInterruptLetsTheStepEnd(t *testing.T) {
 	old := exit
 	exit = func(c int) { codes <- c }
 	t.Cleanup(func() { exit = old })
+	release := say.Unbroken()
+	t.Cleanup(release)
 	r.watchInterrupt()
 	r.sig <- os.Interrupt
 	deadline := time.Now().Add(5 * time.Second)

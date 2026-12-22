@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
 	"github.com/swizzin/s5n/internal/migrate/space"
 	"github.com/swizzin/s5n/internal/safefs"
+	"github.com/swizzin/s5n/internal/wiring"
 )
 
 // ErrCancelled says the operator answered no, or could not be asked. Nothing
@@ -411,6 +413,9 @@ func Run(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Result, 
 	}
 	m := &migration{p: p, env: env, id: PlanID(planBytes), checks: map[string]rewrite.Report{}, deferred: map[string]bool{}}
 	m.res.PlanID = m.id
+	if err := finishRollback(p, m.id, env); err != nil {
+		return res, err
+	}
 	if err := Preflight(p, planBytes, env); err != nil {
 		return res, err
 	}
@@ -1440,11 +1445,15 @@ func (m *migration) adoptOwned(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(seeded) > 0 {
-		data, err := encodeOwned(rec)
-		if err != nil {
-			return err
-		}
+	data, err := encodeOwned(rec)
+	if err != nil {
+		return err
+	}
+	before, err := wiring.ParseOwnedRecord(raw)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(before, rec) {
 		if err := m.env.Owned.Write(ctx, data); err != nil {
 			return fmt.Errorf("write owned.json: %w", err)
 		}

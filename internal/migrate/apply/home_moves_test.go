@@ -1174,3 +1174,60 @@ func TestAHalfDoneRetryStillBlocksAnotherPlan(t *testing.T) {
 		t.Fatalf("state %+v, err %v; want the retry to be the one in progress", st, err)
 	}
 }
+
+func TestARunAfterARollbackThatCrashedHalfWay(t *testing.T) {
+	f := movedLibraryFixture(t)
+	if _, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err != nil {
+		t.Fatal(err)
+	}
+	config, err := openRoot(f.configRoot, f.env(&fakeValues{}, yes(t, &Summary{})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	id := PlanID(f.raw)
+	if err := saveState(config, stateName(id), &State{Plan: PlanDigest(f.raw), Moved: []string{"qbittorrent", "sonarr"}}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.configRoot, discardedName(id), "qbittorrent", "old"), "copy", 0o600)
+	writeFile(t, filepath.Join(f.configRoot, "sonarr", "sonarr.db"), "copy", 0o600)
+
+	values := &fakeValues{}
+	if _, err := Run(t.Context(), f.p, f.raw, f.env(values, yes(t, &Summary{}))); err != nil {
+		t.Fatal(err)
+	}
+	if len(values.enabled()) != 2 {
+		t.Fatalf("enabled %v, want both apps", values.enabled())
+	}
+	for _, app := range values.enabled() {
+		if entries, err := os.ReadDir(filepath.Join(f.configRoot, app)); err != nil || len(entries) == 0 {
+			t.Errorf("%s was turned on with no settings (%v)", app, err)
+		}
+	}
+	if exists(filepath.Join(f.configRoot, discardedName(id))) {
+		t.Error("the old copies are still there")
+	}
+}
+
+func TestASwizzinPlanWithNothingToMoveOutOfTheHomeRollsBack(t *testing.T) {
+	f := newFixture(t)
+	p, raw := f.plan()
+	for name, app := range p.Apps {
+		app.Kind, app.Source = plan.Swizzin, name
+		p.Apps[name] = app
+	}
+	env := func(v *fakeValues) Env { return f.env(v, &fakeOwned{}, yes(t, &Summary{})) }
+	if _, err := Run(t.Context(), p, raw, env(&fakeValues{fail: os.ErrPermission})); err == nil {
+		t.Fatal("Run succeeded although the values editor refused")
+	}
+	if !exists(filepath.Join(f.dataRoot, "downloads")) {
+		t.Fatal("the downloads folder was not renamed")
+	}
+	res, err := Rollback(t.Context(), p, raw, env(&fakeValues{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(f.dataRoot, "Downloads")) || exists(filepath.Join(f.dataRoot, "downloads")) || len(res.Restart) == 0 {
+		t.Fatalf("result %+v; want Downloads back and the way to start swizzin", res)
+	}
+}

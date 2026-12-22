@@ -207,8 +207,31 @@ func stopNewApps(ctx context.Context, env Env) error {
 	return nil
 }
 
+func discardedName(id string) string { return path.Join(stateName(id), "discarded") }
+
+// finishRollback ends a rollback that stopped while it set the copied settings aside, so
+// a new run doesn't take an app without its settings for one that is done.
+func finishRollback(p *plan.Plan, id string, env Env) error {
+	if env.Rehearsal || env.ConfigRoot == "" {
+		return nil
+	}
+	config, err := openRoot(env.ConfigRoot, env)
+	if err != nil {
+		return nil //nolint:nilerr // preflight reports a config root it can't open
+	}
+	defer config.Close()
+	if !rootExists(config.Root(), discardedName(id)) {
+		return nil
+	}
+	st, err := loadState(config, stateName(id))
+	if err != nil {
+		return err
+	}
+	return dropCopies(config, p, id, st, &RollbackResult{})
+}
+
 func dropCopies(config *safefs.Anchor, p *plan.Plan, id string, st *State, res *RollbackResult) error {
-	discarded := path.Join(stateName(id), "discarded")
+	discarded := discardedName(id)
 	if st.Plan != "" && !st.RolledBack {
 		if err := config.Root().Mkdir(discarded, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("set aside the copied settings: %w", err)

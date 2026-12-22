@@ -125,8 +125,8 @@ func NewReporter(o ReporterOptions) *Reporter {
 	return r
 }
 
-// watchInterrupt says on the first Ctrl-C that box is stopping, and leaves the
-// command's cancelled context to end the step. The second one quits at once.
+// watchInterrupt quits on Ctrl-C, except while a step holds say.Unbroken: then the
+// command's cancelled context ends that step, and a second Ctrl-C quits.
 func (r *Reporter) watchInterrupt() {
 	r.sig = make(chan os.Signal, 1)
 	r.sigDone = make(chan struct{})
@@ -151,6 +151,10 @@ func (r *Reporter) watchInterrupt() {
 var exit = os.Exit
 
 func (r *Reporter) stopping() {
+	if say.Breakable() {
+		r.interrupted()
+		return
+	}
 	r.stopActive()
 	r.Warn("Stopping after this step. Press Ctrl-C again to quit now")
 }
