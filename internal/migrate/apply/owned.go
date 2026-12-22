@@ -24,9 +24,8 @@ type OwnedStore interface {
 	Write(ctx context.Context, data []byte) error
 }
 
-// seedOwned merges this run's adopted connections into the record. An entry
-// already naming another id stops the run: wiring would update an object it does
-// not own and leave behind the one it made.
+// seedOwned merges this run's adopted connections into the record. An app this run
+// brought a config for has a new database, so what the record said about its old one goes.
 func seedOwned(data []byte, reports []rewrite.Report, apps map[string]string) (*wiring.OwnedRecord, []rewrite.Owned, error) {
 	rec, err := wiring.ParseOwnedRecord(data)
 	if err != nil {
@@ -35,6 +34,14 @@ func seedOwned(data []byte, reports []rewrite.Report, apps map[string]string) (*
 	var seeded []rewrite.Owned
 	adopted := map[string]bool{}
 	for _, rep := range reports {
+		switch apps[rep.App] {
+		case appSonarr, appRadarr, appLidarr:
+			delete(rec.Arr, rep.App)
+		case appProwlarr:
+			rec.Prowlarr = wiring.ProwlarrOwned{}
+		case appPBH:
+			rec.Pbh = nil
+		}
 		for _, o := range rep.Owned {
 			// Holder is the app storing the connection; Target is what it now points
 			// at.
@@ -60,18 +67,13 @@ func seedOwned(data []byte, reports []rewrite.Report, apps map[string]string) (*
 
 const kindDownloadClient = "downloadclient"
 
-type arrClientSlot struct {
-	get func(*wiring.OwnedRecord, string) int
-	set func(*wiring.OwnedRecord, string, int)
-}
-
-var arrClientSlots = map[string]arrClientSlot{
-	appQBittorrent:  {(*wiring.OwnedRecord).ArrDownloadClientID, (*wiring.OwnedRecord).SetArrDownloadClientID},
-	appSabnzbd:      {(*wiring.OwnedRecord).ArrSabnzbdClientID, (*wiring.OwnedRecord).SetArrSabnzbdClientID},
-	appNzbget:       {(*wiring.OwnedRecord).ArrNzbgetClientID, (*wiring.OwnedRecord).SetArrNzbgetClientID},
-	appTransmission: {(*wiring.OwnedRecord).ArrTransmissionClientID, (*wiring.OwnedRecord).SetArrTransmissionClientID},
-	appRtorrent:     {(*wiring.OwnedRecord).ArrRtorrentClientID, (*wiring.OwnedRecord).SetArrRtorrentClientID},
-	appDeluge:       {(*wiring.OwnedRecord).ArrDelugeClientID, (*wiring.OwnedRecord).SetArrDelugeClientID},
+var arrClientSlots = map[string]func(*wiring.OwnedRecord, string, int){
+	appQBittorrent:  (*wiring.OwnedRecord).SetArrDownloadClientID,
+	appSabnzbd:      (*wiring.OwnedRecord).SetArrSabnzbdClientID,
+	appNzbget:       (*wiring.OwnedRecord).SetArrNzbgetClientID,
+	appTransmission: (*wiring.OwnedRecord).SetArrTransmissionClientID,
+	appRtorrent:     (*wiring.OwnedRecord).SetArrRtorrentClientID,
+	appDeluge:       (*wiring.OwnedRecord).SetArrDelugeClientID,
 }
 
 // place files one connection under wiring's key: the storing instance, or PBH's
@@ -86,10 +88,7 @@ func place(rec *wiring.OwnedRecord, holder string, o rewrite.Owned, apps map[str
 		if !ok {
 			return fmt.Errorf("%s: the download client %q now points at %q, and owned.json has no place for one", holder, o.Name, o.Target)
 		}
-		if prev := slot.get(rec, holder); prev != 0 && prev != o.ID {
-			return ownedConflict(holder, "download client", prev, o.ID)
-		}
-		slot.set(rec, holder, o.ID)
+		slot(rec, holder, o.ID)
 		return nil
 	case "application":
 		if app != appProwlarr {
@@ -99,17 +98,11 @@ func place(rec *wiring.OwnedRecord, holder string, o rewrite.Owned, apps map[str
 		if !isArr(o.Target, apps) {
 			return fmt.Errorf("%s: the application %q now points at %q, which is not an Arr instance this migration adopts", holder, o.Name, o.Target)
 		}
-		if prev := rec.ProwlarrApplicationID(o.Target); prev != 0 && prev != o.ID {
-			return ownedConflict(o.Target, "Prowlarr application", prev, o.ID)
-		}
 		rec.SetProwlarrApplicationID(o.Target, o.ID)
 		return nil
 	case "pbh-downloader":
 		if app != appPBH {
 			return fmt.Errorf("%s (%s): a downloader can only be recorded on PeerBanHelper", holder, app)
-		}
-		if prev := rec.PbhDownloaderID(); prev != "" && prev != o.StringID {
-			return fmt.Errorf("%s: owned.json already records downloader %q, and this migration adopts %q; someone wired it first", holder, prev, o.StringID)
 		}
 		rec.SetPbhDownloaderID(o.StringID)
 		return nil
@@ -121,14 +114,6 @@ func place(rec *wiring.OwnedRecord, holder string, o rewrite.Owned, apps map[str
 func isArr(target string, apps map[string]string) bool {
 	app, ok := apps[target]
 	return ok && (app == appSonarr || app == appRadarr || app == appLidarr || app == appProwlarr)
-}
-
-// ownedConflict refuses a record that already names another id.
-func ownedConflict(key, kind string, prev, now int) error {
-	if prev == 0 {
-		return fmt.Errorf("%s: owned.json already records a different %s than this migration adopts; someone wired it first, so remove the record or the plan entry", key, kind)
-	}
-	return fmt.Errorf("%s: owned.json already records %s id %d, and this migration adopts id %d; someone wired it first", key, kind, prev, now)
 }
 
 // encodeOwned is the record as owned.json holds it: the Job's own encoding,

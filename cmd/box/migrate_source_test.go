@@ -176,10 +176,11 @@ func TestBoxsOwnClusterIsNotASourceBesideSwizzin(t *testing.T) {
 	if err != nil || src.Kind() != plan.Swizzin {
 		t.Fatalf("source %v, err %v; want swizzin without --source", src, err)
 	}
-	old := unitIsActive
-	t.Cleanup(func() { unitIsActive = old })
+	active, enabled := unitIsActive, unitIsEnabled
+	t.Cleanup(func() { unitIsActive, unitIsEnabled = active, enabled })
+	unitIsActive = func(string) bool { return true }
 	for _, on := range []bool{true, false} {
-		unitIsActive = func(string) bool { return on }
+		unitIsEnabled = func(string) bool { return on }
 		if err := s5nTurnedOff(sourceRecordPath); (err == nil) != on {
 			t.Errorf("k0s on %v: err = %v", on, err)
 		}

@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -81,7 +83,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 	if err != nil {
 		return res, err
 	}
-	if j == nil && len(p.HomeMoves) > 0 && len(st.Renamed) == 0 {
+	if j == nil && fromSwizzin(p) && len(st.Renamed) == 0 {
 		if err := stopNewApps(ctx, env); err != nil {
 			return res, err
 		}
@@ -147,7 +149,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 	if len(j.RemovedDirs) > 0 {
 		for _, dir := range j.RemovedDirs {
 			rel, ok := relUnder(env.DataRoot, dir)
-			if !ok || rel == "." {
+			if !ok || rel == "." || !j.needsBack(dir) {
 				continue
 			}
 			if _, err := ensureDataDirTracked(data, rel, env.PUID, env.PGID); err != nil {
@@ -206,22 +208,30 @@ func stopNewApps(ctx context.Context, env Env) error {
 }
 
 func dropCopies(config *safefs.Anchor, p *plan.Plan, id string, st *State, res *RollbackResult) error {
-	if st.Plan == "" {
-		return nil
-	}
-	for _, name := range planApps(p) {
-		if !rootExists(config.Root(), name) {
-			continue
+	discarded := path.Join(stateName(id), "discarded")
+	if st.Plan != "" && !st.RolledBack {
+		if err := config.Root().Mkdir(discarded, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("set aside the copied settings: %w", err)
 		}
-		if err := config.Root().RemoveAll(name); err != nil {
-			return fmt.Errorf("remove the copied settings in %s: %w", config.Path(name), config.Err(name, err))
+		for _, name := range planApps(p) {
+			if !rootExists(config.Root(), name) {
+				continue
+			}
+			to := path.Join(discarded, name)
+			if err := config.Root().RemoveAll(to); err != nil {
+				return fmt.Errorf("set aside the copied settings in %s: %w", config.Path(name), err)
+			}
+			if err := config.Root().Rename(name, to); err != nil {
+				return fmt.Errorf("set aside the copied settings in %s: %w", config.Path(name), err)
+			}
+			res.RemovedConfigs = append(res.RemovedConfigs, name)
 		}
-		res.RemovedConfigs = append(res.RemovedConfigs, name)
+		if err := saveState(config, stateName(id), &State{Plan: st.Plan, Renamed: st.Renamed, RolledBack: true}); err != nil {
+			return err
+		}
 	}
-	if st.RolledBack && len(res.RemovedConfigs) == 0 {
-		return nil
-	}
-	return saveState(config, stateName(id), &State{Plan: st.Plan, Renamed: st.Renamed, RolledBack: true})
+	_ = config.Root().RemoveAll(discarded)
+	return nil
 }
 
 // validateRollbackLink checks the ~/data link can be reversed without touching
@@ -288,7 +298,7 @@ func validateRollbackEntries(env Env, data *safefs.Anchor, j *Journal, jpath str
 			return fmt.Errorf("the migration journal %s records %s for %s, which rollback cannot read", jpath, e.Phase, journalEntryLabel(e))
 		}
 		if e.Phase == journalRolledBack {
-			if fromExists && !toExists {
+			if !toExists && (fromExists || j.wentHome(e)) {
 				continue
 			}
 			return fmt.Errorf("the migration journal %s marks %s rolled back, but the host state disagrees: %s exists=%v, %s exists=%v", jpath, journalEntryLabel(e), e.From, fromExists, e.To, toExists)
@@ -397,7 +407,7 @@ func rollbackEntry(env Env, data *safefs.Anchor, j *Journal, ref journalRef, e *
 		return fmt.Errorf("the migration journal %s records %s for %s, which rollback cannot read", ref.path, e.Phase, journalEntryLabel(*e))
 	}
 	if e.Phase == journalRolledBack {
-		if fromExists && !toExists {
+		if !toExists && (fromExists || j.wentHome(*e)) {
 			if e.Key != "" {
 				removedKeys[e.Key] = true
 			}
@@ -546,21 +556,7 @@ func removeEmptyDirIn(root *os.Root, name, host string, res *RollbackResult) boo
 //
 //nolint:gocognit // the swizzin unit ordering and fallback read plainly in one pass.
 func rollbackRestart(p *plan.Plan, env Env) []string {
-	swizzin := false
-	for _, app := range p.Apps {
-		if app.Kind == plan.Swizzin {
-			swizzin = true
-			break
-		}
-	}
-	if !swizzin && p.Source != nil {
-		for _, k := range p.Source.Kinds {
-			if k == plan.Swizzin {
-				swizzin = true
-			}
-		}
-	}
-	if !swizzin {
+	if !fromSwizzin(p) {
 		return nil
 	}
 	units := append([]string(nil), env.RestartUnits...)
@@ -607,4 +603,13 @@ func rollbackRestart(p *plan.Plan, env Env) []string {
 		cmds = append(cmds, "sudo systemctl start nginx")
 	}
 	return cmds
+}
+
+func fromSwizzin(p *plan.Plan) bool {
+	for _, app := range p.Apps {
+		if app.Kind == plan.Swizzin {
+			return true
+		}
+	}
+	return p.Source != nil && slices.Contains(p.Source.Kinds, plan.Swizzin)
 }

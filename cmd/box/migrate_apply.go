@@ -1647,7 +1647,7 @@ const (
 
 func s5nTurnedOff(recordPath string) error {
 	rec, err := bootstrap.FilesystemRecords{Path: recordPath}.Load()
-	if err != nil || rec == nil || rec.Source != bootstrap.SourceK0sManaged || unitIsActive(k0sUnit) {
+	if err != nil || rec == nil || rec.Source != bootstrap.SourceK0sManaged || unitIsActive(k0sUnit) && unitIsEnabled(k0sUnit) {
 		return err
 	}
 	return say.Subject{
@@ -1665,6 +1665,10 @@ func reportBackToSwizzin(out say.Reporter) {
 	commandLines(out, "sudo systemctl disable "+s5nUnits)
 	commandLines(out, "sudo reboot")
 	out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"to try again, run `sudo box migrate cutover`. You can do that now or after the restart"}}})
+}
+
+var unitIsEnabled = func(unit string) bool {
+	return exec.Command("systemctl", "is-enabled", "--quiet", unit).Run() == nil
 }
 
 var unitIsActive = func(unit string) bool {

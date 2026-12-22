@@ -446,6 +446,12 @@ func Run(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Result, 
 	if err := m.initJournal(); err != nil {
 		return m.res, err
 	}
+	if st.RolledBack {
+		st.RolledBack = false
+		if err := saveState(m.root, m.name, st); err != nil {
+			return m.res, err
+		}
+	}
 	if err := m.write(ctx); err != nil {
 		return m.res, err
 	}

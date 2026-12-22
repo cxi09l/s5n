@@ -116,6 +116,7 @@ func RunStone(ctx context.Context, o Options, version string, args []string, std
 	defer func() { _ = os.RemoveAll(dir) }() //nolint:forbidigo // the fresh directory FetchStone made under box's state tree
 
 	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Cancel = func() error { return nil }
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

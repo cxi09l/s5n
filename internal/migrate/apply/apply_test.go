@@ -383,20 +383,19 @@ func TestRunAdoptsAConnectionIntoAnExistingRecord(t *testing.T) {
 	}
 }
 
-func TestRunRefusesAnOwnedConflict(t *testing.T) {
+func TestAnOldRecordOfAnAppThatHasANewDatabaseIsReplaced(t *testing.T) {
 	f := newFixture(t)
 	p, raw := f.plan()
-	owned := &fakeOwned{data: []byte(`{"version":1,"arr":{"sonarr":{"downloadClient":9}}}`)}
-	var shown Summary
-	_, err := Run(context.Background(), p, raw, f.env(&fakeValues{}, owned, yes(t, &shown)))
-	if err == nil {
-		t.Fatal("the run replaced an id wiring already recorded")
+	owned := &fakeOwned{data: []byte(`{"version":1,"arr":{"sonarr":{"downloadClient":9,"sabnzbd":4}}}`)}
+	if _, err := Run(context.Background(), p, raw, f.env(&fakeValues{}, owned, yes(t, &Summary{}))); err != nil {
+		t.Fatal(err)
 	}
-	if !contains(err.Error(), "someone wired it first") {
-		t.Errorf("the refusal is %q", err)
+	rec, err := wiring.ParseOwnedRecord(owned.data)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if owned.writes != 0 {
-		t.Error("the record was written over")
+	if rec.ArrDownloadClientID("sonarr") != 1 || rec.ArrSabnzbdClientID("sonarr") != 0 {
+		t.Fatalf("sonarr = %+v, want only the client this migration adopted", rec.Arr["sonarr"])
 	}
 }
 

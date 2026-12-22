@@ -797,11 +797,15 @@ func TestPlanWithoutHomeMovesWritesNoJournalAndRollbackRefuses(t *testing.T) {
 func TestRollbackBeforeAnythingMovedGoesBackToSwizzin(t *testing.T) {
 	f := newMoveFixture(t)
 	seedState(t, f)
+	for name, app := range f.p.Apps {
+		app.Kind, app.Source = plan.Swizzin, name
+		f.p.Apps[name] = app
+	}
 	res, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{})))
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
-	if strings.Join(res.RemovedConfigs, ",") != "sonarr" || exists(filepath.Join(f.configRoot, "sonarr")) {
+	if len(res.Restart) == 0 || strings.Join(res.RemovedConfigs, ",") != "sonarr" || exists(filepath.Join(f.configRoot, "sonarr")) {
 		t.Fatalf("result %+v; want sonarr's copy removed", res)
 	}
 	if !exists(filepath.Join(f.home, "Media", "TV", "show.mkv")) {
@@ -1115,5 +1119,58 @@ func TestApplyResumesAfterTheWholeLibraryMovedOutOfItsFolder(t *testing.T) {
 	}
 	if len(values.enabled()) != 2 || !exists(filepath.Join(f.dataRoot, "media", "tv", "show.mkv")) {
 		t.Fatalf("enabled %v; want both apps on and the show in place", values.enabled())
+	}
+}
+
+func TestASecondRollbackLeavesNewerSettingsAlone(t *testing.T) {
+	f := movedLibraryFixture(t)
+	for i := range 2 {
+		if _, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err != nil {
+			t.Fatalf("rollback %d: %v", i+1, err)
+		}
+		if i == 0 {
+			writeFile(t, filepath.Join(f.configRoot, "sonarr", "mine.db"), "new", 0o600)
+		}
+	}
+	if !exists(filepath.Join(f.configRoot, "sonarr", "mine.db")) {
+		t.Fatal("the second rollback removed settings made after the first")
+	}
+}
+
+func TestARollbackThatFailedHalfWayDoesNotLoseAnAppsSettings(t *testing.T) {
+	f := movedLibraryFixture(t)
+	blocked := filepath.Join(f.configRoot, stateName(PlanID(f.raw)), "discarded")
+	writeFile(t, blocked, "in the way", 0o600)
+	if _, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err == nil {
+		t.Fatal("the rollback passed with nowhere to put the copies")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err != nil {
+		t.Fatalf("the second rollback: %v", err)
+	}
+	values := &fakeValues{}
+	if _, err := Run(t.Context(), f.p, f.raw, f.env(values, yes(t, &Summary{}))); err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range values.enabled() {
+		if entries, err := os.ReadDir(filepath.Join(f.configRoot, app)); err != nil || len(entries) == 0 {
+			t.Errorf("%s was turned on with no settings (%v)", app, err)
+		}
+	}
+}
+
+func TestAHalfDoneRetryStillBlocksAnotherPlan(t *testing.T) {
+	f := movedLibraryFixture(t)
+	if _, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(t.Context(), f.p, f.raw, f.env(&fakeValues{fail: os.ErrPermission}, yes(t, &Summary{}))); err == nil {
+		t.Fatal("Run succeeded although the values editor refused")
+	}
+	st, err := loadState(anchorFor(t, f.configRoot), stateName(PlanID(f.raw)))
+	if err != nil || st.RolledBack {
+		t.Fatalf("state %+v, err %v; want the retry to be the one in progress", st, err)
 	}
 }
