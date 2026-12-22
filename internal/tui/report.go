@@ -171,6 +171,7 @@ func (r *Reporter) interrupted() {
 	_, _ = io.WriteString(r.out, "\n")
 	r.mu.Unlock()
 	r.Close()
+	say.Quit()
 	exit(130)
 }
 

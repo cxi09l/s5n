@@ -1095,3 +1095,36 @@ func Unbroken() func() {
 
 // Breakable says nothing that must finish is running.
 func Breakable() bool { return unbroken.Load() == 0 }
+
+var quitting struct {
+	sync.Mutex
+	next  int
+	steps map[int]func()
+}
+
+// BeforeQuit runs f if Ctrl-C ends box, until the function it returns is called.
+func BeforeQuit(f func()) func() {
+	quitting.Lock()
+	defer quitting.Unlock()
+	if quitting.steps == nil {
+		quitting.steps = map[int]func(){}
+	}
+	id := quitting.next
+	quitting.next++
+	quitting.steps[id] = f
+	return func() {
+		quitting.Lock()
+		defer quitting.Unlock()
+		delete(quitting.steps, id)
+	}
+}
+
+// Quit runs what BeforeQuit registered.
+func Quit() {
+	quitting.Lock()
+	defer quitting.Unlock()
+	for id, f := range quitting.steps {
+		f()
+		delete(quitting.steps, id)
+	}
+}

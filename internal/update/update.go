@@ -398,6 +398,7 @@ func (u *Updater) Run(ctx context.Context, opts Options) (Result, error) {
 		// an earlier check: converge the pins, then repair serving certificates and
 		// the host-CA anchor without moving the Helm release.
 		if u.Converge != nil {
+			defer say.Unbroken()()
 			if err := u.Converge(ctx, Step{From: res.Installed, To: res.Target}); err != nil {
 				return res, err
 			}
@@ -1227,6 +1228,7 @@ func (u *Updater) take(ctx context.Context, rel Release, cluster Cluster, snaps 
 
 	// The host and platform first, at this hop's release's pins. Its own rows are
 	// the platform's; a failure stops the hop before the chart moves.
+	defer say.Unbroken()()
 	if u.Converge != nil {
 		if err := u.Converge(ctx, step.Step); err != nil {
 			handle.Failed(err)
@@ -1234,7 +1236,6 @@ func (u *Updater) take(ctx context.Context, rel Release, cluster Cluster, snaps 
 		}
 	}
 
-	defer say.Unbroken()()
 	copied := step.Copied()
 	var taken Taken
 	if len(copied) > 0 {

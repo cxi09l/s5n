@@ -24,6 +24,7 @@ import (
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
 	"github.com/swizzin/s5n/internal/migrate/space"
 	"github.com/swizzin/s5n/internal/safefs"
+	"github.com/swizzin/s5n/internal/say"
 	"github.com/swizzin/s5n/internal/wiring"
 )
 
@@ -448,6 +449,7 @@ func Run(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Result, 
 	if err := m.show(); err != nil {
 		return m.res, err
 	}
+	defer say.Unbroken()()
 	if err := m.initJournal(); err != nil {
 		return m.res, err
 	}

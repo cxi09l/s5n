@@ -136,12 +136,14 @@ func TestAnInterruptQuitsWhenNothingHasToFinish(t *testing.T) {
 	old := exit
 	exit = func(c int) { codes <- c }
 	t.Cleanup(func() { exit = old })
+	cleaned := false
+	t.Cleanup(say.BeforeQuit(func() { cleaned = true }))
 	r.watchInterrupt()
 	r.sig <- os.Interrupt
 	select {
 	case c := <-codes:
-		if c != 130 {
-			t.Fatalf("exit code %d, want 130", c)
+		if c != 130 || !cleaned {
+			t.Fatalf("exit code %d, cleaned %v; want 130 after the clean-up", c, cleaned)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Ctrl-C did not quit")

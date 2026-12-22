@@ -2316,3 +2316,17 @@ func TestAStableBoxOnACandidateSkipsItsFailedRelease(t *testing.T) {
 		t.Fatalf("current %v, err %v; want current on the candidate", res.Current, err)
 	}
 }
+
+func TestCtrlCWaitsWhileAnUpdateChangesTheServer(t *testing.T) {
+	h := newHarness(t)
+	h.charts.publish("0.4.0", "0.4.0", "0.4.0", digestC)
+	h.charts.publish("0.5.0", "0.4.0", "0.4.0", digestC)
+	held := false
+	h.u.Converge = func(context.Context, Step) error { held = !say.Breakable(); return nil }
+	if _, err := h.run(t, false); err != nil {
+		t.Fatal(err)
+	}
+	if !held || !say.Breakable() {
+		t.Fatalf("held during the change %v, free after it %v; want both", held, say.Breakable())
+	}
+}

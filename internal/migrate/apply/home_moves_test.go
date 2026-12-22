@@ -1231,3 +1231,21 @@ func TestASwizzinPlanWithNothingToMoveOutOfTheHomeRollsBack(t *testing.T) {
 		t.Fatalf("result %+v; want Downloads back and the way to start swizzin", res)
 	}
 }
+
+func TestALeftoverCopyNeverCostsAFinishedMigrationItsSettings(t *testing.T) {
+	f := newMoveFixture(t)
+	if _, err := Run(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(f.configRoot, discardedName(PlanID(f.raw)))
+	writeFile(t, filepath.Join(left, "sonarr", "old"), "copy", 0o600)
+	_, _ = Run(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{})))
+	for _, app := range []string{"sonarr", "qbittorrent"} {
+		if entries, err := os.ReadDir(filepath.Join(f.configRoot, app)); err != nil || len(entries) == 0 {
+			t.Errorf("%s lost its settings (%v)", app, err)
+		}
+	}
+	if exists(left) {
+		t.Error("the leftover copy is still there")
+	}
+}

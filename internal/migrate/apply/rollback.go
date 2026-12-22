@@ -21,6 +21,7 @@ import (
 
 	"github.com/swizzin/s5n/internal/migrate/plan"
 	"github.com/swizzin/s5n/internal/safefs"
+	"github.com/swizzin/s5n/internal/say"
 )
 
 // RollbackResult is what one rollback did, for the command to print and a test
@@ -84,6 +85,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 		return res, err
 	}
 	if j == nil && fromSwizzin(p) && len(st.Renamed) == 0 {
+		defer say.Unbroken()()
 		if err := stopNewApps(ctx, env); err != nil {
 			return res, err
 		}
@@ -138,6 +140,7 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 	if err := validateRollbackEntries(env, data, j, jpath); err != nil {
 		return res, err
 	}
+	defer say.Unbroken()()
 	if err := stopNewApps(ctx, env); err != nil {
 		return res, err
 	}
@@ -226,6 +229,10 @@ func finishRollback(p *plan.Plan, id string, env Env) error {
 	st, err := loadState(config, stateName(id))
 	if err != nil {
 		return err
+	}
+	if st.Values {
+		_ = config.Root().RemoveAll(discardedName(id))
+		return nil
 	}
 	return dropCopies(config, p, id, st, &RollbackResult{})
 }
