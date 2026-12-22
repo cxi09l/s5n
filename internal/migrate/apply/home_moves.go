@@ -324,6 +324,18 @@ func preflightMoves(p *plan.Plan, planBytes []byte, env Env, data *safefs.Anchor
 	return items, nil
 }
 
+func journalComplete(j *Journal) bool {
+	if j == nil || (j.Link != nil && j.Link.Phase != linkCreated) {
+		return false
+	}
+	for _, e := range j.Entries {
+		if e.Phase != journalDone {
+			return false
+		}
+	}
+	return true
+}
+
 // journalFullyRolledBack reports whether every entry and the link were reversed,
 // so the host is back at the source and a forward run starts fresh.
 func journalFullyRolledBack(j *Journal) bool {
@@ -558,7 +570,11 @@ func preflightHomeMoves(p *plan.Plan, env Env, data *safefs.Anchor, j *Journal) 
 	for _, m := range p.HomeMoves {
 		from, to := path.Clean(m.From), path.Clean(m.To)
 		if m.Absent {
-			if fileExists(from) {
+			switch {
+			case !fileExists(from) || journalComplete(j):
+			case j != nil:
+				items = append(items, fmt.Sprintf("homeMoves: %s wasn't there when the plan was made, and it is now. Rename it, then run this again. Don't run discover again: your other folders have started moving", from))
+			default:
 				items = append(items, fmt.Sprintf("homeMoves: %s wasn't there when the plan was made, and it is now. Run discover again so the plan moves it", from))
 			}
 			continue

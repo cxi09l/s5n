@@ -1009,3 +1009,33 @@ func TestAMissingLibraryFolderStopsBeforeAnythingMoves(t *testing.T) {
 		}
 	}
 }
+
+func TestAFolderThatAppearsAfterTheMoves(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase, want string
+	}{
+		{"every move is done", journalDone, ""},
+		{"one move is left", journalPlanned, "Rename it, then run this again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			missing := filepath.Join(f.home, "Downloads")
+			f.p.HomeMoves = append([]plan.HomeMove{{From: missing, To: f.p.Data[0].Root + "/torrents-moved/downloads", Absent: true}}, f.p.HomeMoves...)
+			if _, err := Run(t.Context(), f.p, f.raw, f.env(nil, nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(missing, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			j := f.journal(t)
+			j.Entries[len(j.Entries)-1].Phase = tc.phase
+			got := strings.Join(preflightHomeMoves(f.p, f.env(nil, nil), nil, j), "\n")
+			if tc.want == "" && strings.Contains(got, missing) {
+				t.Errorf("refused: %s", got)
+			}
+			if tc.want != "" && !strings.Contains(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

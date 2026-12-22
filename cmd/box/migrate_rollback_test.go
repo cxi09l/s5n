@@ -81,3 +81,11 @@ func TestGoingBackTurnsS5nOffBeforeSwizzinStarts(t *testing.T) {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
+
+func TestAUnitThatIsStartingCountsAsRunning(t *testing.T) {
+	for state, want := range map[string]bool{"active": true, "activating": true, "reloading": true, "inactive": false, "failed": false, "unknown": false, "": false} {
+		if got := unitStateRuns(state); got != want {
+			t.Errorf("unitStateRuns(%q) = %v", state, got)
+		}
+	}
+}

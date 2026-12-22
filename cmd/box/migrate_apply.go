@@ -1646,7 +1646,12 @@ func reportBackToSwizzin(out say.Reporter) {
 }
 
 var unitIsActive = func(unit string) bool {
-	return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
+	state, _ := exec.Command("systemctl", "is-active", unit).Output()
+	return unitStateRuns(strings.TrimSpace(string(state)))
+}
+
+func unitStateRuns(state string) bool {
+	return state == "active" || state == "activating" || state == "reloading"
 }
 
 func refuseRunningSwizzin(out say.Reporter, units []string) error {
