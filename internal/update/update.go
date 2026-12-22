@@ -237,6 +237,7 @@ type Result struct {
 
 	answerPending bool
 	answerWaits   bool
+	revision      int
 	playbackNext  []PlaybackHold
 
 	// values are this run's effective values, which name the instances copied.
@@ -486,6 +487,16 @@ func answerPending(deployed, values map[string]any) bool {
 	return appArmorOf(deployed) != appArmorOf(values)
 }
 
+func appArmorOff() map[string]any {
+	return map[string]any{"global": map[string]any{"appArmor": false}}
+}
+
+func setAppArmorOff(values map[string]any) {
+	if global, ok := values["global"].(map[string]any); ok {
+		global["appArmor"] = false
+	}
+}
+
 func appArmorOf(values map[string]any) bool {
 	global, _ := values["global"].(map[string]any)
 	on, _ := global["appArmor"].(bool)
@@ -593,7 +604,7 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 		return res, fmt.Errorf("no %s release is deployed in %s: `box configure` installs one, and `box apply` re-applies the one that is there",
 			release.ReleaseName, namespace)
 	}
-	res.Installed = installed.ChartVersion
+	res.Installed, res.revision = installed.ChartVersion, installed.Revision
 	if u.Floor != "" {
 		below, err := BelowFloor(installed.ChartVersion, u.Floor)
 		if err != nil {
@@ -748,9 +759,8 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 		res.state.AppArmorFailed = ""
 	}
 	if cmp >= 0 && opts.Timer && res.answerPending && versionsEqual(state.AppArmorFailed, installed.ChartVersion) {
-		res.Current, res.answerWaits = true, true
-		res.state.Checked(u.now())
-		return res, u.State.Save(res.state)
+		res.answerPending, res.answerWaits = false, true
+		setAppArmorOff(values)
 	}
 	playbackOnly := false
 	if cmp >= 0 {
@@ -784,6 +794,9 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 	now := u.now()
 	applyOpts := opts.Apply
 	applyOpts.PinDigests = res.pinDigests
+	if res.answerWaits {
+		applyOpts.Holds = withPlaybackOverlay(applyOpts.Holds, appArmorOff())
+	}
 	pb := u.planPlayback(ctx, sb, namespace, fromChart, toChart, res.Steps, stepCharts, values, installed.Values, holds, records, cat, res.state.Playback, installed.ChartVersion, target, now, applyOpts)
 	res.playback = pb
 	if !opts.Check {
@@ -1206,6 +1219,11 @@ func (u *Updater) take(ctx context.Context, rel Release, cluster Cluster, snaps 
 		handle.Failed(err)
 		return err
 	}
+	if len(res.Taken) == 0 && before.Revision != res.revision {
+		err := fmt.Errorf("another box command changed %s. Run `sudo box update` again", res.Name)
+		handle.Failed(err)
+		return err
+	}
 
 	// The host and platform first, at this hop's release's pins. Its own rows are
 	// the platform's; a failure stops the hop before the chart moves.
@@ -1263,6 +1281,9 @@ func (u *Updater) take(ctx context.Context, rel Release, cluster Cluster, snaps 
 	applyOpts.SkipHooks = true
 	// The plan already resolved every tag pin; the apply renders that answer.
 	applyOpts.PinDigests = res.pinDigests
+	if res.answerWaits {
+		applyOpts.Holds = withPlaybackOverlay(applyOpts.Holds, appArmorOff())
+	}
 	if len(step.PlaybackOverlay) > 0 {
 		applyOpts.Holds = withPlaybackOverlay(applyOpts.Holds, step.PlaybackOverlay)
 	}
@@ -1936,7 +1957,9 @@ func (u *Updater) recordOK(res *Result, step StepPlan, revision int, rolledBack 
 		RolledBack:  rolledBack,
 	}
 	res.state.Failed = dropAtOrBelow(res.state.Failed, step.To)
-	res.state.AppArmorFailed = ""
+	if !res.answerWaits {
+		res.state.AppArmorFailed = ""
+	}
 	return u.State.Save(res.state)
 }
 

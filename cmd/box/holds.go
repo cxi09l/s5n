@@ -70,7 +70,7 @@ type playbackSettler struct {
 func (p playbackSettler) wrap(apply func(context.Context, release.Options) (release.Result, error)) func(context.Context, release.Options) (release.Result, error) {
 	return func(ctx context.Context, opts release.Options) (release.Result, error) {
 		res, err := apply(ctx, opts)
-		if !res.Applied {
+		if res.ChartVersion == "" {
 			return res, err
 		}
 		serr := update.DropAppliedHolds(update.FileState{Path: update.FilePath(p.recordPath)}, res.ChartVersion)

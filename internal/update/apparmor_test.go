@@ -5,9 +5,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/swizzin/s5n/internal/release"
 	"github.com/swizzin/s5n/internal/seedbox"
+	"github.com/swizzin/s5n/internal/snapshot"
 )
 
 // answerChanged runs a box already on 0.4.0 with the AppArmor answer changed.
@@ -314,5 +316,98 @@ func TestAnAppliedGrantAnswerIsNotAppliedAgain(t *testing.T) {
 	res, err := p.timer(t)
 	if err != nil || !res.Current || len(p.app.calls) != 0 {
 		t.Fatalf("current %v, applies %d, err %v; want nothing to do", res.Current, len(p.app.calls), err)
+	}
+}
+
+func failedAppArmorHarness(t *testing.T, enabled []string, extra string) *playbackHarness {
+	t.Helper()
+	p := newPlaybackHarness(t, enabled, extra)
+	p.publish(t, "0.4.0", playbackChartOpts{})
+	p.install(t, "0.4.0")
+	sb, err := seedbox.Load(p.grant, p.values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.SetGrant("global.appArmor", true); err != nil {
+		t.Fatal(err)
+	}
+	p.state.state.AppArmorFailed = "0.4.0"
+	p.u.Apply = func(ctx context.Context, opts release.Options) (release.Result, error) {
+		overlay := map[string]any{}
+		if opts.Holds != nil {
+			if overlay, err = opts.Holds(ctx, sb, p.charts["0.4.0"], nil); err != nil {
+				return release.Result{}, err
+			}
+		}
+		global, _ := overlay["global"].(map[string]any)
+		if on, set := global["appArmor"].(bool); !set || on {
+			return release.Result{}, errors.New("admission denied the profile")
+		}
+		deployed := p.rel.state.Values
+		res, err := p.app.apply(ctx, opts)
+		p.rel.state.Values = deployed
+		return res, err
+	}
+	return p
+}
+
+func movedOnce(t *testing.T, p *playbackHarness, app string) {
+	t.Helper()
+	for range 3 {
+		if _, err := p.timer(t); err != nil {
+			t.Fatalf("%v\n%s", err, p.out)
+		}
+	}
+	if stops := strings.Count(strings.Join(p.scales(), " "), app+"=0"); stops != 1 || len(p.snaps.takes) != 1 {
+		t.Fatalf("%s stopped %d times and was copied %d times over three runs, want once\n%s", app, stops, len(p.snaps.takes), p.out)
+	}
+	if p.state.state.AppArmorFailed != "0.4.0" || !strings.Contains(p.out.String(), "the change failed on 0.4.0") {
+		t.Fatalf("AppArmorFailed = %q; want the change still waiting, and said\n%s", p.state.state.AppArmorFailed, p.out)
+	}
+}
+
+func TestAFailedAppArmorChangeDoesNotStopOtherUpdates(t *testing.T) {
+	const image = "registry.example.com/seedbox/"
+	t.Run("a rebuilt pin", func(t *testing.T) {
+		p := failedAppArmorHarness(t, []string{"sonarr"}, "    image:\n      tag: \"5.0\"\n")
+		p.withPins(&fakeResolver{answers: map[string]string{image + "sonarr:5.0": digestB}}, []snapshot.Pin{{
+			App: "sonarr", Repository: image + "sonarr", Tag: "5.0", Digest: digestA, Chart: "0.4.0", Resolved: p.now,
+		}})
+		movedOnce(t, p, "sonarr")
+	})
+	t.Run("a held app", func(t *testing.T) {
+		p := failedAppArmorHarness(t, []string{"plex"}, "")
+		first := p.now.Add(-10 * time.Minute)
+		p.state.state.Playback = []PlaybackHold{{App: "plex", FirstHeld: first, Deadline: first.Add(time.Hour), Target: "0.4.0",
+			Image: snapshot.ImageRef{Repository: image + "plex", Tag: "0.9.0", Digest: digestB}, Streams: 1, Reason: playbackReasonImageOnly}}
+		p.doer.respond = playbackJSON(someonePlaying)
+		if res, err := p.timer(t); err != nil || !res.Current || len(p.app.calls) != 0 {
+			t.Fatalf("current %v, applies %d, err %v; want nothing while someone plays\n%s", res.Current, len(p.app.calls), err, p.out)
+		}
+		if holds := p.state.state.Playback; len(holds) != 1 || holds[0].Whole {
+			t.Fatalf("Playback = %+v, want plex still held at its image", holds)
+		}
+		p.doer.respond = playbackJSON(nobodyPlaying)
+		movedOnce(t, p, "plex")
+		if len(p.state.state.Playback) != 0 {
+			t.Fatalf("Playback = %+v, want none", p.state.state.Playback)
+		}
+	})
+}
+
+func TestAnUpdateAnsweredAfterTheTimerMovedTheAppIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.tagPinValues(t, "5.0")
+	h.charts.publish("0.4.0", "0.4.0", "0.4.0", digestC)
+	h.withPins(&fakeResolver{answers: map[string]string{"registry.example.com/seedbox/sonarr:5.0": digestB}}, []snapshot.Pin{{
+		App: "sonarr", Repository: "registry.example.com/seedbox/sonarr", Tag: "5.0", Digest: digestA, Chart: "0.4.0", Resolved: h.now,
+	}})
+	h.u.Confirm = askedDuring{answer: true, do: func() { h.rel.state.Revision++ }}
+	_, err := h.run(t, false)
+	if err == nil || !strings.Contains(err.Error(), "another box command changed") {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	if len(h.app.calls) != 0 || len(h.snaps.takes) != 0 || len(h.scales()) != 0 {
+		t.Fatalf("applies %d, copies %d, scales %v; want nothing touched", len(h.app.calls), len(h.snaps.takes), h.scales())
 	}
 }

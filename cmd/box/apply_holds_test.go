@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -78,6 +79,53 @@ func (m *memoryAPI) put(path string, obj object) object {
 	return obj
 }
 
+func sendWatch(w http.ResponseWriter, items []object, list, apiVersion string, version int) {
+	w.Header().Set("Content-Type", "application/json")
+	events := json.NewEncoder(w)
+	for _, obj := range items {
+		_ = events.Encode(object{"type": "ADDED", "object": obj})
+	}
+	_ = events.Encode(object{"type": "BOOKMARK", "object": object{"kind": list, "apiVersion": apiVersion, "metadata": object{
+		"resourceVersion": fmt.Sprint(version), "annotations": object{"k8s.io/initial-events-end": "true"},
+	}}})
+	w.(http.Flusher).Flush()
+}
+
+func discovery(path string) (int, object) {
+	switch path {
+	case "/version":
+		return 200, object{"major": "1", "minor": "34", "gitVersion": "v1.34.0"}
+	case "/openapi/v3":
+		return 200, object{"paths": object{"apis/apps/v1": object{"serverRelativeURL": "/openapi/v3/apis/apps/v1"}}}
+	case "/openapi/v3/apis/apps/v1":
+		return 200, object{"openapi": "3.0.0", "info": object{"title": "memory", "version": "1"}, "paths": object{
+			"/apis/apps/v1/namespaces/{namespace}/statefulsets/{name}": object{"patch": object{
+				"parameters":                      []object{{"name": "fieldValidation", "in": "query"}},
+				"responses":                       object{},
+				"x-kubernetes-group-version-kind": object{"group": "apps", "version": "v1", "kind": "StatefulSet"},
+			}},
+		}}
+	case "/api":
+		return 200, object{"kind": "APIVersions", "versions": []string{"v1"}}
+	case "/apis":
+		var groups []object
+		for gv := range memoryKinds {
+			if group, version, ok := strings.Cut(gv, "/"); ok {
+				v := object{"groupVersion": gv, "version": version}
+				groups = append(groups, object{"name": group, "versions": []object{v}, "preferredVersion": v})
+			}
+		}
+		return 200, object{"kind": "APIGroupList", "apiVersion": "v1", "groups": groups}
+	}
+	if kinds, ok := memoryKinds[strings.TrimPrefix(strings.TrimPrefix(path, "/apis/"), "/api/")]; ok {
+		return 200, object{"kind": "APIResourceList", "groupVersion": strings.TrimPrefix(strings.TrimPrefix(path, "/apis/"), "/api/"), "resources": kinds}
+	}
+	if strings.HasSuffix(path, "/selfsubjectaccessreviews") {
+		return http.StatusCreated, object{"kind": "SelfSubjectAccessReview", "apiVersion": "authorization.k8s.io/v1", "status": object{"allowed": false}}
+	}
+	return 0, nil
+}
+
 func (m *memoryAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -90,42 +138,8 @@ func (m *memoryAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusNotFound, object{"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404})
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
-	switch path {
-	case "/version":
-		answer(200, object{"major": "1", "minor": "34", "gitVersion": "v1.34.0"})
-		return
-	case "/openapi/v3":
-		answer(200, object{"paths": object{"apis/apps/v1": object{"serverRelativeURL": "/openapi/v3/apis/apps/v1"}}})
-		return
-	case "/openapi/v3/apis/apps/v1":
-		answer(200, object{"openapi": "3.0.0", "info": object{"title": "memory", "version": "1"}, "paths": object{
-			"/apis/apps/v1/namespaces/{namespace}/statefulsets/{name}": object{"patch": object{
-				"parameters":                      []object{{"name": "fieldValidation", "in": "query"}},
-				"responses":                       object{},
-				"x-kubernetes-group-version-kind": object{"group": "apps", "version": "v1", "kind": "StatefulSet"},
-			}},
-		}})
-		return
-	case "/api":
-		answer(200, object{"kind": "APIVersions", "versions": []string{"v1"}})
-		return
-	case "/apis":
-		var groups []object
-		for gv := range memoryKinds {
-			if group, version, ok := strings.Cut(gv, "/"); ok {
-				v := object{"groupVersion": gv, "version": version}
-				groups = append(groups, object{"name": group, "versions": []object{v}, "preferredVersion": v})
-			}
-		}
-		answer(200, object{"kind": "APIGroupList", "apiVersion": "v1", "groups": groups})
-		return
-	}
-	if kinds, ok := memoryKinds[strings.TrimPrefix(strings.TrimPrefix(path, "/apis/"), "/api/")]; ok {
-		answer(200, object{"kind": "APIResourceList", "groupVersion": strings.TrimPrefix(strings.TrimPrefix(path, "/apis/"), "/api/"), "resources": kinds})
-		return
-	}
-	if strings.HasSuffix(path, "/selfsubjectaccessreviews") {
-		answer(http.StatusCreated, object{"kind": "SelfSubjectAccessReview", "apiVersion": "authorization.k8s.io/v1", "status": object{"allowed": false}})
+	if code, body := discovery(path); code != 0 {
+		answer(code, body)
 		return
 	}
 	last := path[strings.LastIndex(path, "/")+1:]
@@ -160,15 +174,7 @@ func (m *memoryAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if r.URL.Query().Get("watch") != "" {
-			w.Header().Set("Content-Type", "application/json")
-			events := json.NewEncoder(w)
-			for _, obj := range items {
-				_ = events.Encode(object{"type": "ADDED", "object": obj})
-			}
-			_ = events.Encode(object{"type": "BOOKMARK", "object": object{"kind": list, "apiVersion": apiVersion, "metadata": object{
-				"resourceVersion": fmt.Sprint(m.version), "annotations": object{"k8s.io/initial-events-end": "true"},
-			}}})
-			w.(http.Flusher).Flush()
+			sendWatch(w, items, list, apiVersion, m.version)
 			m.mu.Unlock()
 			<-r.Context().Done()
 			m.mu.Lock()
@@ -404,5 +410,32 @@ func TestApplyEndsThePlaybackHoldOfTheAppItMoves(t *testing.T) {
 	}
 	if len(got.Playback) != 1 || got.Playback[0].App != "jellyfin" || !got.Playback[0].FirstHeld.Equal(first) {
 		t.Fatalf("Playback = %+v, want only jellyfin's hold on the next release", got.Playback)
+	}
+}
+
+func TestAFailedWiringRunStillEndsThePlaybackHold(t *testing.T) {
+	broken := errors.New("wiring failed")
+	for name, tc := range map[string]struct {
+		res  release.Result
+		left int
+	}{
+		"the apps moved":        {release.Result{ChartVersion: "0.9.0"}, 0},
+		"nothing was installed": {release.Result{}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			record := filepath.Join(t.TempDir(), "cluster.json")
+			state := update.FileState{Path: update.FilePath(record)}
+			if err := state.Save(update.State{Playback: []update.PlaybackHold{{App: "plex", Target: "0.9.0"}}}); err != nil {
+				t.Fatal(err)
+			}
+			apply := playbackSettler{&say.Plain{W: io.Discard}, record}.wrap(func(context.Context, release.Options) (release.Result, error) { return tc.res, broken })
+			if _, err := apply(t.Context(), release.Options{}); !errors.Is(err, broken) {
+				t.Fatalf("err = %v, want the apply's own", err)
+			}
+			got, err := state.Load()
+			if err != nil || len(got.Playback) != tc.left {
+				t.Fatalf("Playback = %+v, err %v; want %d left", got.Playback, err, tc.left)
+			}
+		})
 	}
 }

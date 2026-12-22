@@ -1025,7 +1025,7 @@ func (a *Applier) Apply(ctx context.Context, opts Options) (Result, error) {
 		// the Job failed. The Job still wrote this run's receipt: its rows and
 		// reason are the answer, and Helm's words go to the log.
 		if rec, ok := a.hookReceipt(ctx, client, started, opts.SkipHooks); ok {
-			res.Receipt = rec
+			res.Receipt, res.ChartVersion = rec, chart.Version
 			r.Detail(fmt.Sprintf("helm: %v", err))
 			err = say.Reported{Err: wiringError(rec, err)}
 			upgrade.Failed(err)
