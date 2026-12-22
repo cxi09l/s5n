@@ -2288,8 +2288,8 @@ func TestAStepRefusesAReleaseAnotherRunMoved(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "0.6.0") {
 		t.Fatalf("err = %v, want a refusal that names 0.6.0", err)
 	}
-	if len(h.app.calls) != 0 || len(h.scales()) != 0 || len(h.state.state.Failed) != 0 {
-		t.Fatalf("applies %d, scales %v, Failed %v; want nothing done", len(h.app.calls), h.scales(), h.state.state.Failed)
+	if len(h.app.calls) != 0 || len(h.scales()) != 0 || len(h.state.state.Failed) != 0 || h.state.state.LastStep != nil {
+		t.Fatalf("applies %d, scales %v, state %+v; want nothing done and nothing recorded", len(h.app.calls), h.scales(), h.state.state)
 	}
 }
 

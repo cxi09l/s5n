@@ -219,7 +219,8 @@ func TestAnUnappliedGrantAnswerIsStillPending(t *testing.T) {
 			p.doer.respond = playbackJSON(nobodyPlaying)
 			p.harness.charts.releases = p.harness.charts.releases[:1]
 			before := len(p.app.calls)
-			opts.Timer, opts.GrantAnswerChanged = true, false
+			opts.Timer, opts.GrantAnswerChanged = false, false
+			p.confirm.answer = true
 			res, err := p.u.Run(t.Context(), opts)
 			if err != nil {
 				t.Fatalf("next run: %v\n%s", err, p.out)
@@ -228,6 +229,74 @@ func TestAnUnappliedGrantAnswerIsStillPending(t *testing.T) {
 				t.Fatalf("the next run applied nothing (current %v): the AppArmor answer is lost\n%s", res.Current, p.out)
 			}
 		})
+	}
+}
+
+func TestTheTimerTriesAFailedAppArmorChangeOncePerRelease(t *testing.T) {
+	p := newPlaybackHarness(t, []string{"sonarr"}, "")
+	p.publish(t, "0.4.0", playbackChartOpts{})
+	p.install(t, "0.4.0")
+	sb, err := seedbox.Load(p.grant, p.values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.SetGrant("global.appArmor", true); err != nil {
+		t.Fatal(err)
+	}
+	var notices []Notice
+	p.u.Notify = func(_ context.Context, n Notice) { notices = append(notices, n) }
+	broken := errors.New("the API server did not answer")
+	p.app.errFor["0.4.0"] = broken
+	if _, err := p.timer(t); err == nil {
+		t.Fatal("the failing apply passed")
+	}
+	tried := len(p.app.calls)
+
+	for range 3 {
+		p.out.Reset()
+		res, err := p.timer(t)
+		if err != nil || !res.Current {
+			t.Fatalf("current %v, err %v; want a quiet check", res.Current, err)
+		}
+		if !strings.Contains(p.out.String(), "the change failed on 0.4.0") {
+			t.Fatalf("the pending change is not shown:\n%s", p.out)
+		}
+	}
+	if len(p.app.calls) != tried || len(notices) != 1 || notices[0].Event != EventStopped {
+		t.Fatalf("applies %d, notices %+v; want one try and its notice", len(p.app.calls), notices)
+	}
+
+	if _, err := p.manual(t); err == nil || len(p.app.calls) == tried {
+		t.Fatalf("applies %d, err %v; want a manual run to try again", len(p.app.calls)-tried, err)
+	}
+	tried = len(p.app.calls)
+	if _, err := p.timer(t); err != nil || len(p.app.calls) != tried {
+		t.Fatalf("applies %d, err %v; want the timer to leave it alone after the manual run failed", len(p.app.calls)-tried, err)
+	}
+
+	p.publish(t, "0.5.0", playbackChartOpts{})
+	if _, err := p.timer(t); err != nil {
+		t.Fatalf("0.5.0: %v\n%s", err, p.out)
+	}
+	if p.app.calls[len(p.app.calls)-1].ChartVersion != "0.5.0" || p.state.state.AppArmorFailed != "" {
+		t.Fatalf("state %+v; want 0.5.0 installed and the failure cleared", p.state.state)
+	}
+}
+
+func TestAnAppArmorChangeNotYetTriedOnAFailedReleaseIsTried(t *testing.T) {
+	p := newPlaybackHarness(t, []string{"sonarr"}, "")
+	p.publish(t, "0.4.0", playbackChartOpts{})
+	p.install(t, "0.4.0")
+	p.state.state.Failed = []string{"0.4.0"}
+	sb, err := seedbox.Load(p.grant, p.values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.SetGrant("global.appArmor", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.timer(t); err != nil || len(p.app.calls) == 0 {
+		t.Fatalf("applies %d, err %v; want the change applied", len(p.app.calls), err)
 	}
 }
 

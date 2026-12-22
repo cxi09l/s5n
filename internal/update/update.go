@@ -236,6 +236,7 @@ type Result struct {
 	state State
 
 	answerPending bool
+	answerWaits   bool
 	playbackNext  []PlaybackHold
 
 	// values are this run's effective values, which name the instances copied.
@@ -743,6 +744,14 @@ func (u *Updater) plan(ctx context.Context, opts Options) (Result, error) {
 	res.pinDigests = pin.Digests(answers)
 	res.pinWarnings = pin.Warnings(answers)
 	res.pinNotes = chartMovedPastPins(answers, toChart, values)
+	if !res.answerPending && !opts.Check {
+		res.state.AppArmorFailed = ""
+	}
+	if cmp >= 0 && opts.Timer && res.answerPending && versionsEqual(state.AppArmorFailed, installed.ChartVersion) {
+		res.Current, res.answerWaits = true, true
+		res.state.Checked(u.now())
+		return res, u.State.Save(res.state)
+	}
 	playbackOnly := false
 	if cmp >= 0 {
 		// The release has nowhere to go; a rebuilt tag still moves its app, and a
@@ -1022,6 +1031,11 @@ func reportPlanRows(r say.Reporter, res Result, opts Options) {
 	}
 	for _, warning := range res.pinWarnings {
 		rows = append(rows, say.Row{Mark: say.MarkNeeds, Facts: []string{warning}})
+	}
+	if res.answerWaits {
+		rows = append(rows, say.Row{Mark: say.MarkNeeds, Name: "AppArmor",
+			Facts:   []string{"the change failed on " + res.Installed + ". The timer will try it again with the next release"},
+			Command: "sudo box update"})
 	}
 	playbackWarnings, playbackRows := playbackRows(res, opts)
 	for _, warning := range playbackWarnings {
@@ -1922,6 +1936,7 @@ func (u *Updater) recordOK(res *Result, step StepPlan, revision int, rolledBack 
 		RolledBack:  rolledBack,
 	}
 	res.state.Failed = dropAtOrBelow(res.state.Failed, step.To)
+	res.state.AppArmorFailed = ""
 	return u.State.Save(res.state)
 }
 
@@ -1941,6 +1956,9 @@ func (u *Updater) recordFailed(res *Result, step StepPlan, revision int, gate, d
 	}
 	if !containsVersion(res.state.Failed, step.To) {
 		res.state.Failed = append(res.state.Failed, step.To)
+	}
+	if res.answerPending && step.From == step.To {
+		res.state.AppArmorFailed = step.To
 	}
 	return u.State.Save(res.state)
 }
