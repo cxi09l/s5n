@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -25,7 +26,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/swizzin/s5n/internal/archive"
+	"github.com/swizzin/s5n/internal/bootstrap"
 	"github.com/swizzin/s5n/internal/catalog"
+	"github.com/swizzin/s5n/internal/hostconf"
 	"github.com/swizzin/s5n/internal/kube"
 	"github.com/swizzin/s5n/internal/migrate/apply"
 	"github.com/swizzin/s5n/internal/migrate/bundle"
@@ -292,6 +295,11 @@ func migrateApply(ctx context.Context, file string, o *migrateApplyFlags, out sa
 		return err
 	} else if locked {
 		return fmt.Errorf("this box is locked from a rehearsal snapshot, and a final one never applies locked: a rehearsal box is disposable, so run this snapshot on a clean host (or one with no box)")
+	}
+	if !rehearsal && !o.install.pathsInNode {
+		if err := refuseRunningSwizzin(out, rollbackUnits(opened)); err != nil {
+			return err
+		}
 	}
 	raw := opened.Plan
 	charts := &chartRelease{flags: o.chart, out: out, source: o.source}
@@ -1570,6 +1578,14 @@ func migrateRollback(ctx context.Context, file string, o *migrateApplyFlags, out
 		out.Line("removed empty directory: " + dir)
 	}
 	if len(res.Restart) > 0 {
+		rec, err := bootstrap.FilesystemRecords{Path: *o.install.record}.Load()
+		if err != nil {
+			return fmt.Errorf("read cluster record: %w", err)
+		}
+		if rec != nil && rec.Source == bootstrap.SourceK0sManaged {
+			reportBackToSwizzin(out)
+			return nil
+		}
 		out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"source configs were not changed", "start the swizzin services again, nginx last"}}})
 		for _, cmd := range res.Restart {
 			commandLines(out, cmd)
@@ -1616,6 +1632,36 @@ func rollbackUnits(opened *bundle.Opened) []string {
 		}
 	}
 	return nil
+}
+
+func reportBackToSwizzin(out say.Reporter) {
+	out.Rows([]say.Row{{
+		Mark:  say.MarkNeeds,
+		Name:  sourceSwizzin,
+		Facts: []string{"s5n is still using ports 80 and 443", "turn it off and restart the server, and swizzin will start by itself"},
+	}})
+	commandLines(out, "sudo systemctl disable k0scontroller.service "+hostconf.TimerFile+" "+hostconf.GuardFile)
+	commandLines(out, "sudo reboot")
+	out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"to try the migration again instead, leave s5n on and run `sudo box migrate apply`"}}})
+}
+
+var unitIsActive = func(unit string) bool {
+	return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
+}
+
+func refuseRunningSwizzin(out say.Reporter, units []string) error {
+	var running []string
+	for _, unit := range units {
+		if unitIsActive(unit) {
+			running = append(running, unit)
+		}
+	}
+	if len(running) == 0 {
+		return nil
+	}
+	out.Rows([]say.Row{{Mark: say.MarkNeeds, Name: "swizzin", Facts: []string{"is running again", "stop it, then run this again"}}})
+	commandLines(out, "sudo systemctl stop "+strings.Join(running, " "))
+	return say.Reported{Err: errors.New("swizzin is running")}
 }
 
 func reportSwizzinRestart(out say.Reporter, units []string) {

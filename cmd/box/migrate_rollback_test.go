@@ -54,3 +54,30 @@ func TestAFinishedSwizzinMigrationNamesTheServicesToDisable(t *testing.T) {
 		t.Errorf("a Kubernetes source printed swizzin's services:\n%s", out.String())
 	}
 }
+
+func TestASwizzinServiceThatCameBackStopsTheMigration(t *testing.T) {
+	old := unitIsActive
+	unitIsActive = func(unit string) bool { return unit == "sonarr.service" }
+	t.Cleanup(func() { unitIsActive = old })
+	var out bytes.Buffer
+	if err := refuseRunningSwizzin(&say.Plain{W: &out}, []string{"nginx.service", "sonarr.service"}); err == nil {
+		t.Fatal("a running swizzin service was accepted")
+	}
+	if !strings.Contains(out.String(), "$ sudo systemctl stop sonarr.service") || strings.Contains(out.String(), "nginx") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	out.Reset()
+	if err := refuseRunningSwizzin(&say.Plain{W: &out}, []string{"nginx.service"}); err != nil || out.Len() != 0 {
+		t.Errorf("stopped services: %v\n%s", err, out.String())
+	}
+}
+
+func TestGoingBackTurnsS5nOffBeforeSwizzinStarts(t *testing.T) {
+	var out bytes.Buffer
+	reportBackToSwizzin(&say.Plain{W: &out})
+	flat := strings.Join(strings.Fields(strings.ReplaceAll(out.String(), "\\\n", " ")), " ")
+	disable, reboot := strings.Index(flat, "systemctl disable k0scontroller.service box-update.timer box-host-guard.service"), strings.Index(flat, "$ sudo reboot")
+	if disable < 0 || reboot < disable {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
