@@ -131,6 +131,29 @@ jobs:
       # longer stops their runners -- it fails the run a merge is judged on.
       - name: k0s checksums match the release's assets
         run: go run ./hack/k0s-sums --check
+      - name: the tests leave the checkout as they found it
+        run: |
+          changed=$(git status --porcelain)
+          if [ -n "$changed" ]; then
+            echo "::error::go test changed files in the checkout: write to t.TempDir() instead"
+            echo "$changed"
+            git diff
+            exit 1
+          fi
+      - name: the tests hold across a version bump
+        run: |
+          set -euo pipefail
+          go run ./hack/release bump
+          # MustPins reads the pins before the tests start, which Go's test cache does not
+          # record (go1.27.4 src/testing/testing.go:2833 starts the log).
+          mapfile -t uncached < <(grep -rl --include='*_test.go' 'releasetest\.MustPins()' . | xargs -r dirname | sort -u)
+          failed=0
+          go test -race ./... || failed=1
+          if [ "${#uncached[@]}" -gt 0 ]; then go test -race -count=1 "${uncached[@]}" || failed=1; fi
+          if [ "$failed" = 1 ]; then
+            echo "::error::a test restates a version Renovate bumps: read it from the file that pins it (go run ./hack/release bump reproduces this)"
+            exit 1
+          fi
 
   lint:
     # A job's line is false only when the diff cannot reach what it checks, and an
@@ -225,7 +248,7 @@ jobs:
           version: ${{ env.KUBECONFORM_VERSION }}
           sha256: ${{ env.KUBECONFORM_SHA256 }}
       - run: hack/validate-chart.sh "${{ matrix.kubernetes }}"
-      # The same checks after Renovate's next patch of every image: a check that restates
+      # The same checks after Renovate's next bump of every pin: a check that restates
       # a shipped tag or digest fails here, on the pull request that adds it, rather than
       # on the first image bump into main. One Kubernetes version is enough; the pins
       # are the variable.
