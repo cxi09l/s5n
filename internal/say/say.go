@@ -7,6 +7,7 @@ package say
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -1019,6 +1020,7 @@ func (p *Plain) Confirm(question string, def bool) (bool, error) {
 // Error is the one failure line, in box's voice: a ✗ row, its reason hanging under
 // it, and the run log's path last, on stderr.
 func (p *Plain) Error(err error) {
+	err = Stopped(err)
 	w := p.Err
 	if w == nil {
 		w = p.out()
@@ -1066,4 +1068,16 @@ func glueSeparators(words []string) []string {
 		out = append(out, w)
 	}
 	return out
+}
+
+// Stopped is a cancelled run's error as the person who pressed Ctrl-C reads it.
+func Stopped(err error) error {
+	if !errors.Is(err, context.Canceled) {
+		return err
+	}
+	doing, ok := strings.CutSuffix(err.Error(), context.Canceled.Error())
+	if doing = strings.TrimSuffix(doing, ": "); !ok || doing == "" {
+		return errors.New("stopped")
+	}
+	return errors.New("stopped: " + doing)
 }

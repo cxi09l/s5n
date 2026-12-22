@@ -794,12 +794,51 @@ func TestPlanWithoutHomeMovesWritesNoJournalAndRollbackRefuses(t *testing.T) {
 	}
 }
 
-func TestRollbackWithoutAJournalRefuses(t *testing.T) {
+func TestRollbackBeforeAnythingMovedGoesBackToSwizzin(t *testing.T) {
 	f := newMoveFixture(t)
-	_, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{})))
-	if err == nil || !strings.Contains(err.Error(), "no journal") || !strings.Contains(err.Error(), "nothing to roll back") {
-		t.Fatalf("Rollback = %v, want the no-journal refusal", err)
+	seedState(t, f)
+	res, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{})))
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
 	}
+	if strings.Join(res.RemovedConfigs, ",") != "sonarr" || exists(filepath.Join(f.configRoot, "sonarr")) {
+		t.Fatalf("result %+v; want sonarr's copy removed", res)
+	}
+	if !exists(filepath.Join(f.home, "Media", "TV", "show.mkv")) {
+		t.Fatal("rollback touched the library")
+	}
+}
+
+func TestAMigrationCanRunAgainAfterARollback(t *testing.T) {
+	f := movedLibraryFixture(t)
+	if _, err := Rollback(t.Context(), f.p, f.raw, f.env(&fakeValues{}, yes(t, &Summary{}))); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	for _, app := range []string{"sonarr", "qbittorrent"} {
+		if exists(filepath.Join(f.configRoot, app)) {
+			t.Errorf("rollback left %s's copied settings", app)
+		}
+	}
+	values := &fakeValues{}
+	if _, err := Run(t.Context(), f.p, f.raw, f.env(values, yes(t, &Summary{}))); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if len(values.enabled()) != 2 || !exists(filepath.Join(f.configRoot, "sonarr", "sonarr.db")) {
+		t.Fatalf("enabled %v; want both apps on with their settings", values.enabled())
+	}
+}
+
+func seedState(t *testing.T, f *moveFixture) {
+	t.Helper()
+	config, err := openRoot(f.configRoot, f.env(&fakeValues{}, yes(t, &Summary{})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer config.Close()
+	if err := saveState(config, stateName(PlanID(f.raw)), &State{Plan: PlanDigest(f.raw), Moved: []string{"sonarr"}}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.configRoot, "sonarr", "sonarr.db"), "copy", 0o600)
 }
 
 func TestRollbackRestartSuggestionPutsNginxLast(t *testing.T) {

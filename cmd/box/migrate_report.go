@@ -141,6 +141,11 @@ func dataReportRows(p *plan.Plan) []report.Row {
 			Facts: []string{d.Root, "→ /data/" + d.Mount, "copies on import: hardlinks do not cross filesystems"},
 		})
 	}
+	for _, m := range p.HomeMoves {
+		if !m.Absent {
+			rows = append(rows, report.Row{Name: "moves", Facts: []string{m.From + " → " + m.To}})
+		}
+	}
 	d := p.PrimaryData()
 	if d == nil {
 		return rows

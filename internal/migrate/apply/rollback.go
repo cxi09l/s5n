@@ -27,7 +27,9 @@ type RollbackResult struct {
 	Renamed     []string
 	RemovedLink string
 	RemovedDirs []string
-	Restart     []string
+	// RemovedConfigs are the apps whose copied settings came out of the config root.
+	RemovedConfigs []string
+	Restart        []string
 }
 
 // Rollback reverses a migration's journaled renames. It refuses while any new
@@ -67,9 +69,9 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 		}
 	}
 	if st.Values || len(switchedOn) > 0 {
-		who := "the migration switched the planned apps on in the seedbox"
+		who := "your new apps have been turned on"
 		if len(switchedOn) > 0 {
-			who = strings.Join(switchedOn, ", ") + " is switched on in the seedbox"
+			who = strings.Join(switchedOn, ", ") + " can be running on s5n"
 		}
 		return res, fmt.Errorf("%s, so box will not roll back. The new apps may have written into the moved data. Stop them, decide what to keep and move the data back by hand", who)
 	}
@@ -78,6 +80,16 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 	j, err := ref.load()
 	if err != nil {
 		return res, err
+	}
+	if j == nil && len(p.HomeMoves) > 0 && len(st.Renamed) == 0 {
+		if err := stopNewApps(ctx, env); err != nil {
+			return res, err
+		}
+		if err := dropCopies(configRoot, p, id, st, &res); err != nil {
+			return res, err
+		}
+		res.Restart = rollbackRestart(p, env)
+		return res, nil
 	}
 	if j == nil {
 		return res, fmt.Errorf("no journal for this plan at %s, so there is nothing to roll back", jpath)
@@ -124,26 +136,8 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 	if err := validateRollbackEntries(env, data, j, jpath); err != nil {
 		return res, err
 	}
-	if env.RunningNewApps != nil {
-		running, err := env.RunningNewApps(ctx)
-		if err != nil {
-			return res, fmt.Errorf("check whether the new apps are running: %w", err)
-		}
-		if len(running) > 0 {
-			if env.StopNewApps == nil {
-				return res, fmt.Errorf("%s still running on the new box. Stop them, then run this again", strings.Join(running, ", "))
-			}
-			if err := env.StopNewApps(ctx, running); err != nil {
-				return res, fmt.Errorf("stop the new apps before rolling back: %w", err)
-			}
-			again, err := env.RunningNewApps(ctx)
-			if err != nil {
-				return res, fmt.Errorf("check whether the new apps stopped: %w", err)
-			}
-			if len(again) > 0 {
-				return res, fmt.Errorf("%s still running on the new box. Stop them, then run this again", strings.Join(again, ", "))
-			}
-		}
+	if err := stopNewApps(ctx, env); err != nil {
+		return res, err
 	}
 	if j.Link != nil {
 		if err := rollbackLink(j, ref, &res); err != nil {
@@ -171,23 +165,63 @@ func Rollback(ctx context.Context, p *plan.Plan, planBytes []byte, env Env) (Rol
 	// Remove only directories the journal recorded this migration made, deepest
 	// first, and only while empty.
 	removeCreatedDirs(env, data, j, &res)
-	if st != nil {
-		var kept []string
-		for _, k := range st.Renamed {
-			if !removedKeys[k] {
-				kept = append(kept, k)
-			}
+	var kept []string
+	for _, k := range st.Renamed {
+		if !removedKeys[k] {
+			kept = append(kept, k)
 		}
-		if len(kept) != len(st.Renamed) || !st.RolledBack {
-			st.Renamed = kept
-			st.RolledBack = true
-			if err := saveState(configRoot, stateName(id), st); err != nil {
-				return res, err
-			}
-		}
+	}
+	st.Renamed = kept
+	if err := dropCopies(configRoot, p, id, st, &res); err != nil {
+		return res, err
 	}
 	res.Restart = rollbackRestart(p, env)
 	return res, nil
+}
+
+func stopNewApps(ctx context.Context, env Env) error {
+	if env.RunningNewApps == nil {
+		return nil
+	}
+	running, err := env.RunningNewApps(ctx)
+	if err != nil {
+		return fmt.Errorf("check whether the new apps are running: %w", err)
+	}
+	if len(running) > 0 {
+		if env.StopNewApps == nil {
+			return fmt.Errorf("%s still running on the new box. Stop them, then run this again", strings.Join(running, ", "))
+		}
+		if err := env.StopNewApps(ctx, running); err != nil {
+			return fmt.Errorf("stop the new apps before rolling back: %w", err)
+		}
+		again, err := env.RunningNewApps(ctx)
+		if err != nil {
+			return fmt.Errorf("check whether the new apps stopped: %w", err)
+		}
+		if len(again) > 0 {
+			return fmt.Errorf("%s still running on the new box. Stop them, then run this again", strings.Join(again, ", "))
+		}
+	}
+	return nil
+}
+
+func dropCopies(config *safefs.Anchor, p *plan.Plan, id string, st *State, res *RollbackResult) error {
+	if st.Plan == "" {
+		return nil
+	}
+	for _, name := range planApps(p) {
+		if !rootExists(config.Root(), name) {
+			continue
+		}
+		if err := config.Root().RemoveAll(name); err != nil {
+			return fmt.Errorf("remove the copied settings in %s: %w", config.Path(name), config.Err(name, err))
+		}
+		res.RemovedConfigs = append(res.RemovedConfigs, name)
+	}
+	if st.RolledBack && len(res.RemovedConfigs) == 0 {
+		return nil
+	}
+	return saveState(config, stateName(id), &State{Plan: st.Plan, Renamed: st.Renamed, RolledBack: true})
 }
 
 // validateRollbackLink checks the ~/data link can be reversed without touching

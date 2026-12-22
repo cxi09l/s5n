@@ -252,6 +252,9 @@ func cutover(ctx context.Context, o cutoverOptions, out say.Reporter, seams cuto
 			}
 			return errCutoverStillRunning
 		}
+		if err := s5nTurnedOff(sourceRecordPath); err != nil {
+			return err
+		}
 	} else {
 		running, err := seams.proof(ctx, o, read)
 		if err != nil {

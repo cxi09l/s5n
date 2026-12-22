@@ -1577,6 +1577,9 @@ func migrateRollback(ctx context.Context, file string, o *migrateApplyFlags, out
 	for _, dir := range res.RemovedDirs {
 		out.Line("removed empty directory: " + dir)
 	}
+	if len(res.RemovedConfigs) > 0 {
+		out.Line("removed the copied settings of: " + strings.Join(res.RemovedConfigs, ", "))
+	}
 	if len(res.Restart) > 0 {
 		rec, err := bootstrap.FilesystemRecords{Path: *o.install.record}.Load()
 		if err != nil {
@@ -1634,15 +1637,31 @@ func rollbackUnits(opened *bundle.Opened) []string {
 	return nil
 }
 
+const (
+	k0sUnit  = "k0scontroller.service"
+	s5nUnits = k0sUnit + " " + hostconf.TimerFile + " " + hostconf.GuardFile
+)
+
+func s5nTurnedOff(recordPath string) error {
+	rec, err := bootstrap.FilesystemRecords{Path: recordPath}.Load()
+	if err != nil || rec == nil || rec.Source != bootstrap.SourceK0sManaged || unitIsActive(k0sUnit) {
+		return err
+	}
+	return say.Subject{
+		Facts:   []string{"s5n is turned off", "turn it on, then run this again"},
+		Command: "sudo systemctl enable --now " + s5nUnits,
+	}
+}
+
 func reportBackToSwizzin(out say.Reporter) {
 	out.Rows([]say.Row{{
 		Mark:  say.MarkNeeds,
 		Name:  sourceSwizzin,
 		Facts: []string{"s5n is still using ports 80 and 443", "turn it off and restart the server, and swizzin will start by itself"},
 	}})
-	commandLines(out, "sudo systemctl disable k0scontroller.service "+hostconf.TimerFile+" "+hostconf.GuardFile)
+	commandLines(out, "sudo systemctl disable "+s5nUnits)
 	commandLines(out, "sudo reboot")
-	out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"to try the migration again instead, leave s5n on and run `sudo box migrate apply`"}}})
+	out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"to try again, run `sudo box migrate cutover`. You can do that now or after the restart"}}})
 }
 
 var unitIsActive = func(unit string) bool {

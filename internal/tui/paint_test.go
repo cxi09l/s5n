@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"image/color"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -123,6 +125,38 @@ func TestBackgroundResetsOnACancelledContext(t *testing.T) {
 	r.Close()
 	if got := strings.Count(buf.String(), restored()); got != 1 {
 		t.Fatalf("%d resets, want one", got)
+	}
+}
+
+func TestTheFirstInterruptLetsTheStepEnd(t *testing.T) {
+	var buf syncBuffer
+	r := NewReporter(ReporterOptions{Out: &buf, Width: 90})
+	codes := make(chan int, 1)
+	old := exit
+	exit = func(c int) { codes <- c }
+	t.Cleanup(func() { exit = old })
+	r.watchInterrupt()
+	r.sig <- os.Interrupt
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(buf.String(), "Press Ctrl-C again") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the first Ctrl-C said nothing:\n%q", buf.String())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case c := <-codes:
+		t.Fatalf("the first Ctrl-C quit with %d", c)
+	default:
+	}
+	r.sig <- os.Interrupt
+	select {
+	case c := <-codes:
+		if c != 130 {
+			t.Fatalf("exit code %d, want 130", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second Ctrl-C did not quit")
 	}
 }
 

@@ -55,6 +55,13 @@ become `downloads/torrents` and `downloads/rwatch`. The same goes for media fold
 own files aren't changed. If there isn't room for Plex's or Jellyfin's artwork, box will say
 so, and the app will build it again.
 
+s5n decides a few settings itself, so these will change:
+
+- New downloads go to `/data/downloads`, with a folder for each category, such as
+  `/data/downloads/tv`. Your current torrents stay where the move puts them.
+- Sonarr and Radarr are connected to every download client you have on s5n.
+- Apps run the versions s5n ships, which can be newer or older than yours.
+
 **These apps:**
 
 - **Torrents:** qBittorrent, Transmission, Deluge, rTorrent with ruTorrent, Flood, qui
@@ -73,8 +80,8 @@ so, and the app will build it again.
 - **FileBrowser.** swizzin's version stores its settings in a way s5n's can't read. You can
   turn on s5n's FileBrowser afterwards.
 - **Your swizzin password.** box asks for a new login, and it covers your apps. Plex,
-  Jellyfin and Emby keep the accounts they have. Music apps
-  that use Navidrome need a new password, which box prints once at the end. Keep it.
+  Jellyfin, Emby and Navidrome keep the accounts they have, so music apps that use Navidrome
+  keep working with the same password.
 - **NZBGet's queue.** Its settings, scripts and finished downloads move. Let the queue finish
   first.
 - **jfa-go with Emby.** s5n can only set up jfa-go with Jellyfin for now. If yours uses Emby,
@@ -181,9 +188,12 @@ You can go back until your new apps are turned on. Use the final snapshot from s
 sudo box migrate apply --rollback /var/lib/s5n/migrate/<snapshot>
 ```
 
-box will put your folders back where they were and remove the `~/data` link. It will then print
-the commands that turn s5n off and restart the server. swizzin will start by itself after the
-restart.
+box will put your folders back where they were, and remove the `~/data` link and the settings it
+copied. It will then print the commands that turn s5n off and restart the server. swizzin will
+start by itself after the restart.
+
+To try again, run `sudo box migrate cutover`. If s5n is turned off, box will print the command that
+turns it on.
 
 Once an app on the new box is on, rollback will refuse, because that app may have written
 new data.
