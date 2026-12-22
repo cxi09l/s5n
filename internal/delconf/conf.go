@@ -165,6 +165,7 @@ func SealCore(existing []byte, s Settings) ([]byte, bool, error) {
 		// from its own pod, and the release's policy is what keeps every other pod out
 		// (deluge/core/rpcserver.py:410-413 at 2.2.0: this key is the bind address).
 		"allow_remote":    raw(true),
+		"daemon_port":     raw(rpcPort),
 		"enabled_plugins": marshal(plugins),
 	}
 	return sealFile(existing, fileCore, fields, want)
