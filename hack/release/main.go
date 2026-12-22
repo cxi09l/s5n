@@ -22,7 +22,7 @@
 //	release notes --all REF     every app image and platform pin a ref ships
 //	release images BASE HEAD    whether a pull request only bumps those files
 //	release floors              check the chart's min-box and upgrade-from and box's install floor
-//	release bump                raise every pin in variants.yaml one patch, for the chart job
+//	release bump                raise every pin Renovate manages, for the go and chart jobs
 //
 // images is what a pull request into main runs when it may be an image bump (see
 // docs/box.md, "Automatic chart releases"); floors is what a cut and every pull request
