@@ -66,6 +66,9 @@ func (d *discovery) findSwizzinData(ctx context.Context) ([]plan.Data, error) {
 			outside = append(outside, sp)
 			continue
 		}
+		if top, ok = d.belowSettings(top, host); !ok {
+			return nil, fmt.Errorf("%s stored %s in a folder that also holds an app's settings. Move the downloads or media to a folder of its own, update %s, then run discover again", sp.app, sp.host, sp.app)
+		}
 		if strings.HasPrefix(path.Base(top), ".") {
 			return nil, fmt.Errorf("%s stored %s under %s, a dotfile directory: a home move never moves dotfiles or credential directories, so move the data into a plain directory under the home and run discover again",
 				sp.app, sp.host, top)
@@ -212,6 +215,29 @@ func isDownloadClientApp(app string) bool {
 	for _, c := range downloadClients {
 		if c.app == app {
 			return true
+		}
+	}
+	return false
+}
+
+func (d *discovery) belowSettings(top, host string) (string, bool) {
+	for d.holdsSettings(top) {
+		rest, ok := strings.CutPrefix(host, top+"/")
+		if !ok {
+			return "", false
+		}
+		next, _, _ := strings.Cut(rest, "/")
+		top = path.Join(top, next)
+	}
+	return top, true
+}
+
+func (d *discovery) holdsSettings(dir string) bool {
+	for _, in := range d.instances {
+		for _, e := range in.config.Entries {
+			if e.From == dir || strings.HasPrefix(e.From, dir+"/") {
+				return true
+			}
 		}
 	}
 	return false

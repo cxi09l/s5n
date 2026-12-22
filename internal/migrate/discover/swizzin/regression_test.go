@@ -864,3 +864,44 @@ func TestStockSwizzinRtorrentMakesAPlan(t *testing.T) {
 		}
 	}
 }
+
+// https://github.com/nzbgetcom/nzbget/blob/main/linux/build-nzbget.sh sets these three paths, and
+// https://github.com/swizzin/swizzin/blob/master/scripts/install/nzbget.sh unpacks them into ~/nzbget.
+func TestStockSwizzinNZBGetMovesOnlyItsDownloads(t *testing.T) {
+	f := newFixture(t)
+	f.lock("nzbget")
+	f.write("/home/alice/nzbget/nzbget.conf", "MainDir=${AppDir}/downloads\nDestDir=${MainDir}/completed\nInterDir=${MainDir}/intermediate\nScriptDir=${AppDir}/scripts\nControlPort=6789\n")
+	f.write("/home/alice/nzbget/nzbget", "the program")
+	f.write("/home/alice/nzbget/scripts/EMail.py", "a script")
+	f.write("/home/alice/nzbget/downloads/completed/show.mkv", "a file")
+	f.mkdir("/home/alice/nzbget/downloads/intermediate")
+	f.unit("nzbget@alice.service", "[Service]\nUser=%i\n")
+	res, err := readFixture(t, f, NewWith(Options{Root: f.root, Mounts: fixtureMounts()}), nil)
+	if err != nil {
+		t.Fatalf("discover.Read: %v", err)
+	}
+	moved := map[string]bool{}
+	for _, m := range res.Plan.HomeMoves {
+		moved[m.From] = true
+	}
+	if !moved["/home/alice/nzbget/downloads"] || moved["/home/alice/nzbget"] {
+		t.Errorf("moves = %+v, want the downloads folder and not the app around it", res.Plan.HomeMoves)
+	}
+	raw, err := yaml.Marshal(res.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.Parse(raw); err != nil {
+		t.Fatalf("the plan does not read back: %v\n%s", err, raw)
+	}
+	for _, app := range res.Inventory.Apps {
+		if app.Name != "nzbget" {
+			continue
+		}
+		for _, e := range app.Config.Entries {
+			if e.Dir && e.From != "/home/alice/nzbget/scripts" {
+				t.Errorf("the snapshot copies %s, downloads and all", e.From)
+			}
+		}
+	}
+}

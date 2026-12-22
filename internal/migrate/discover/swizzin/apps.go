@@ -816,10 +816,10 @@ func (r *Reader) buildTree(lock string, sp spec, owner homeguard.User) (discover
 		}
 	case "nzbget":
 		dir := path.Join(home, "nzbget")
-		if err := addDir(&entries, dir, ".", true); err != nil {
+		if err := addFile(&entries, path.Join(dir, "nzbget.conf"), "nzbget.conf", true); err != nil {
 			return fail(err)
 		}
-		if err := requireFile(dir, "nzbget.conf"); err != nil {
+		if err := addDir(&entries, path.Join(dir, "scripts"), "scripts", false); err != nil {
 			return fail(err)
 		}
 	case "autobrr":

@@ -868,7 +868,7 @@ func (d *discovery) nzbgetStoredPaths(in *instance) ([]string, error) {
 	seen := map[string]bool{}
 	for _, key := range []string{"DestDir", "InterDir", "UnpackPassFile"} {
 		if v, ok := f.Get(key); ok && strings.TrimSpace(v) != "" {
-			out = append(out, strings.TrimSpace(v))
+			out = append(out, d.nzbgetHostPath(in, f, v))
 		}
 	}
 	for _, key := range f.Keys() {
@@ -881,10 +881,29 @@ func (d *discovery) nzbgetStoredPaths(in *instance) ([]string, error) {
 		}
 		seen[strings.ToLower(key)] = true
 		if v, ok := f.Get(key); ok && strings.TrimSpace(v) != "" {
-			out = append(out, strings.TrimSpace(v))
+			out = append(out, d.nzbgetHostPath(in, f, v))
 		}
 	}
 	return out, nil
+}
+
+// https://github.com/nzbgetcom/nzbget/blob/main/linux/build-nzbget.sh ships MainDir=${AppDir}/downloads.
+func (d *discovery) nzbgetHostPath(in *instance, f *nzbconf.File, value string) string {
+	value = strings.TrimSpace(value)
+	if in.kind != plan.Swizzin || d.inv.Layout == nil {
+		return value
+	}
+	mainDir, _ := f.Get("MainDir")
+	value = strings.ReplaceAll(value, "${MainDir}", strings.TrimSpace(mainDir))
+	for _, e := range in.config.Entries {
+		if e.To == "nzbget.conf" {
+			value = strings.ReplaceAll(value, "${AppDir}", path.Dir(e.From))
+		}
+	}
+	if rest, ok := strings.CutPrefix(value, "~/"); ok {
+		value = path.Join(d.inv.Layout.Home, rest)
+	}
+	return value
 }
 
 func (d *discovery) plexStoredPaths(ctx context.Context, in *instance) ([]string, error) {
