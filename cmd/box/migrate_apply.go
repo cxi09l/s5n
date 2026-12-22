@@ -566,7 +566,7 @@ func refuseDowngradeUnlessApplied(out say.Reporter, versions []apply.AppVersion,
 	if applied {
 		return nil
 	}
-	return refuseDowngrades(out, versions, allow, snapshot)
+	return refuseDowngrades(out, versions, allow, applyCommand(snapshot))
 }
 
 // appliedOnBox is apply.Applied from the grant: the config root it names and the
@@ -806,7 +806,7 @@ func migrateConfirm(out say.Reporter, ask asker, namespace string, opts askOptio
 // database belongs to the writer, and a migration is the last moment to choose.
 // --yolo puts a `!` row per app instead. It reads two image references, so it
 // answers before staging a file, and Reported keeps the line from printing twice.
-func refuseDowngrades(out say.Reporter, versions []apply.AppVersion, allow bool, snapshot string) error {
+func refuseDowngrades(out say.Reporter, versions []apply.AppVersion, allow bool, command string) error {
 	if allow {
 		return nil
 	}
@@ -824,14 +824,17 @@ func refuseDowngrades(out say.Reporter, versions []apply.AppVersion, allow bool,
 		})
 	}
 	out.Rows(rows)
-	command := "box migrate apply"
-	if snapshot != "" {
-		command += " " + snapshot
+	if command == "" {
+		out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"to move anyway, run the same command with --yolo"}}})
+	} else {
+		commandLines(out, command+" --yolo")
 	}
-	command += " --yolo"
-	commandLines(out, command)
 	out.Rows([]say.Row{{Mark: say.MarkNote, Facts: []string{"nothing has moved"}}})
 	return say.Reported{Err: errDowngrade}
+}
+
+func applyCommand(snapshot string) string {
+	return strings.TrimSpace("box migrate apply " + snapshot)
 }
 
 // errDowngrade says the release is older than the source, and the refusal has

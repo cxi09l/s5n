@@ -60,7 +60,7 @@ s5n decides a few settings itself, so these will change:
 - New downloads go to `/data/downloads`, with a folder for each category, such as
   `/data/downloads/tv`. Your current torrents stay where the move puts them.
 - Sonarr and Radarr are connected to every download client you have on s5n.
-- Apps run the versions s5n ships, which can be newer or older than yours.
+- Apps run the versions s5n ships. The report shows yours and s5n's for each app.
 - Navidrome keeps the settings in `navidrome.toml`, except folders, addresses, certificates and
   login headers, which s5n sets. Its backups will go to `/config/backups`.
 
@@ -122,6 +122,10 @@ box will stop here if it finds something it can't move safely. The usual reasons
 | Bazarr's old `config.ini` | Update Bazarr in swizzin and open it once. |
 
 Run `discover` again after each change.
+
+box will also tell you if one of your apps is newer than s5n's. An older version may not be
+able to read that app's database, so `cutover` won't start. Wait for an s5n release with your
+version, or add `--yolo` to the `cutover` command to move anyway.
 
 :::caution
 box only checks the files and folders your apps have stored, not every file you have. A symlink

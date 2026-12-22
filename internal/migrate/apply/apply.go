@@ -1133,12 +1133,7 @@ func (m *migration) alreadyEnabled(name string) bool {
 // caller with no chart, leaves the row `?` rather than judging a pair it cannot
 // read.
 func (m *migration) version(name string) AppVersion {
-	app := CatalogApp(name, m.env.Catalog)
-	release := ""
-	if m.env.Image != nil && app != "" {
-		release = m.env.Image(app)
-	}
-	return versionOf(name, m.p.Apps[name].Image, release)
+	return appVersion(m.p, name, m.env.Catalog, m.env.Image)
 }
 
 // write is step 5: every app's Write pass, held to the report its Check made.

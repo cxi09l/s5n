@@ -226,6 +226,15 @@ func cutover(ctx context.Context, o cutoverOptions, out say.Reporter, seams cuto
 		read.settled = settled
 		carried = c
 	}
+	if !o.Replace {
+		allow := o.apply != nil && *o.apply.yolo
+		if err := refuseDowngrades(out, read.versions, allow, ""); err != nil {
+			if _, kerr := keepSurvey(&read, o, out); kerr != nil {
+				return kerr
+			}
+			return err
+		}
+	}
 	if swizzinSource {
 		activity, err := discover.UnstoppedActivity(read.inventory, read.plan)
 		if err != nil {
