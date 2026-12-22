@@ -272,3 +272,13 @@ func TestCutoverSwizzinRefusesAnOlderAppBeforeAnythingStops(t *testing.T) {
 		t.Fatalf("cutover --yolo = %v, want it to go on to the stop commands", err)
 	}
 }
+
+func TestCutoverReadsTheValuesFileItIsGiven(t *testing.T) {
+	o, err := cutoverFlags([]string{"--values", "/srv/pins.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.ValuesPath != "/srv/pins.yaml" {
+		t.Errorf("the read uses %q, want the file --values names", o.ValuesPath)
+	}
+}
