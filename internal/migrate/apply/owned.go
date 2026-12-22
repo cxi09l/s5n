@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/swizzin/s5n/internal/migrate/rewrite"
@@ -42,7 +43,17 @@ func seedOwned(data []byte, reports []rewrite.Report, apps map[string]string) (*
 		case appPBH:
 			rec.Pbh = nil
 		}
-		for _, o := range rep.Owned {
+		connections := slices.Clone(rep.Owned)
+		slices.SortStableFunc(connections, func(a, b rewrite.Owned) int {
+			switch {
+			case a.Disabled == b.Disabled:
+				return 0
+			case b.Disabled:
+				return -1
+			}
+			return 1
+		})
+		for _, o := range connections {
 			// Holder is the app storing the connection; Target is what it now points
 			// at.
 			slot := rep.App + "/" + apps[o.Target]
@@ -81,6 +92,10 @@ func place(rec *wiring.OwnedRecord, holder string, o rewrite.Owned, apps map[str
 	app := apps[holder]
 	switch o.Kind {
 	case kindDownloadClient:
+		if app == appProwlarr {
+			rec.SetProwlarrDownloadClientID(apps[o.Target], o.ID)
+			return nil
+		}
 		if app != appSonarr && app != appRadarr && app != appLidarr {
 			return fmt.Errorf("%s (%s): this box has no place in owned.json for a %s on %s", holder, app, o.Kind, app)
 		}

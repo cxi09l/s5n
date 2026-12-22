@@ -116,6 +116,7 @@ box will stop here if it finds something it can't move safely. The usual reasons
 | An app that uses your whole home as a folder | Point it at a folder inside your home. |
 | More than one login on the server, and an app box can't match to one | Run the `swizdb set` command box prints, with your swizzin user. |
 | Your folders and the new ones are on different disks | Move the folder onto the disk box named. box won't copy it, because that would break your hardlinks. |
+| An app set to a folder in your home that box won't move | Point it at a folder you use for downloads or media, or remove it from the app. |
 | Bazarr's old `config.ini` | Update Bazarr in swizzin and open it once. |
 
 Run `discover` again after each change.

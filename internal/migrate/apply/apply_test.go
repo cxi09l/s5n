@@ -522,18 +522,23 @@ func TestRehearsalRenamesNothingAndStopsTheTorrents(t *testing.T) {
 }
 
 func TestEachDownloadClientHasItsOwnPlace(t *testing.T) {
-	apps := map[string]string{"radarr": "radarr", "qbittorrent": "qbittorrent", "sabnzbd": "sabnzbd"}
+	apps := map[string]string{"radarr": "radarr", "prowlarr": "prowlarr", "qbittorrent": "qbittorrent", "sabnzbd": "sabnzbd"}
 	client := func(id int, target string) rewrite.Owned {
 		return rewrite.Owned{Kind: kindDownloadClient, ID: id, Name: target, Target: target}
 	}
+	off := func(id int, target string) rewrite.Owned {
+		o := client(id, target)
+		o.Disabled = true
+		return o
+	}
 	rec, seeded, err := seedOwned(nil, []rewrite.Report{{App: "radarr", Owned: []rewrite.Owned{
-		client(1, "qbittorrent"), client(2, "sabnzbd"), client(3, "qbittorrent"),
-	}}}, apps)
+		off(5, "qbittorrent"), client(1, "qbittorrent"), client(2, "sabnzbd"), client(3, "qbittorrent"),
+	}}, {App: "prowlarr", Owned: []rewrite.Owned{client(7, "qbittorrent")}}}, apps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.ArrDownloadClientID("radarr") != 1 || rec.ArrSabnzbdClientID("radarr") != 2 || len(seeded) != 2 {
-		t.Fatalf("qBittorrent %d, SABnzbd %d, seeded %d; want 1, 2 and a second qBittorrent left alone",
+	if rec.ArrDownloadClientID("radarr") != 1 || rec.ArrSabnzbdClientID("radarr") != 2 || len(seeded) != 3 || rec.ProwlarrDownloadClientID("qbittorrent") != 7 {
+		t.Fatalf("qBittorrent %d, SABnzbd %d, seeded %d; want 1, 2, Prowlarr's own, and the other qBittorrents left alone",
 			rec.ArrDownloadClientID("radarr"), rec.ArrSabnzbdClientID("radarr"), len(seeded))
 	}
 }

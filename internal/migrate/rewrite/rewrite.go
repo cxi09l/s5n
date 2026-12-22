@@ -210,6 +210,7 @@ type Owned struct {
 	StringID string
 	Name     string // as the source named it, kept
 	Target   string // box instance name
+	Disabled bool
 }
 
 // Address is a stored host reference no rule covers.
