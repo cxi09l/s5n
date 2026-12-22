@@ -1,9 +1,8 @@
 package update
 
 import (
+	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -110,50 +109,6 @@ func TestARetryWithAChangedGrantAnswerReappliesACurrentBox(t *testing.T) {
 	}
 }
 
-// Declining an update leaves the previous AppArmor answer in the grant so the next
-// update still sees the change and re-applies it.
-func TestADeclinedChangedGrantAnswerRestoresTheGrant(t *testing.T) {
-	grant, err := os.ReadFile("testdata/grant.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	grantPath := filepath.Join(dir, "grant.yaml")
-	valuesPath := filepath.Join(dir, "values.yaml")
-	values, err := os.ReadFile("testdata/values.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(valuesPath, values, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	updated := strings.Replace(string(grant), "global:\n  puid: 1000\n  pgid: 1000\n", "global:\n  puid: 1000\n  pgid: 1000\n  appArmor: false\n", 1)
-	if err := os.WriteFile(grantPath, []byte(updated), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h := newHarness(t)
-	h.charts.publish("0.4.0", "0.4.0", "0.4.0", digestA)
-	h.confirm.answer = false
-	if _, err := h.u.Run(t.Context(), Options{
-		Apply:              release.Options{GrantPath: grantPath, ValuesPath: valuesPath},
-		GrantAnswerChanged: true,
-	}); !errors.Is(err, release.ErrCancelled) {
-		t.Fatalf("update decline = %v, want ErrCancelled", err)
-	}
-	if got := string(mustReadFile(t, grantPath)); !strings.Contains(got, "appArmor: true") {
-		t.Fatalf("declined update did not restore the previous answer:\n%s", got)
-	}
-}
-
-func mustReadFile(t *testing.T, path string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
 // An unchanged grant answer leaves a current box current: no apply, no question.
 func TestAnUnchangedGrantAnswerLeavesACurrentBoxCurrent(t *testing.T) {
 	h := newHarness(t)
@@ -219,41 +174,76 @@ func TestACheckWithAChangedGrantAnswerAppliesNothing(t *testing.T) {
 	}
 }
 
-// A run that waits for someone's stream applies nothing, so the answer box rewrote
-// before it has to go back: otherwise the next run sees no change left to apply.
-func TestAWaitForPlaybackKeepsTheGrantAnswerForTheNextRun(t *testing.T) {
-	for name, timer := range map[string]bool{"manual wait": false, "timer held by a pod change": true} {
+func TestAnUnappliedGrantAnswerIsStillPending(t *testing.T) {
+	broken := errors.New("not today")
+	for name, tc := range map[string]struct {
+		timer   bool
+		playing bool
+		breaks  func(*playbackHarness)
+	}{
+		"declined":         {},
+		"waiting":          {playing: true},
+		"timer held":       {timer: true, playing: true},
+		"registry down":    {timer: true, breaks: func(p *playbackHarness) { p.harness.charts.err = broken }},
+		"platform failed":  {timer: true, breaks: func(p *playbackHarness) { p.u.Converge = func(context.Context, Step) error { return broken } }},
+		"the apply failed": {timer: true, breaks: func(p *playbackHarness) { p.app.errFor["0.4.0"] = broken }},
+	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPlaybackHarness(t, []string{"plex", "sonarr"}, "")
 			p.publish(t, "0.4.0", playbackChartOpts{})
 			p.install(t, "0.4.0")
-			p.publish(t, "0.5.0", playbackChartOpts{appMarker: map[string]string{"plex": "changed"}})
-			p.confirm.answer = false
-			p.doer.respond = playbackJSON(`{"MediaContainer":{"Metadata":[{"Player":{"state":"playing"},"User":{"title":"alice"}}]}}`)
 			sb, err := seedbox.Load(p.grant, p.values)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := sb.SetGrant("global.appArmor", false); err != nil {
+			if err := sb.SetGrant("global.appArmor", true); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := p.u.Run(t.Context(), Options{
+			p.confirm.answer = false
+			p.doer.respond = playbackJSON(nobodyPlaying)
+			if tc.playing {
+				p.doer.respond = playbackJSON(someonePlaying)
+				p.publish(t, "0.5.0", playbackChartOpts{appMarker: map[string]string{"plex": "changed"}})
+			}
+			if tc.breaks != nil {
+				tc.breaks(p)
+			}
+			opts := Options{
 				Apply:              release.Options{GrantPath: p.grant, ValuesPath: p.values, ChartRepo: "example.invalid"},
-				Timer:              timer,
+				Timer:              tc.timer,
 				GrantAnswerChanged: true,
-			}); err != nil {
-				t.Fatalf("run: %v\n%s", err, p.out)
 			}
-			if len(p.app.calls) != 0 {
-				t.Fatalf("applies = %d, want none while someone plays\n%s", len(p.app.calls), p.out)
+			_, _ = p.u.Run(t.Context(), opts)
+
+			p.harness.charts.err, p.app.errFor, p.u.Converge = nil, map[string]error{}, nil
+			p.doer.respond = playbackJSON(nobodyPlaying)
+			p.harness.charts.releases = p.harness.charts.releases[:1]
+			before := len(p.app.calls)
+			opts.Timer, opts.GrantAnswerChanged = true, false
+			res, err := p.u.Run(t.Context(), opts)
+			if err != nil {
+				t.Fatalf("next run: %v\n%s", err, p.out)
 			}
-			if sb, err = seedbox.Load(p.grant, p.values); err != nil {
-				t.Fatal(err)
-			}
-			global, _ := sb.Grant.Map()["global"].(map[string]any)
-			if on, _ := global["appArmor"].(bool); !on {
-				t.Fatal("the grant kept the new answer although nothing was applied")
+			if len(p.app.calls) == before {
+				t.Fatalf("the next run applied nothing (current %v): the AppArmor answer is lost\n%s", res.Current, p.out)
 			}
 		})
+	}
+}
+
+func TestAnAppliedGrantAnswerIsNotAppliedAgain(t *testing.T) {
+	p := newPlaybackHarness(t, []string{"sonarr"}, "")
+	p.publish(t, "0.4.0", playbackChartOpts{})
+	sb, err := seedbox.Load(p.grant, p.values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.SetGrant("global.appArmor", true); err != nil {
+		t.Fatal(err)
+	}
+	p.install(t, "0.4.0")
+	res, err := p.timer(t)
+	if err != nil || !res.Current || len(p.app.calls) != 0 {
+		t.Fatalf("current %v, applies %d, err %v; want nothing to do", res.Current, len(p.app.calls), err)
 	}
 }
